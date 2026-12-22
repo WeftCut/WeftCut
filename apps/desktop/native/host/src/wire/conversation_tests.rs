@@ -486,6 +486,7 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
     for (mode, transport) in [
         (Mode::Viewer, Transport::SharedD3d11),
         (Mode::Inspection, Transport::Planes),
+        (Mode::Inspection, Transport::SharedD3d11),
     ] {
         let h = Hello {
             mode: mode.clone(),
@@ -505,6 +506,7 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
         deliver(
             &mut c,
             Planned {
+                adapter_luid: Some("00000000:00000001".into()),
                 transport,
                 ..planned()
             },
@@ -1291,6 +1293,69 @@ fn the_host_and_ready_use_the_same_binding_check() {
         assert_eq!(
             accept(&mut c, ready()) == Outcome::Deliver,
             expected.is_some()
+        );
+    }
+}
+
+#[test]
+fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
+    let transport = Transport::SharedD3d11;
+    let id = "00000000:00000001";
+    for (quoted, handles) in [
+        (None, vec![U(7)]),
+        (Some("00000000:00000002"), vec![U(7)]),
+        (Some(id), vec![U(7), U(7)]),
+    ] {
+        let h = Hello {
+            transports: vec![transport],
+            ..offer()
+        };
+        let mut c = Conversation::new(U(1), LIMITS, h.clone());
+        deliver(&mut c, h.clone());
+        deliver(&mut c, negotiate(&h, &h).unwrap());
+        deliver(
+            &mut c,
+            Stage {
+                transport,
+                ..stage()
+            },
+        );
+        deliver(
+            &mut c,
+            Planned {
+                adapter_luid: quoted.map(str::to_owned),
+                transport,
+                ..planned()
+            },
+        );
+        let count = handles.len() as u16;
+        deliver(
+            &mut c,
+            Grant {
+                outputs: Outputs::Shared {
+                    output_set: U(6),
+                    width: 2,
+                    height: 1,
+                    format: Rgba::Rgba8,
+                    alpha: Premultiplied::Premultiplied,
+                    adapter_luid: id.into(),
+                    owner_pid: 1,
+                    handles,
+                    reservation_ids: (1..=u64::from(count)).map(U).collect(),
+                },
+                ..grant()
+            },
+        );
+        assert_eq!(
+            accept(
+                &mut c,
+                Ready {
+                    transport,
+                    output_count: count,
+                    ..ready()
+                }
+            ),
+            Outcome::Fault(Violation::Binding)
         );
     }
 }

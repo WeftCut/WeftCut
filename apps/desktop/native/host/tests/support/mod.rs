@@ -17,6 +17,8 @@ pub const WATCH: Duration = Duration::from_secs(90);
 pub fn launch(mode: Mode) -> worker::Launch {
     worker::Launch {
         worker: U(29),
+        #[cfg(windows)]
+        owner: None,
         mode,
         transport: Transport::Planes,
         limits: Limits {
@@ -465,3 +467,6 @@ impl App {
         self.send(observe(scope, 2));
     }
 }
+
+#[cfg(windows)]
+pub mod shared;

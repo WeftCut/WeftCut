@@ -19,5 +19,8 @@ weftcut-video = { path = "../video", features = ["wgpu"] }
 [dev-dependencies]
 weftcut-media = { path = "../media", features = ["test-support"] }
 
+[target.'cfg(windows)'.dependencies]
+weftcut-d3d = { path = "../d3d" }
+
 [target.'cfg(windows)'.dev-dependencies]
 weftcut-d3d = { path = "../d3d", features = ["test-support"] }

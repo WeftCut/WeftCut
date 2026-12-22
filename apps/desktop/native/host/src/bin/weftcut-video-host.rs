@@ -64,6 +64,10 @@ impl Arguments {
             "shared-d3d11" => Transport::SharedD3d11,
             _ => return Err("invalid --transport".into()),
         };
+        #[cfg(not(windows))]
+        if transport == Transport::SharedD3d11 {
+            return Err("shared-d3d11 requires Windows".into());
+        }
         let limits = Limits {
             max_header_bytes: self.number("--max-header-bytes")?,
             max_payload_bytes: U(self.number("--max-payload-bytes")?),
@@ -80,13 +84,14 @@ impl Arguments {
         if allowance.lifecycle < 2 {
             return Err("--lifecycle must cover retirement and a park receipt".into());
         }
+        if mode == Mode::Viewer && allowance.pictures == 0 {
+            return Err("viewer needs a nonzero picture allowance".into());
+        }
         if mode == Mode::Viewer
             && transport == Transport::Planes
-            && (limits.max_payload_bytes.0 == 0
-                || allowance.pictures == 0
-                || allowance.picture_bytes == 0)
+            && (limits.max_payload_bytes.0 == 0 || allowance.picture_bytes == 0)
         {
-            return Err("planes viewer needs nonzero picture and payload allowances".into());
+            return Err("planes viewer needs nonzero payload allowances".into());
         }
         let progress_us = self.number("--progress-us")?;
         let retirement = Duration::from_millis(self.number::<u32>("--retirement-ms")?.into());
@@ -108,6 +113,14 @@ impl Arguments {
         Ok((
             Launch {
                 worker,
+                #[cfg(windows)]
+                owner: match transport {
+                    Transport::Planes => None,
+                    Transport::SharedD3d11 => Some(
+                        weftcut_d3d::HandleOwner::parent()
+                            .map_err(|e| format!("cannot pin shared texture parent: {e}"))?,
+                    ),
+                },
                 mode,
                 transport,
                 limits,

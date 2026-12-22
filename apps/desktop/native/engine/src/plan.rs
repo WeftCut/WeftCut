@@ -174,6 +174,9 @@ pub struct Plan {
     pub grid: playback::Grid,
     /// Every video placement, indexed by [Selection::clip_index].
     pub clips: Vec<ClipQuote>,
+    /// Compositor adapter in `weftcut_d3d::luid_string` form, or None where
+    /// unavailable. Create shared outputs on this adapter before granting.
+    pub adapter_luid: Option<String>,
     /// Delivery format.
     pub output: OutputFormat,
     /// All scheduled decoder slots.
@@ -395,6 +398,7 @@ pub(crate) fn quote(
         id,
         size,
         grid: snapshot.grid(),
+        adapter_luid: None,
         clips,
         output,
         slots,

@@ -158,7 +158,7 @@ impl e::Reports for Reports<'_> {
                 .as_ref()
                 .filter(|a| a.handle.id == r.session)
                 .and_then(|a| {
-                    let g = a.grant?;
+                    let g = a.grant.as_ref()?;
                     Some(w::Ready {
                         scope: a.scope,
                         command: a.command,
@@ -217,9 +217,16 @@ impl e::Reports for Reports<'_> {
             b.candidate
                 .as_ref()
                 .filter(|a| a.handle.id == r.session)
-                .map(|a| (a.command, a.scope, b.usable()))
+                .map(|a| {
+                    (
+                        a.command,
+                        a.scope,
+                        b.usable(),
+                        a.grant.as_ref().and_then(|g| g.invalid.clone()),
+                    )
+                })
         };
-        let Some((command, scope, previous_scene_usable)) = address else {
+        let Some((command, scope, previous_scene_usable, invalid)) = address else {
             return self.broken();
         };
         let _ = match &r.reason {
@@ -227,7 +234,9 @@ impl e::Reports for Reports<'_> {
                 command,
                 scope,
                 previous_scene_usable,
-                error: w::Invalidity::Engine(convert::stage_error(*err)),
+                error: invalid
+                    .map(w::Invalidity::Host)
+                    .unwrap_or_else(|| w::Invalidity::Engine(convert::stage_error(*err))),
             }),
             other => match convert::reason(other) {
                 Ok(reason) => self.desk.send(w::Refused {

@@ -7,7 +7,7 @@
 //! |---|---|---|
 //! | Deliver Hello | Reader | Queue the negotiated HelloAck before reading again. |
 //! | Deliver Stage | Reader → adapter | Reserve the command and hand off the packet. Describe, compile and submit once. Reject before submission with session-zero Invalid or Refused. |
-//! | Deliver Grant | Reader | Validate the binding and answer the exact plan Reply. An invalid binding admits no outputs. |
+//! | Deliver Grant | Reader | Check the binding and owner, duplicate shared handles and answer the exact plan Reply. An invalid binding admits no outputs. |
 //! | Deliver DenyPlan | Reader | Deny the addressed plan Reply. |
 //! | Deliver CapacityAnswer | Reader | Answer the addressed batch in slot order or deny it. A withdrawn Reply owes no further record. |
 //! | Deliver Observe | Reader | Stamp with the engine clock. Keep sender stamps only for accepted observations. |
@@ -32,10 +32,10 @@
 //! | Governor::capacity | Register the independent foreground or spare Reply and queue Capacity for the serving scene. |
 //! | Governor::withdrawn | Remove that question and send Withdrawn, even if an answer crossed it. |
 //! | Governor::retired | Send Retired under the final holder, including a successor stopped before Ready. |
-//! | Sink::bind | Accept the granted destinations for the engine's generation. No record. |
-//! | Sink::copy | Secure one straight RGBA8 buffer for planes or just timing for inspection. No record. |
+//! | Sink::bind | Validate and import shared textures in output order, closing duplicates and rolling back partial imports on failure. Otherwise accept the planes or inspection count. No record. |
+//! | Sink::copy | Secure straight RGBA8 bytes, fence a shared output, or record inspection timing. No record. |
 //! | Sink::publish | Queue Picture and retain Release, or queue Inspection and release synchronously. On picture pressure return the unpublished lease and fail delivery. |
-//! | Sink::unbind | Discard pending copy and close the generation. No Parked. |
+//! | Sink::unbind | Drop imports and pending copy and close the generation. No Parked. |
 //! | Reports::ready | Send Ready after any prior Ended. |
 //! | Reports::progress | Send Progress at the launch cadence. Skip a full snapshot queue. |
 //! | Reports::refused | Send Invalid for an invalid stage or grant, otherwise Refused. |
@@ -74,6 +74,10 @@ pub struct Launch {
     pub mode: w::Mode,
     /// The only route allowed for this launch.
     pub transport: w::Transport,
+    /// Pinned consumer process for shared transport. Use the launch parent
+    /// in the worker binary or the current process for an embedded consumer.
+    #[cfg(windows)]
+    pub owner: Option<weftcut_d3d::HandleOwner>,
     /// Bootstrap ceilings and the worker's negotiation offer.
     pub limits: w::Limits,
     /// Include in-flight records, overlapping grants and automatic receipts.
@@ -96,6 +100,10 @@ impl Launch {
             mode: self.mode.clone(),
             transports: match self.transport {
                 w::Transport::Planes => vec![w::Transport::Planes],
+                #[cfg(windows)]
+                w::Transport::SharedD3d11 if self.owner.is_some() => {
+                    vec![w::Transport::SharedD3d11]
+                }
                 w::Transport::SharedD3d11 => vec![],
             },
             features: vec![],
@@ -131,8 +139,8 @@ struct Attempt {
     stopping: bool,
 }
 
-#[derive(Clone, Copy)]
 struct GrantInfo {
+    invalid: Option<String>,
     fixed: U,
     plan: U,
     count: u16,

@@ -372,3 +372,43 @@ fn shared_output_binding_requires_an_rgba8_stage() {
 fn retained_shared_cursor_imports_into_the_new_scene_and_paints_its_time() {
     exercise(Case::Revision)
 }
+
+#[test]
+fn quote_names_the_compositor_adapter_before_grant() {
+    struct Check(String, bool);
+    impl Governor for Check {
+        type Binding = MemoryBinding;
+        fn plan(&mut self, p: &Plan, r: Reply<Grant<MemoryBinding>>) -> Result<(), HostError> {
+            self.1 = p.adapter_luid.as_ref() == Some(&self.0);
+            r.deny(Denial::Resource).unwrap();
+            Ok(())
+        }
+        fn capacity(
+            &mut self,
+            _: &CapacityDemand,
+            _: Reply<CapacityDecision>,
+        ) -> Result<(), HostError> {
+            unreachable!()
+        }
+        fn withdrawn(&mut self, _: AdmissionId) {}
+        fn retired(&mut self, _: &[CreditId]) {}
+    }
+    let Some(graphics) = hardware() else { return };
+    let factory = Arc::new(Shared {
+        luid: graphics.luid.clone(),
+        case: Case::RoundTrip,
+        output: Default::default(),
+    });
+    let (producer, control, _) = create(factory).unwrap();
+    let _scene = control.stage(shared_stage()).ok().unwrap();
+    let mut check = Check(graphics.luid.clone(), false);
+    let mut sink = Consume::new(|_, _| Ok(()), |_, _| Ok(())).unwrap();
+    struct Log(Control);
+    impl Reports for Log {
+        fn ended(&mut self, _: &FinalReport) {
+            self.0.shutdown()
+        }
+    }
+    producer.run(&mut check, &mut sink, &mut Log(control));
+    assert!(check.1);
+}

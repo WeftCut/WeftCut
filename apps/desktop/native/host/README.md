@@ -33,12 +33,12 @@ weftcut-video-host --worker 29 --mode viewer --transport planes
 | --- | --- |
 | `--worker` | Positive u64 process identity, also on handshake records |
 | `--mode` | `viewer` or `inspection` for the process lifetime |
-| `--transport` | `planes` or `shared-d3d11`. A shared launch currently offers no route and fails negotiation, even on Windows |
+| `--transport` | `planes` or `shared-d3d11`. Shared requires Windows and an accessible launch parent |
 | `--max-header-bytes` | Positive u32 bootstrap and offered JSON ceiling. Include the largest project, expanded quote and reports |
 | `--max-payload-bytes` | 0 through platform isize maximum per record, positive for a planes viewer |
 | `--lifecycle` | 2 through 65535 FIFO records including inspection and automatic park receipts |
 | `--progress` | u16 snapshot slots including the in-flight write. Zero skips all snapshots |
-| `--pictures` | u16 queued and in-flight pictures, positive for a planes viewer |
+| `--pictures` | u16 queued and in-flight pictures, positive for every viewer |
 | `--picture-bytes` | u64 total queued and in-flight payload bytes, positive for a planes viewer |
 | `--progress-us` | u64 minimum interval between forwarded serving callbacks per session. Zero allows every callback |
 | `--retirement-ms` | Positive u32 deadline for interruption, retirement and final delivery together |
@@ -78,7 +78,9 @@ describes the queue. In particular, compute `seen` when accepting a send from
 the highest peer serial **applied** at that point. Use separate increasing
 serials per direction. Preserve the serial and acknowledgement of a replaced
 progress snapshot. Use decimal strings for wire U and I values and send
-explicit nulls for nullable members. Project is the adapter's JSON object.
+explicit nulls for nullable members. Planned includes `adapterLuid`, the
+compositor adapter as eight lowercase hex digits per half (`high:low`),
+or null where unavailable. Project is the adapter's JSON object.
 
 The worker offer is version 1.0 with the launched mode and limits, no features
 and only the launched supported transport. Wait for HelloAck before sending
@@ -127,6 +129,76 @@ In inspection mode grant `{"kind":"inspection","outputSet":"90","count":1}`.
 Inspection has selection metadata and no payload. Consumption is synchronous,
 so main sends no Release. Inspection also accepts working-format output.
 
+### Windows shared variant
+
+Start the worker directly from the process that owns the pool. Use
+`--transport shared-d3d11` and offer only that transport in Hello. The
+worker pins its parent process once at launch. A missing or inaccessible
+parent, an ambiguous parent creation time or an unsupported platform
+fails launch with status 2 before any output. There is no PID argument.
+The picture count allowance still applies. Both `--picture-bytes` and
+`--max-payload-bytes` may be zero.
+
+For the same example, change the Stage transport to `shared-d3d11`, require
+hardware and select `{"lane":"d3d11va"}` on the video. For a viewer request
+`rgba8`. Wait for Planned before allocating the pool. Use its **exact**
+`adapterLuid` for the D3D11 device. A null identity cannot authorize a
+shared grant. Deny the plan if the device or budget is unavailable.
+
+Create one distinct texture per destination at the quoted width and height.
+Use `DXGI_FORMAT_R8G8B8A8_UNORM`, one mip, one array slice, sample count
+one, quality zero, default usage, no CPU access, shader-resource and
+render-target bind flags. Set both `D3D11_RESOURCE_MISC_SHARED_NTHANDLE`
+and `D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX`. Obtain a read/write NT handle
+from `IDXGIResource1::CreateSharedHandle` for each texture. Use key zero
+for both acquire and release. A texture of the wrong kind or size fails
+during binding with an output error after the previous scene has already
+ended as replaced.
+
+For example, replace the Grant outputs in step 3 with the following object.
+The PID is the owning process's numeric PID. Handles are its unsigned
+decimal **strings**, in output-index order. Read any native eight-byte
+handle buffer as a little-endian unsigned integer without passing through
+a JavaScript Number.
+
+```json
+{
+  "kind": "shared", "outputSet": "90", "width": 320, "height": 240,
+  "format": "rgba8", "alpha": "premultiplied",
+  "adapterLuid": "00000000:00000001", "ownerPid": 4200,
+  "handles": ["420", "424"], "reservationIds": ["12", "13"]
+}
+```
+
+Keep the original handles open and unchanged while the grant is provisional.
+The reader checks the grant against the quote, checks the owner PID and
+duplicates the handles from the pinned owner. Failure here produces Invalid
+with the category in its detail followed by Ended and leaves the serving
+scene intact. The producer checks each texture during import and closes
+the duplicates. Ready identifies the actual generation and reports two
+outputs. Withdrawn voids the provisional grant. Never reuse a provisional
+handle value merely because the worker acknowledged the grant's serial.
+
+In step 6 a Picture has `"payloadKind":"shared"` and zero payload bytes.
+For `publication.outputSet: "1"` and `publication.output: 0`, select the
+first texture of the generation installed as `"1"` by Ready. Its
+premultiplied RGBA8 pixels are complete when the record arrives. Keep the
+whole publication identity, including scope, epoch and ticket. Each picture
+needs its own consumer import. Count that reference before importing and
+release it on the consumer's final-reference callback. Only then send the
+exact Release if the generation is still live. Completion of a page bitmap
+alone says nothing about outstanding GPU readers.
+
+Keep the original pool and its handles alive until **both** worker ownership
+has ended and every consumer import has released its reference. Ended or
+confirmed process termination ends worker ownership of an installed pool.
+Use a fresh pool for replacement. A late callback belongs to the old pool
+and cannot release a replacement slot. Quarantine and keep charging a
+retired pool with missing callbacks. A timeout cannot establish safe reuse.
+
+Shared inspection uses the same decoder and adapter selection with the
+ordinary inspection grant above. It needs no output textures.
+
 ### Replacements and failures
 
 Keep one candidate and continue servicing the old scope during adaptation and
@@ -156,13 +228,18 @@ An incompatible handshake closes without a numbered diagnosis.
 
 Call `worker::run(input, output, launch, factory)` once with owned streams
 and an `Arc` factory. Use `Launch::offer` for the application's Conversation.
-The caller runs the producer, governor, sink and reports. A reader dispatches
-input, an adapter thread compiles and submits stages, and the transport
-thread writes records. Decoder threads belong to the engine. The adapter
-also watches producer retirement. Supply an `on_stuck` function that
-terminates the isolated process if the producer cannot return. A blocked
-stream can outlive the library call. Close the peer pipes to release it.
+On Windows set `Launch::owner` to `Some(HandleOwner::current()?)` for an
+in-process shared consumer, or `Some(HandleOwner::parent()?)` for the
+launch parent. Use `None` for planes. An ownerless launch offers no shared
+route. The caller runs the producer, governor, sink and reports. A reader
+dispatches input and duplicates shared handles, an adapter thread compiles
+stages and watches producer retirement, and the transport thread writes
+records. Decoder threads belong to the engine. Supply an `on_stuck` function
+that terminates the isolated process if the producer cannot return. A
+blocked stream can outlive the library call. Close the peer pipes to release it.
 
 Planes supports software and named copy-back decoders available on the host.
-There is no automatic retry on a different decoder, D3D11VA over planes,
-shared output, handle import or cross-process clock calibration.
+Shared input supports D3D11VA with eight-bit NV12 source surfaces only.
+A software source on this route is refused with `Transport`. Ten-bit shared
+input, HDR, D3D11VA over planes and cross-process clock calibration are
+unsupported. The application decides whether to try another route.

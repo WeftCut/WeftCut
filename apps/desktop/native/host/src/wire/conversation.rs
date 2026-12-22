@@ -88,16 +88,37 @@ fn distinct(ids: &[U]) -> bool {
 // A pending Reply needs these checks but need not keep the clip dictionary.
 pub(crate) struct BindingQuote {
     slots: usize,
+    adapter_luid: Option<String>,
     preparation_possible: bool,
     width: u32,
     height: u32,
     output: Format,
     pub(crate) output_bytes: U,
 }
+impl BindingQuote {
+    pub(crate) fn shared_error(&self, outputs: &Outputs) -> Option<&'static str> {
+        let Outputs::Shared {
+            adapter_luid,
+            handles,
+            ..
+        } = outputs
+        else {
+            return None;
+        };
+        if self.adapter_luid.as_ref() != Some(adapter_luid) {
+            Some("shared adapter mismatch")
+        } else if !distinct(handles) {
+            Some("zero or duplicate shared handle")
+        } else {
+            None
+        }
+    }
+}
 impl Planned {
     pub(crate) fn binding_quote(&self) -> BindingQuote {
         BindingQuote {
             slots: self.slots.len(),
+            adapter_luid: self.adapter_luid.clone(),
             preparation_possible: self.preparation_possible,
             width: self.width,
             height: self.height,
@@ -171,8 +192,8 @@ impl Binding {
                 Transport::SharedD3d11,
             ) if output_set.0 != 0
                 && viewer(*width, *height)
+                && p.shared_error(&g.outputs).is_none()
                 && !handles.is_empty()
-                && distinct(handles)
                 && handles.len() == reservation_ids.len()
                 && distinct(reservation_ids) =>
             {

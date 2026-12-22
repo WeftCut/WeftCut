@@ -300,21 +300,64 @@ fn malformed_and_truncated_input_have_distinct_statuses() {
 }
 
 #[test]
-fn shared_launch_cannot_negotiate_even_if_planes_are_offered() {
-    let config = launch(Mode::Viewer);
-    let mut shared = config.clone();
-    shared.transport = Transport::SharedD3d11;
-    let mut child = Process::spawn(&arguments(&shared));
-    let mut app = App::connect(
-        child.child.stdout.take().unwrap(),
-        child.child.stdin.take().unwrap(),
-        &config,
-    );
-    let mut hello = app.offer.clone();
-    hello.transports.insert(0, Transport::SharedD3d11);
-    app.send(hello);
-    app.disconnect();
-    child.exit(4);
-    app.terminal(transport::Terminal::Eof);
-    assert!(app.log.is_empty());
+fn impossible_shared_launch_fails_before_output() {
+    let mut config = launch(Mode::Viewer);
+    config.transport = Transport::SharedD3d11;
+    // A Windows viewer still needs room for picture records even when the
+    // payload budget is zero. Other platforms reject the route itself.
+    #[cfg(windows)]
+    {
+        config.allowance.pictures = 0;
+    }
+    let mut child = Process::spawn(&arguments(&config));
+    drop(child.child.stdin.take());
+    let mut output = child.child.stdout.take().unwrap();
+    let diagnostic = child.exit(2);
+    assert!(!diagnostic.is_empty());
+    assert_eq!(output.read(&mut [0; 1]).unwrap(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn parent_reads_d3d11va_from_its_own_pool_and_releases_the_child() {
+    let config = shared::config(Mode::Viewer);
+    let (child, mut app) = Process::connect(&config);
+    app.hello();
+    if let Some(p) = app.shared_plan(shared::video(1)) {
+        let (grant, pool) = app.shared_grant(&p, 1);
+        app.send(grant);
+        let ready = app.shared_ready(&p);
+        app.send(observe(ready.scope, 1));
+        if let Some(pic) = app.decoded_picture() {
+            let t = pic.publication;
+            assert_eq!(pic.scope, p.scope);
+            assert_eq!(pic.selections.len(), 1);
+            let bytes = pool.read(t.output);
+            assert!(bytes.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+            assert!(bytes
+                .as_chunks::<4>()
+                .0
+                .windows(2)
+                .any(|pair| pair[0] != pair[1]));
+            app.send(Release {
+                scope: p.scope,
+                epoch: t.epoch,
+                output_set: t.output_set,
+                output: t.output,
+                ticket: t.ticket,
+            });
+            app.send(Park {
+                command: U(1),
+                target: ParkTarget::Scope(p.scope),
+            });
+            let end = app.ended(1);
+            assert_eq!(end.reason, Reason::Parked);
+            assert_eq!(end.final_counters.released, U(1));
+            assert!(end.final_counters.decoder.frames_decoded.0 > 0);
+            app.next(Kind::Parked);
+        }
+    }
+    app.send(shutdown());
+    assert_eq!(app.bye().fatal, None);
+    child.exit(0);
 }

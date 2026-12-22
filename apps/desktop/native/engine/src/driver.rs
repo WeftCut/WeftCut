@@ -372,6 +372,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         )?;
         let mut renderer = make();
         renderer.preflight(&self.stage, &quote, &p.ingress.bell)?;
+        quote.adapter_luid = renderer.adapter_luid().map(str::to_owned);
         if let Some(old) = current {
             // Planning can beat the first candidate observation. An edit alone
             // does not move the playhead away from the current scene's sample.

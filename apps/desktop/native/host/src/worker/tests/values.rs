@@ -177,6 +177,8 @@ fn quote_carries_the_project_grid_and_the_hardware_requirement() {
             (30000, 1001, I(1_234_567))
         );
         assert_eq!(q.require_hardware, hardware);
+        #[cfg(not(windows))]
+        assert_eq!(q.adapter_luid, None);
         app.send(DenyPlan {
             scope: q.scope,
             command: q.command,

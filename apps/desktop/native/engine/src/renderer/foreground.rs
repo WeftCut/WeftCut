@@ -768,6 +768,10 @@ impl Video {
     }
 }
 impl Renderer for Video {
+    #[cfg(windows)]
+    fn adapter_luid(&self) -> Option<&str> {
+        self.state.graphics.get().map(|gpu| gpu.luid.as_str())
+    }
     fn preflight(
         &mut self,
         stage: &Stage,

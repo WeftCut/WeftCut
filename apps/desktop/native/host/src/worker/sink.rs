@@ -1,6 +1,8 @@
 //! One secured copy can await validation. Only publication transfers ownership.
 
 use super::*;
+#[cfg(windows)]
+use std::rc::Rc;
 
 static STRAIGHT: std::sync::LazyLock<[[u8; 256]; 256]> = std::sync::LazyLock::new(|| {
     std::array::from_fn(|a| {
@@ -59,6 +61,8 @@ pub(super) struct Sink<'a> {
     desk: &'a Desk,
     generation: Option<(e::OutputSetId, u16)>,
     pending: Option<Copy>,
+    #[cfg(windows)]
+    shared: Vec<Rc<e::SharedOutput>>,
 }
 
 impl<'a> Sink<'a> {
@@ -67,6 +71,21 @@ impl<'a> Sink<'a> {
             desk,
             generation: None,
             pending: None,
+            #[cfg(windows)]
+            shared: Vec::new(),
+        }
+    }
+
+    #[cfg(windows)]
+    fn drop_imports(&mut self) {
+        #[cfg(test)]
+        let held: Vec<_> = self.shared.iter().map(Rc::downgrade).collect();
+        self.shared.clear();
+        #[cfg(test)]
+        if !held.is_empty() {
+            (self.desk.probe)(Point::ImportsDropped(
+                held.iter().all(|w| w.upgrade().is_none()),
+            ));
         }
     }
 }
@@ -92,6 +111,30 @@ impl e::Sink for Sink<'_> {
         {
             return Err(unbound());
         }
+        #[cfg(windows)]
+        if self.desk.config.transport == w::Transport::SharedD3d11
+            && self.desk.config.mode == w::Mode::Viewer
+        {
+            use std::os::windows::io::AsHandle;
+            if binding.handles.len() != usize::from(binding.count) {
+                return Err(unbound());
+            }
+            for (index, handle) in binding.handles.into_iter().enumerate() {
+                match e::SharedOutput::bind(target, handle.as_handle()) {
+                    Ok(output) => self.shared.push(Rc::new(output)),
+                    Err(error) => {
+                        // The engine calls unbind only after a successful bind.
+                        self.drop_imports();
+                        return Err(match e::SinkError::from(error) {
+                            e::SinkError::Failed(detail) => {
+                                e::SinkError::Failed(format!("shared output {index}: {detail}"))
+                            }
+                            other => other,
+                        });
+                    }
+                }
+            }
+        }
         self.generation = Some((set, binding.count));
         Ok(())
     }
@@ -114,6 +157,17 @@ impl e::Sink for Sink<'_> {
             return Err(e::SinkError::Cancelled);
         }
         let bytes = match self.desk.config.mode {
+            #[cfg(windows)]
+            w::Mode::Viewer if self.desk.config.transport == w::Transport::SharedD3d11 => {
+                let slot = self
+                    .shared
+                    .get(usize::from(output.index))
+                    .ok_or_else(unbound)?;
+                slot.write(&picture)?;
+                #[cfg(test)]
+                (self.desk.probe)(Point::Written);
+                vec![]
+            }
             w::Mode::Viewer => {
                 let mut bytes = picture.read_rgba()?;
                 straight(&mut bytes);
@@ -185,7 +239,10 @@ impl e::Sink for Sink<'_> {
                         selections,
                         timing,
                         observation,
-                        payload_kind: w::Payload::Bytes,
+                        payload_kind: match self.desk.config.transport {
+                            w::Transport::Planes => w::Payload::Bytes,
+                            w::Transport::SharedD3d11 => w::Payload::Shared,
+                        },
                     }
                     .into(),
                     copy.bytes,
@@ -210,6 +267,8 @@ impl e::Sink for Sink<'_> {
         (self.desk.probe)(Point::Unbinding);
         self.pending = None;
         self.generation = None;
+        #[cfg(windows)]
+        self.drop_imports();
         let leases = std::mem::take(&mut self.desk.lock().leases);
         drop(leases);
     }

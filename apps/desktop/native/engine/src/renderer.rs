@@ -82,6 +82,9 @@ pub(crate) enum Reclaim {
 }
 
 pub(crate) trait Renderer {
+    fn adapter_luid(&self) -> Option<&str> {
+        None
+    }
     /// Check adapter and format limits and build the candidate schedule.
     /// Only producer-wide graphics resources can be initialized here.
     /// A refusal leaves the installed renderer and its work untouched.

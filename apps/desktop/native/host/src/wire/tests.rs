@@ -53,6 +53,7 @@ pub(crate) fn planned() -> Planned {
         height: 1,
         rate: Rate { num: 30, den: 1 },
         duration_us: I(i64::MAX),
+        adapter_luid: None,
         output: Format::Rgba8,
         transport: Transport::Planes,
         slots: vec![Slot {
@@ -570,5 +571,22 @@ fn each_record_writes_one_header_then_the_original_payload() {
         if size.is_some() {
             assert_eq!(writer.0[1], (r.payload.as_ptr().addr(), r.payload.len()));
         }
+    }
+}
+
+#[test]
+fn planned_requires_an_explicit_nullable_adapter_luid() {
+    for id in [None, Some("000000ff:00000001".to_owned())] {
+        let plan = Planned {
+            adapter_luid: id.clone(),
+            ..planned()
+        };
+        roundtrip(plan.clone());
+        let mut json = Message::from(plan).encode().unwrap();
+        assert_eq!(
+            json.as_object_mut().unwrap().remove("adapterLuid"),
+            Some(serde_json::json!(id))
+        );
+        assert_eq!(Message::decode(Kind::Planned, json), Err(Violation::Json));
     }
 }

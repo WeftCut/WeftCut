@@ -93,6 +93,8 @@ pub(super) fn credits(ids: &[U]) -> Result<Vec<e::CreditId>, Violation> {
 
 pub(super) struct Binding {
     pub count: u16,
+    #[cfg(windows)]
+    pub handles: Vec<std::os::windows::io::OwnedHandle>,
     bytes: u64,
 }
 
@@ -114,6 +116,8 @@ pub(super) fn permission(
     // before it can replace the serving scene. Reply::deny means policy denial.
     let binding = match g.binding_count(p, ack) {
         Some(count) => Binding {
+            #[cfg(windows)]
+            handles: Vec::new(),
             count,
             bytes: p
                 .output_bytes
@@ -121,7 +125,12 @@ pub(super) fn permission(
                 .checked_mul(u64::from(count))
                 .ok_or(Violation::Limit)?,
         },
-        None => Binding { count: 0, bytes: 0 },
+        None => Binding {
+            count: 0,
+            bytes: 0,
+            #[cfg(windows)]
+            handles: Vec::new(),
+        },
     };
     Ok(e::Grant {
         plan: e::PlanId::new(g.plan.0).map_err(|_| Violation::Answer)?,
@@ -204,6 +213,7 @@ impl Dictionary {
             width: p.size.0,
             height: p.size.1,
             rate: w::Rate { num, den },
+            adapter_luid: p.adapter_luid.clone(),
             duration_us: I(p.grid.duration_us()),
             output: match p.output {
                 e::OutputFormat::Rgba8 => w::Format::Rgba8,

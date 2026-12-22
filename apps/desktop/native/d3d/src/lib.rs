@@ -4,14 +4,15 @@
 //! [`KeyedMutexGuard`], that texture's keyed mutex held across one access; the
 //! handle's wire bytes; and the adapter LUID string.
 //!
-//! Does not create devices: the decode addon draws on ffmpeg's d3d11va device,
-//! the core addon builds its own.
+//! This crate does not create devices. The addons supply their own.
 #![cfg(windows)]
 
 mod keyed_mutex;
+mod owner;
 mod texture;
 
 pub use keyed_mutex::{AcquireError, KeyedMutexGuard};
+pub use owner::HandleOwner;
 pub use texture::{CreateError, SharedTexture};
 
 use windows::Win32::Foundation::{HANDLE, LUID};

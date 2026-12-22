@@ -19,6 +19,54 @@ impl Desk {
         (self.probe)(Point::After(kind));
     }
 
+    fn grant(&self, g: &w::Grant) -> Result<(), w::Violation> {
+        let (quote, reply, grant) = {
+            let mut b = self.lock();
+            let Some(Question::Plan(p, reply)) = b.questions.remove(&g.request) else {
+                return Ok(());
+            };
+            let ack = b.agreement.as_ref().ok_or(w::Violation::Handshake)?;
+            let grant = convert::permission(g, &p, ack)?;
+            (p, reply, grant)
+        };
+        #[cfg(windows)]
+        let mut grant = grant;
+        let invalid = match &g.outputs {
+            _ if grant.outputs.count == 0 => quote.shared_error(&g.outputs).map(str::to_owned),
+            #[cfg(windows)]
+            w::Outputs::Shared {
+                owner_pid, handles, ..
+            } => match self.duplicates(*owner_pid, handles) {
+                Ok(copies) => {
+                    grant.outputs.handles = copies;
+                    None
+                }
+                Err(detail) => {
+                    grant.outputs.count = 0;
+                    Some(detail)
+                }
+            },
+            _ => None,
+        };
+        let info = GrantInfo {
+            invalid,
+            fixed: g.fixed_reservation,
+            plan: g.plan,
+            count: grant.outputs.count,
+            threads: g.decoder_threads,
+        };
+        #[cfg(test)]
+        (self.probe)(Point::Answering(w::Kind::Grant));
+        // Withdrawal closes the reply cell before announcing Withdrawn.
+        // A crossing answer gets its handles back unopened and drops them.
+        let mut b = self.lock();
+        if reply.answer(grant).is_ok() {
+            let candidate = b.candidate.as_mut().ok_or(w::Violation::Graph)?;
+            candidate.grant = Some(info);
+        }
+        Ok(())
+    }
+
     fn dispatch(&self, m: M, arrival: u64) -> Result<(), w::Violation> {
         match m {
             M::Hello(h) => {
@@ -32,25 +80,7 @@ impl Desk {
                 b.packet = Some(s);
                 self.changed.notify_all();
             }
-            M::Grant(g) => {
-                let mut b = self.lock();
-                if let Some(Question::Plan(p, reply)) = b.questions.remove(&g.request) {
-                    let ack = b.agreement.as_ref().ok_or(w::Violation::Handshake)?;
-                    let grant = convert::permission(&g, &p, ack)?;
-                    let info = GrantInfo {
-                        fixed: g.fixed_reservation,
-                        plan: g.plan,
-                        count: grant.outputs.count,
-                        threads: g.decoder_threads,
-                    };
-                    #[cfg(test)]
-                    (self.probe)(Point::Answering(w::Kind::Grant));
-                    if reply.answer(grant).is_ok() {
-                        let candidate = b.candidate.as_mut().ok_or(w::Violation::Graph)?;
-                        candidate.grant = Some(info);
-                    }
-                }
-            }
+            M::Grant(g) => self.grant(&g)?,
             M::DenyPlan(d) => {
                 if let Some(Question::Plan(_, reply)) = self.lock().questions.remove(&d.request) {
                     let _ = reply.deny(convert::denial(&d.reason));
@@ -136,5 +166,31 @@ impl Desk {
             _ => return Err(w::Violation::Direction),
         }
         Ok(())
+    }
+
+    #[cfg(windows)]
+    fn duplicates(
+        &self,
+        owner_pid: u32,
+        handles: &[U],
+    ) -> Result<Vec<std::os::windows::io::OwnedHandle>, String> {
+        let owner = self
+            .config
+            .owner
+            .as_ref()
+            .filter(|o| o.pid() == owner_pid)
+            .ok_or("shared owner mismatch")?;
+        handles
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let copy = owner
+                    .duplicate(h.0)
+                    .map_err(|e| format!("shared handle {i}: {e}"))?;
+                #[cfg(test)]
+                (self.probe)(Point::Duplicate(weftcut_d3d::test_support::value(&copy)));
+                Ok(copy)
+            })
+            .collect()
     }
 }

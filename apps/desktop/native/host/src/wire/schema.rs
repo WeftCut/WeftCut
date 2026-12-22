@@ -273,7 +273,7 @@ pub enum Outputs {
         /// Host storage IDs.
         reservation_ids: Vec<U>,
     },
-    /// One premultiplied texture per distinct parent handle.
+    /// One premultiplied texture per distinct owner handle.
     Shared {
         /// Main generation.
         output_set: U,
@@ -287,9 +287,9 @@ pub enum Outputs {
         alpha: Premultiplied,
         /// High and low halves as eight lowercase hex digits each separated by a colon.
         adapter_luid: String,
-        /// Authenticated parent process.
+        /// PID of the pinned handle owner, normally the worker's launch parent.
         owner_pid: u32,
-        /// Parent NT handle values as unsigned decimal strings.
+        /// Owner NT handle values as unsigned decimal strings.
         handles: Vec<U>,
         /// Host storage IDs.
         reservation_ids: Vec<U>,

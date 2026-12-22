@@ -1,5 +1,5 @@
-//! The adapter owns document work. Only the atomic switch to a session
-//! handle shares a critical section with reader and producer callbacks.
+//! Stage preparation on the adapter thread leaves the reader free to serve
+//! the current scope during document work.
 
 use super::*;
 use serde_json::Value;
@@ -81,6 +81,9 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
     };
     let transport = match s.transport {
         w::Transport::Planes => e::Transport::Planes,
+        #[cfg(windows)]
+        w::Transport::SharedD3d11 => e::Transport::SharedD3d11,
+        #[cfg(not(windows))]
         w::Transport::SharedD3d11 => {
             return Err(Rejection::Refused(w::Reason::Refused(
                 w::Refusal::Transport,

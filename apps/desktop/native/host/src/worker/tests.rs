@@ -286,6 +286,10 @@ fn viewer_keeps_the_failure_after_publication() {
 }
 
 fn reference(s: &Stage) -> Vec<u8> {
+    render(s, 0).0
+}
+
+fn render(s: &Stage, audible_us: i64) -> (Vec<u8>, Option<i64>) {
     let scene = weftcut_project::describe(&serde_json::Value::Object(s.project.clone()), |id| {
         Ok(s.paths[id].clone().into())
     })
@@ -302,9 +306,17 @@ fn reference(s: &Stage) -> Vec<u8> {
                 s.policy.gpu_timeout_ms,
             )
             .unwrap(),
-            adapter: e::AdapterPolicy::AllowSoftware,
+            adapter: if s.require_hardware {
+                e::AdapterPolicy::RequireHardware
+            } else {
+                e::AdapterPolicy::AllowSoftware
+            },
             output: e::OutputFormat::Rgba8,
-            transport: e::Transport::Planes,
+            transport: match s.transport {
+                #[cfg(windows)]
+                Transport::SharedD3d11 => e::Transport::SharedD3d11,
+                _ => e::Transport::Planes,
+            },
         })
         .map_err(|_| ())
         .unwrap();
@@ -314,7 +326,7 @@ fn reference(s: &Stage) -> Vec<u8> {
             epoch: 1,
             sequence: 1,
             observed_us: clock.now_us(),
-            audible_us: 0,
+            audible_us,
             playing: false,
         })
         .unwrap();
@@ -325,9 +337,11 @@ fn reference(s: &Stage) -> Vec<u8> {
         }
     }
     let mut pixels = vec![];
+    let mut pts = None;
     let mut sink = e::Consume::new(
         |p, _| Ok(p.read_rgba()?),
-        |_, bytes| {
+        |info, bytes| {
+            pts = info.selections.first().map(|s| s.pts_us);
             pixels = bytes;
             control.shutdown();
             Ok(())
@@ -340,7 +354,7 @@ fn reference(s: &Stage) -> Vec<u8> {
         &mut Stop(control.clone()),
     );
     assert_eq!(exit.last.unwrap().reason, e::EndReason::Shutdown);
-    pixels
+    (pixels, pts)
 }
 
 #[test]
@@ -554,6 +568,12 @@ pub(super) enum Point {
     After(Kind),
     Quoting,
     Publishing,
+    #[cfg(windows)]
+    Written,
+    #[cfg(windows)]
+    Duplicate(u64),
+    #[cfg(windows)]
+    ImportsDropped(bool),
     Rejected,
     Refusing,
     Withdrawing,
@@ -1308,4 +1328,19 @@ fn duplicate_capacity_answers_cannot_strand_the_reader() {
             .count(),
         1
     );
+}
+
+#[cfg(windows)]
+mod shared;
+
+#[test]
+fn shared_offer_requires_a_windows_owner() {
+    let mut config = launch(Mode::Viewer);
+    config.transport = Transport::SharedD3d11;
+    assert!(config.offer().transports.is_empty());
+    #[cfg(windows)]
+    {
+        config.owner = Some(weftcut_d3d::HandleOwner::current().unwrap());
+        assert_eq!(config.offer().transports, [Transport::SharedD3d11]);
+    }
 }
