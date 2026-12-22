@@ -306,8 +306,9 @@ test('Place on timeline puts the take on a new track at the typed time, and one 
     await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
     await pill.click()
     await page.locator('[data-work="recording"]').getByRole('button', { name: 'Stop recording' }).click()
-    await expect(page.locator('.recording-dot')).toBeHidden({ timeout: 30_000 })
-    await expect(page.getByTestId('recording-placeholder')).toHaveCount(0)
+    // The placeholder's header carries a recording dot too: it goes once the take is placed.
+    await expect(page.getByTestId('recording-placeholder')).toHaveCount(0, { timeout: 30_000 })
+    await expect(page.getByTestId('status-bar-work').locator('.recording-dot')).toHaveCount(0)
 
     const placed = await summary()
     const media = placed.media.find(m => m.label.startsWith('voice'))
