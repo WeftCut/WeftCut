@@ -4,6 +4,7 @@
 
 /// GPU memory apart from system RAM, as far as this machine shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // each OS's probe builds only the variants it can tell apart.
 pub enum DedicatedGpu {
     /// No GPU with memory of its own, or none that could be read.
     None,
@@ -74,7 +75,7 @@ impl DedicatedGpu {
 /// card is [`DedicatedGpu::Unsized`]: a model too large for it fails to
 /// allocate (a Linux driver does not spill into system memory) and the run
 /// retries on CPU under the CPU charge. Other drivers count as shared memory.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn linux_pci(devices: &std::path::Path) -> DedicatedGpu {
     let mut found = DedicatedGpu::None;
     let Ok(entries) = std::fs::read_dir(devices) else {
