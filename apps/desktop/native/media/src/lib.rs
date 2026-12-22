@@ -6,6 +6,7 @@ pub mod gop;
 pub mod media_time;
 pub mod seek_retry;
 pub mod software;
+pub mod stream;
 
 pub fn ffmpeg_versions() -> (String, String) {
     (

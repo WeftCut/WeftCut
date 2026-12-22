@@ -45,8 +45,14 @@ pub fn set_session_threads(threads: u32) {
     SESSION_THREADS.with(|value| value.set(Some(threads)));
 }
 static DECODE_THREADS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+/// Upper bound for software decoder thread requests.
+pub const MAX_SOFTWARE_THREADS: u32 = 16;
+
 pub fn configure_decode_threads(threads: u32) {
-    DECODE_THREADS.store(threads.clamp(1, 16), std::sync::atomic::Ordering::Relaxed);
+    DECODE_THREADS.store(
+        threads.clamp(1, MAX_SOFTWARE_THREADS),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 /// Metadata-only admission estimate. Codec-private surfaces cannot be measured
 /// exactly here; allow sixteen full RGBA-equivalent frames plus context overhead.
@@ -77,7 +83,7 @@ pub fn decode_memory_mib(path: &str) -> Result<u32, String> {
 /// families (ProRes/DNxHD) use slice-threading only (parallel WITHIN a frame, no
 /// output delay = snappy scrub); long-GOP families (MPEG-2/VC-1/WMV3), whose many
 /// inter-frames frame-threading can actually parallelise, keep FRAME|SLICE.
-fn thread_type_for(id: ffmpeg_next::codec::Id) -> i32 {
+pub(crate) fn thread_type_for(id: ffmpeg_next::codec::Id) -> i32 {
     use ffmpeg_next::codec::Id;
     match id {
         Id::PRORES | Id::DNXHD => FF_THREAD_SLICE,
@@ -145,7 +151,7 @@ impl DecodeAccel {
     /// The hardware surface format the decoder yields for this lane — what
     /// `get_format` must select to keep frames on the GPU, and what the probe
     /// checks to prove hardware decode actually engaged. `None` for software.
-    fn hw_pix_fmt(&self) -> Option<Pixel> {
+    pub(crate) fn hw_pix_fmt(&self) -> Option<Pixel> {
         match self {
             DecodeAccel::Software => None,
             DecodeAccel::Nvdec => Some(Pixel::CUDA),
@@ -271,7 +277,7 @@ pub fn vaapi_copyback_supported() -> bool {
 /// (see [`vaapi_copyback_supported`], which also pins the bundled libva so the
 /// implib resolves it) — turning the would-be uncatchable abort on the first
 /// mapped frame into a graceful `Err` + software fallback.
-unsafe fn attach_hw_device(
+pub(crate) unsafe fn attach_hw_device(
     codec_ctx: &mut ffmpeg_next::codec::context::Context,
     accel: &DecodeAccel,
 ) -> Result<*mut ffs::AVBufferRef, String> {
@@ -1093,6 +1099,15 @@ fn is_rgb_coded(fmt: Pixel) -> bool {
     }
 }
 
+fn pack_sws(
+    src: (Pixel, u32, u32),
+    dst: (Pixel, u32, u32),
+    plane: PlaneColor,
+    flags: Flags,
+) -> Result<SwsContext, ffmpeg_next::Error> {
+    configured_sws(src, dst, plane, flags).map(|(context, _)| context)
+}
+
 /// A swscale context that converts format and size into planes carrying
 /// `plane`: a YCbCr source's levels and matrix pass through untouched, an
 /// RGB-coded source is converted into `plane`.
@@ -1108,12 +1123,12 @@ fn is_rgb_coded(fmt: Pixel) -> bool {
 /// LANDMINE: left to itself swscale converts RGB with BT.601 at full range,
 /// which the ingest reads with `plane`'s matrix and range (red 255 shown 29–40
 /// off), so an RGB-coded source's matrix and range are set explicitly.
-fn pack_sws(
+pub(crate) fn configured_sws(
     (src_fmt, src_w, src_h): (Pixel, u32, u32),
     (dst_fmt, dst_w, dst_h): (Pixel, u32, u32),
     plane: PlaneColor,
     flags: Flags,
-) -> Result<SwsContext, ffmpeg_next::Error> {
+) -> Result<(SwsContext, i32), ffmpeg_next::Error> {
     let mut sws = SwsContext::get(src_fmt, src_w, src_h, dst_fmt, dst_w, dst_h, flags)?;
     let (mut inv_table, mut table) = (ptr::null_mut(), ptr::null_mut());
     let (mut src_range, mut dst_range) = (0, 0);
@@ -1121,7 +1136,7 @@ fn pack_sws(
     // SAFETY: `sws` is a live context; the out-pointers are valid for the call
     // and the tables it returns are owned by the context they go back into.
     // `sws_getCoefficients` returns a static table.
-    unsafe {
+    let status = unsafe {
         let ctx = sws.as_mut_ptr();
         // Fails only for a null context.
         if ffs::sws_getColorspaceDetails(
@@ -1142,14 +1157,16 @@ fn pack_sws(
             let dst_range = i32::from(plane.full_range);
             ffs::sws_setColorspaceDetails(
                 ctx, inv_table, src_range, table, dst_range, brightness, contrast, saturation,
-            );
+            )
         } else if src_range != dst_range {
             ffs::sws_setColorspaceDetails(
                 ctx, inv_table, src_range, table, src_range, brightness, contrast, saturation,
-            );
+            )
+        } else {
+            0
         }
-    }
-    Ok(sws)
+    };
+    Ok((sws, status))
 }
 
 /// Convert a decoded `VideoFrame` of `(src_w, src_h)` to tightly-packed NV12

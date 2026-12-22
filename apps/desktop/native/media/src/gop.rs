@@ -35,9 +35,27 @@ pub(crate) unsafe fn index_entries(
         target_ticks,
         ffs::AVSEEK_FLAG_BACKWARD,
     );
-    let count = ffs::avformat_index_get_entries_count(stream);
-    let last = ffs::avformat_index_get_entry(stream, count - 1);
-    (!entry.is_null() && !last.is_null()).then(|| ((*entry).timestamp, (*last).timestamp))
+    // SAFETY: both lookups belong to this live stream. Each pointer is
+    // borrowed only until the next call on the stream or format context.
+    unsafe {
+        index_pair(entry, || {
+            let count = ffs::avformat_index_get_entries_count(stream);
+            ffs::avformat_index_get_entry(stream, count - 1)
+        })
+    }
+}
+
+/// # Safety
+/// Each non-null entry must be readable until the next lookup.
+unsafe fn index_pair(
+    entry: *const ffs::AVIndexEntry,
+    last: impl FnOnce() -> *const ffs::AVIndexEntry,
+) -> Option<(i64, i64)> {
+    // SAFETY: each borrow ends with the timestamp copy, before another lookup.
+    unsafe {
+        let key = entry.as_ref()?.timestamp;
+        Some((key, last().as_ref()?.timestamp))
+    }
 }
 
 /// Whether the index rules out a key packet after the decoded frontier and at
@@ -114,4 +132,21 @@ mod tests {
         // A target behind the frontier is not a forward jump.
         assert!(!index_rules_out_key(4_000_000, 3_000_000, 0, 9_000_000));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn index_timestamp_is_copied_before_next_stream_call() {
+    // SAFETY: AVIndexEntry contains only integer fields and bit storage.
+    let mut slot: ffs::AVIndexEntry = unsafe { std::mem::zeroed() };
+    slot.timestamp = 17;
+    let entry = &raw mut slot;
+    // SAFETY: the same live entry models storage recycled by the next call.
+    let pair = unsafe {
+        index_pair(entry, || {
+            (*entry).timestamp = 29;
+            entry
+        })
+    };
+    assert_eq!(pair, Some((17, 29)));
 }
