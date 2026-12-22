@@ -3188,16 +3188,10 @@ dependencies = [
 name = "weftcut-host"
 version = "0.0.0"
 dependencies = [
- "pollster",
- "serde_json",
  "weftcut-color",
- "weftcut-d3d",
  "weftcut-engine",
  "weftcut-media",
- "weftcut-playback",
- "weftcut-project",
  "weftcut-video",
- "windows 0.62.2",
 ]
 
 [[package]]
