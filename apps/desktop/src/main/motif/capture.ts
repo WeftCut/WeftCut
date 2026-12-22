@@ -1,4 +1,4 @@
-import { app, nativeImage, type Session } from 'electron'
+import { nativeImage, type Session } from 'electron'
 import type { MotifOsrFrame } from './offscreenFrames.js'
 import type { MotifMarkerReader, MotifTextureReader } from './native.js'
 import { CaptureQueue, type CaptureArgs, type CaptureOptions, type CaptureRun, type Rendered } from './captureQueue.js'
@@ -14,7 +14,7 @@ import { fitsMotifTexture } from '../../shared/motifs/limits.js'
 import type { MotifTuning } from '../../shared/motifs/tuning.js'
 import type { MotifResolver } from './resolver.js'
 import type { MotifFramePriority, MotifPresence } from '../../shared/motifs/frameTransport.js'
-import { backgroundResourcePause, onBackgroundResourceChange, processMemoryMiB } from '../resources.js'
+import { backgroundResourcePause, onBackgroundResourceChange, processMemoryMiB, processMemoryOf } from '../resources.js'
 import { resourceAllocation } from '../../shared/resource-policy.js'
 
 /** The tuning keys the capture hosts run on (`shared/motifs/tuning.ts`). */
@@ -99,7 +99,6 @@ export class MotifCapturer {
   private readonly buildMs: number[] = []
   private readonly firstStepMs: number[] = []
   /// The renderer processes' working sets (MiB) by pid, and when they were read.
-  private hostMemory: { at: number; byPid: Map<number, number> } = { at: -Infinity, byPid: new Map() }
 
   constructor(deps: MotifCapturerDeps) {
     this.tuning = deps.tuning
@@ -330,18 +329,11 @@ export class MotifCapturer {
     return measured.length ? measured[Math.floor(measured.length / 2)]! : this.tuning.hostMemoryMib
   }
 
-  /// A host's renderer working set (MiB), from process metrics read again
-  /// after a second or for a process they lack; null when it is not among them.
+  /// A host's renderer memory (MiB), from the same sample as
+  /// `processMemoryMiB`, so subtracting the hosts from that total leaves the
+  /// rest of the app in one measure; null when the sample lacks the host.
   private memoryOf(host: CaptureHost): number | null {
-    const pid = host.pid
-    if (pid === null) return null
-    const now = performance.now()
-    if (now - this.hostMemory.at >= 1000 || !this.hostMemory.byPid.has(pid)) {
-      const byPid = new Map<number, number>()
-      for (const metric of app.getAppMetrics()) byPid.set(metric.pid, metric.memory.workingSetSize / 1024)
-      this.hostMemory = { at: now, byPid }
-    }
-    return this.hostMemory.byPid.get(pid) ?? null
+    return host.pid === null ? null : processMemoryOf(host.pid)
   }
 
   /** A preview document's Motif presence: the content versions visible at its

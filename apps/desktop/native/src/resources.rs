@@ -1187,8 +1187,8 @@ pub fn resources_snapshot() -> String {
     serde_json::to_string(&governor().snapshot()).unwrap()
 }
 
-/// Same process-tree sampler on Windows, macOS and Linux. RSS/working sets can
-/// include shared pages; this is a pressure signal, not a claim of unique RAM.
+/// Same process-tree sampler on Windows, macOS and Linux: the private
+/// footprint of the app and every descendant (`memory::private_bytes`).
 /// Runs off the Electron thread. Parent traversal includes ffmpeg/model children.
 #[cfg_attr(test, allow(dead_code))] // NAPI exports have no callers in the Rust test binary.
 #[napi]
@@ -1210,18 +1210,25 @@ pub async fn resources_memory() -> napi::Result<ResourceMemorySample> {
                 .map(|(pid, process)| (*pid, process.parent())),
             |pid| memory::process_started(&system, pid),
         );
-        let process_mib = owned
+        let mut processes: Vec<ProcessMemory> = owned
             .iter()
-            .filter_map(|pid| system.process(*pid))
-            .map(|process| process.memory())
-            .sum::<u64>() as f64
-            / 1048576.0;
-        let mut pids: Vec<u32> = owned.iter().map(|pid| pid.as_u32()).collect();
-        pids.sort_unstable();
+            .filter_map(|pid| {
+                let process = system.process(*pid)?;
+                // Without a private figure (the process exited after the
+                // listing, or a Windows build that reports none) a process
+                // counts its listed resident size, not nothing.
+                let bytes = memory::private_bytes(*pid).unwrap_or_else(|| process.memory());
+                Some(ProcessMemory {
+                    pid: pid.as_u32(),
+                    mib: bytes as f64 / 1048576.0,
+                })
+            })
+            .collect();
+        processes.sort_unstable_by_key(|process| process.pid);
         Ok(ResourceMemorySample {
-            process_mib,
+            process_mib: processes.iter().map(|process| process.mib).sum(),
             available_mib: memory::available_memory(&system),
-            pids,
+            processes,
         })
     })
     .await
@@ -1233,7 +1240,13 @@ pub struct ResourceMemorySample {
     pub process_mib: f64,
     pub available_mib: Option<f64>,
     /// The processes `process_mib` sums: this one and its descendants.
-    pub pids: Vec<u32>,
+    pub processes: Vec<ProcessMemory>,
+}
+
+#[napi(object)]
+pub struct ProcessMemory {
+    pub pid: u32,
+    pub mib: f64,
 }
 
 fn process_memory_refresh() -> sysinfo::ProcessRefreshKind {
@@ -1438,29 +1451,21 @@ mod tests {
             })
             .collect();
         let sample = resources_memory().await;
-        let mut reference = sysinfo::System::new();
-        let root = sysinfo::Pid::from_u32(std::process::id());
-        reference.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::Some(&[root]),
-            true,
-            sysinfo::ProcessRefreshKind::nothing()
-                .with_memory()
-                .without_tasks(),
-        );
+        let own = memory::private_bytes(sysinfo::Pid::from_u32(std::process::id())).unwrap() as f64
+            / 1048576.0;
         barrier.wait();
         for thread in threads {
             thread.join().unwrap();
         }
         let sample = sample.unwrap();
-        let rss_mib = reference.process(root).unwrap().memory() as f64 / 1048576.0;
+        let pids: Vec<u32> = sample.processes.iter().map(|p| p.pid).collect();
         assert!(sample.process_mib > 0.0);
-        assert!(sample.pids.contains(&std::process::id()));
-        // Allow sampling/allocator drift, but never one full RSS per thread.
+        assert!(pids.contains(&std::process::id()));
+        // Allow sampling/allocator drift, but never one full footprint per thread.
         assert!(
-            sample.process_mib < rss_mib * 2.0,
-            "{} vs {rss_mib} over {:?}",
+            sample.process_mib < own * 2.0,
+            "{} vs {own} over {pids:?}",
             sample.process_mib,
-            sample.pids
         );
         assert!(sample.available_mib.is_some_and(|mib| mib > 0.0));
     }
@@ -1510,11 +1515,11 @@ mod tests {
             .find_map(|line| line.unwrap().strip_prefix("grandchild=")?.parse().ok())
             .unwrap();
         let sample = resources_memory().await.unwrap();
+        let pids: Vec<u32> = sample.processes.iter().map(|p| p.pid).collect();
         assert!(
-            sample.pids.contains(&child.id()) && sample.pids.contains(&grandchild),
-            "{} and {grandchild} in {:?}",
+            pids.contains(&child.id()) && pids.contains(&grandchild),
+            "{} and {grandchild} in {pids:?}",
             child.id(),
-            sample.pids
         );
         drop(child.stdin.take());
         lines.for_each(drop);

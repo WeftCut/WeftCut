@@ -2,7 +2,9 @@ import { createRequire } from 'node:module';
 import type { ResourceAllocation, ResourceStatus } from '../shared/resource-policy';
 import { resourceAllocation, RESOURCE_CAPACITY_EXCEEDED } from '../shared/resource-policy';
 
-export interface ResourceMemorySample { processMib: number; availableMib?: number | null }
+/** The app's process tree: each process's private footprint (MiB) and their
+ *  sum. File-backed pages are not in it (`resources/memory.rs`). */
+export interface ResourceMemorySample { processMib: number; availableMib?: number | null; processes: { pid: number; mib: number }[] }
 interface NativeResources {
   resourcesConfigure(json: string): void;
   resourcesPlanExport(options: string, nativeEncoder: boolean): string;
@@ -90,11 +92,19 @@ export function resourceSnapshot(): Pick<ResourceStatus, 'active' | 'waiting' | 
   return JSON.parse(getNative().resourcesSnapshot());
 }
 export function processTreeMemory(): Promise<ResourceMemorySample> { return getNative().resourcesMemory(); }
-let processMemory: number | null = null;
+let processMemory: { total: number; byPid: ReadonlyMap<number, number> } | null = null;
 /** The app's process-tree memory from the last fresh sample (resourceIpc),
  * null without one. Capture hosts are in it: each is a renderer process. */
-export function processMemoryMiB(): number | null { return processMemory; }
-export function noteProcessMemory(mib: number | null): void { processMemory = mib; }
+export function processMemoryMiB(): number | null { return processMemory?.total ?? null; }
+/** One process's share of `processMemoryMiB`, null when the last sample lacks it. */
+export function processMemoryOf(pid: number): number | null { return processMemory?.byPid.get(pid) ?? null; }
+/** A total without `processes` keeps the last per-process figures: the total
+ * is the pressure reading, which outlives the sample it came from until it
+ * expires (`MEMORY_SAMPLE_TTL_MS`). */
+export function noteProcessMemory(total: number | null, processes?: ResourceMemorySample['processes']): void {
+  if (total === null) processMemory = null;
+  else processMemory = { total, byPid: processes ? new Map(processes.map(p => [p.pid, p.mib])) : processMemory?.byPid ?? new Map() };
+}
 export function notifyResourceCacheWrite(): void {
   void native?.resourcesCacheWritten(false).catch(error => console.warn('Cache maintenance could not start', error));
 }

@@ -71,7 +71,7 @@ Retry; telemetry failure never blocks editing.
 | Interactive | On-demand frames, audio effects, audio export, mux. Waits time out after 15 s; renderer requests fail promptly. |
 | User compute | Transcription audio slice/normalize and description frame sampling (`resources::user_compute`). Ignores the background cap and the playback gate; still blocked by memory pressure, a finishing export, or a full CPU/memory budget. While it waits no new background claim is admitted; running derivatives are never interrupted (a killed proxy has no resume). Waits at most 60 s (`USER_COMPUTE_WAIT`; interactive's 15 s fails routinely behind a transcode or a mux), then fails with `resource-capacity-exceeded:` naming the rule (`memory` / `finalization` / `budget`, also the queued job's reason). 128 MiB; frame sampling holds one admission across all its frames. |
 | Export admission | The whole export working set at once, after a 64 MiB metadata preflight admitted the same way ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)). Waits with no deadline until admitted or cancelled (the job reads `queued` with the holders); only a set larger than the working allowance refuses at once. While it waits no new background claim is admitted; running derivatives keep their leases. |
-| Export finalization | Stream-copy tail reserved before encoding and lent to production; runs ahead of new compute; ordinary RSS pressure does not block it, critical host memory does ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)). |
+| Export finalization | Stream-copy tail reserved before encoding and lent to production; runs ahead of new compute; ordinary process-tree pressure does not block it, critical host memory does ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)). |
 
 Resident decoders keep memory leases and per-session thread caps but no
 exclusive job slot while idle, so a single-core allocation can still start an
@@ -102,9 +102,21 @@ default and applies to the next export.
 
 ## Memory telemetry and pressure
 
-Process-tree RSS (Electron plus native children; Linux thread entries
-excluded) and host available memory are sampled once per second through
-sysinfo. This is a conservative pressure signal, not unique physical RAM or VRAM.
+Process-tree memory (Electron plus native children; Linux thread entries
+excluded) and host available memory are sampled once per second. Each process
+counts its private memory: Windows private working set, macOS
+`phys_footprint`, Linux `RssAnon + VmSwap`. File-backed pages (libraries, a
+model's mapped weights) are left out: they are reclaimable, and resident size
+charges them again to every process that maps them. Shared anonymous memory is
+left out on Windows and Linux and charged to each process that touches it on
+macOS. Windows counts only private pages in RAM: its private commit
+(`PrivateUsage`) also holds the backing WDDM reserves for GPU allocations, so a
+local model with its weights in VRAM would read as their full size. Paged-out
+memory therefore counts on macOS and Linux but not on Windows, where the
+critical host signal below still sees the shortage. A Windows build that does
+not report the private working set (before the September 2023 update of
+Windows 10 22H2 and Windows 11 22H2) counts each process's working set. Motif
+capture hosts are measured from the same sample.
 
 - macOS host availability = Mach VM free + inactive + purgeable pages ×
   page size, **without** subtracting compressor pages: sysinfo 0.37 subtracts
@@ -114,8 +126,9 @@ sysinfo. This is a conservative pressure signal, not unique physical RAM or VRAM
   the 15 s interactive deadline), including while a query hangs; late results
   are discarded. Expired signals stop contributing pressure; the reservation
   ledger keeps limiting work.
-- RSS above target, or host available below 256 MiB (critical), closes new
-  admission and halves picture retention. Recovery: RSS below 80 % of target;
+- Process-tree memory above target, or host available below 256 MiB
+  (critical), closes new admission and halves picture retention. Recovery:
+  process-tree memory below 80 % of target;
   host above 512 MiB.
 
 CI uses the same defaults and pressure policy as the app; do not hide platform

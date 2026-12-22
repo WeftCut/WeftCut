@@ -106,7 +106,7 @@ test('process-tree memory includes native children and grandchildren and falls a
     await expect.poll(async () => (await page.evaluate(() => window.api.resources.status())).memory_scope).toBe('process-tree')
     const sample = () => app.evaluate(async (_electron, addon) => {
       const native = process.getBuiltinModule('module').createRequire(addon)(addon)
-      return native.resourcesMemory() as Promise<{ processMib: number; availableMib?: number; pids: number[] }>
+      return native.resourcesMemory() as Promise<{ processMib: number; availableMib?: number; processes: { pid: number; mib: number }[] }>
     }, addon)
     const before = await sample()
     // A child of the app and a child of that child, each alive until its stdin ends.
@@ -137,10 +137,11 @@ test('process-tree memory includes native children and grandchildren and falls a
     const during = await sample()
     // The sample names the processes it sums, so inclusion is read from it
     // and not inferred from how much the total moved.
-    const counted = (pids: number[], pid: number) => pids.filter(p => p === pid).length
-    expect(before.pids).not.toContain(descendants.child)
-    expect(counted(during.pids, descendants.child)).toBe(1)
-    expect(counted(during.pids, descendants.grandchild)).toBe(1)
+    const pids = (s: Awaited<ReturnType<typeof sample>>) => s.processes.map(p => p.pid)
+    const counted = (s: Awaited<ReturnType<typeof sample>>, pid: number) => pids(s).filter(p => p === pid).length
+    expect(pids(before)).not.toContain(descendants.child)
+    expect(counted(during, descendants.child)).toBe(1)
+    expect(counted(during, descendants.grandchild)).toBe(1)
     expect(during.processMib).toBeGreaterThan(0)
     expect(during.availableMib).toBeGreaterThan(0)
     await app.evaluate(async () => {
@@ -149,8 +150,8 @@ test('process-tree memory includes native children and grandchildren and falls a
       delete (globalThis as any).__resourceMemoryChild
     })
     const after = await sample()
-    expect(after.pids).not.toContain(descendants.child)
-    expect(after.pids).not.toContain(descendants.grandchild)
+    expect(pids(after)).not.toContain(descendants.child)
+    expect(pids(after)).not.toContain(descendants.grandchild)
     await testInfo.attach('process-tree-memory', { contentType: 'application/json', body: JSON.stringify({ before, during, after, descendants }, null, 2) })
   } finally {
     await app.evaluate(() => { (globalThis as any).__resourceMemoryChild?.stdin.end() }).catch(() => {})
