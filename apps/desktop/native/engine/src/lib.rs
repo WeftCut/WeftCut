@@ -3,6 +3,7 @@
 
 mod admission;
 mod control;
+pub mod cursor;
 mod driver;
 mod output;
 mod plan;

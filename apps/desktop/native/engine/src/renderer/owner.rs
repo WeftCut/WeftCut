@@ -94,8 +94,8 @@ fn duplicate(input: &Input, source: &Source) -> Result<Input, EndReason> {
         },
     })
 }
-fn valid(frame: &Decoded, input: InputRequirements, target: i64) -> bool {
-    if frame.pts_us > target || frame.duration_us.is_some_and(|d| d <= 0) {
+fn valid(frame: &Decoded, input: InputRequirements, target: i64, opening: bool) -> bool {
+    if (frame.pts_us > target) != opening || frame.duration_us.is_some_and(|d| d <= 0) {
         return false;
     }
     match (input, &frame.pixels) {
@@ -191,11 +191,13 @@ impl Local {
                 let result = cursor.decoder.frame_at_or_before(t, c, work).map_err(|e| {
                     EndReason::Source(SourceFailure::from_source(&cursor.source, e))
                 })?;
-                let Decode::Frame(frame) = result else {
-                    return cancelled(c);
+                let (frame, opening) = match result {
+                    Decode::Frame(f) => (f, false),
+                    Decode::Opening(f) => (f, true),
+                    Decode::Cancelled => return cancelled(c),
                 };
                 if !matches_input(cursor.decoder.input(), cursor.input)
-                    || !valid(&frame, cursor.input, t)
+                    || !valid(&frame, cursor.input, t, opening)
                 {
                     return Err(descriptor(
                         &cursor.source,

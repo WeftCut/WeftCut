@@ -1655,3 +1655,24 @@ fn pending_reclamation_receives_a_spare_answer_once() {
 }
 
 pub(crate) mod render;
+
+#[test]
+fn standalone_cancellation_is_private_to_the_token_and_its_clones() {
+    let (producer, control, _) = create(Arc::new(Factory(false))).unwrap();
+    let _stage = control.stage(stage()).ok().unwrap();
+    let scope = lock(&producer.ingress.gate).candidate.clone().unwrap();
+    let (token, handle) = Cancel::standalone().unwrap();
+    let other = Cancel::standalone().unwrap().0;
+    assert!(!token.belongs_to(&scope));
+    assert!(!token.is_cancelled());
+    assert_eq!(
+        token.wait_until(token.clock().now_us()),
+        WaitResult::Deadline
+    );
+    let child = token.clone();
+    handle.cancel();
+    assert!(token.is_cancelled());
+    assert_eq!(child.wait_until(0), WaitResult::Cancelled);
+    assert!(!other.is_cancelled());
+    assert!(!scope.stopped());
+}

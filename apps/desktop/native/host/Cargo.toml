@@ -10,3 +10,6 @@ weftcut-engine = { path = "../engine" }
 weftcut-color = { path = "../color" }
 weftcut-media = { path = "../media" }
 weftcut-video = { path = "../video", features = ["wgpu"] }
+
+[dev-dependencies]
+weftcut-media = { path = "../media", features = ["test-support"] }

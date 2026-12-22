@@ -57,8 +57,11 @@ pub struct Decoded {
 
 /// Result of an owner operation that did not fail.
 pub enum Decode {
-    /// Selection at the requested time.
+    /// Last picture in presentation order at or before the target.
     Frame(Decoded),
+    /// First picture at its true PTS, strictly after the target. Use only
+    /// when the stream has no picture at or before the requested time.
+    Opening(Decoded),
     /// Cooperative interruption with no selection.
     Cancelled,
 }
@@ -79,7 +82,8 @@ pub struct DecodeWork {
 pub trait FrameSource {
     /// Immutable until close.
     fn input(&self) -> &Input;
-    /// Greatest supported PTS at or before a nonnegative target.
+    /// Select the last picture at the greatest PTS at or before a nonnegative
+    /// target. If the target precedes the first picture, return [Decode::Opening].
     /// Record this call’s work in the initially zeroed counters.
     /// Preserve a valid cursor on cancellation or require a fresh seek.
     fn frame_at_or_before(
@@ -143,7 +147,7 @@ pub enum SourceFailureKind {
 }
 
 /// Unqualified error supplied by a decoder.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SourceError {
     /// Failed operation.
     pub phase: SourcePhase,

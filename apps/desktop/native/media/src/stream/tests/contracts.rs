@@ -579,3 +579,29 @@ fn scale_errors_keep_the_code_and_short_writes_fail() {
         Kind::Decode,
     );
 }
+
+#[test]
+fn key_flags_and_output_layout_describe_the_decoder_and_packer() {
+    for format in [SwOutFormat::Nv12, SwOutFormat::I420p10] {
+        let mut s = Stream::open(
+            TINY_H264,
+            DecodeAccel::Software,
+            format,
+            PlaneColor::BT709_LIMITED,
+            1,
+            &live(),
+        )
+        .unwrap();
+        assert_eq!(s.output_format(), format);
+        let mut flags = Vec::new();
+        while let Some(f) = s.next_frame(&live()).unwrap() {
+            assert_eq!(f.is_key(), f.video.is_key());
+            flags.push(f.is_key());
+            assert_eq!(
+                s.materialise(&f, &live()).unwrap().format,
+                s.output_format()
+            );
+        }
+        assert!(flags.contains(&true) && flags.contains(&false));
+    }
+}

@@ -176,6 +176,7 @@ enum Fault {
     SameContent,
     Stripe,
     Future,
+    Opening(i64),
     Duration,
     Changed,
     Odd,
@@ -301,9 +302,14 @@ impl FrameSource for Cursor {
         let mut duration = PERIOD;
         let d = self.factory.desc;
         let mut data = planes(codes(self.code, pts, d), d);
+        let mut answer: fn(Decoded) -> Decode = Decode::Frame;
         match self.factory.call(Call::Decode(t), c) {
             Some(Fault::Fail) => return Err(failure(SourcePhase::Receive)),
             Some(Fault::Cancel) => return Ok(Decode::Cancelled),
+            Some(Fault::Opening(offset)) => {
+                pts = t + offset;
+                answer = Decode::Opening;
+            }
             Some(Fault::Future) => pts = t + 1,
             Some(Fault::Duration) => duration = 0,
             Some(Fault::Short) => {
@@ -322,7 +328,7 @@ impl FrameSource for Cursor {
             _ => {}
         }
         self.serial += 1;
-        Ok(Decode::Frame(Decoded {
+        Ok(answer(Decoded {
             pts_us: pts,
             duration_us: Some(duration),
             content: ContentId::new(self.serial).unwrap(),
@@ -1534,4 +1540,35 @@ fn total_decoder_area_overflow_precedes_input_quotation() {
         plan::quote(&stage, &Factory(true), PlanId::new(1).unwrap(), 0).err(),
         Some(EndReason::InvalidStage(StageError::Overflow))
     );
+}
+
+#[test]
+fn only_a_strictly_later_opening_is_drawn_at_its_true_time() {
+    for offset in [1, 0, -1] {
+        let run = Run::with(
+            nv12(),
+            vec![Action {
+                call: Call::Decode(17),
+                gate: None,
+                fault: Some(Fault::Opening(offset)),
+            }],
+        );
+        let _h = run.start(layers(&[80]));
+        if offset > 0 {
+            let picture = run.picture();
+            let selected = &picture.selections[0];
+            assert_eq!(selected.pts_us, selected.requested_source_us + offset);
+            assert_picture(&picture, 80, 0, nv12());
+        } else {
+            assert!(matches!(
+                run.end().reason,
+                EndReason::Source(SourceFailure {
+                    phase: SourcePhase::Receive,
+                    kind: SourceFailureKind::Descriptor,
+                    ..
+                })
+            ));
+        }
+        run.stop();
+    }
 }

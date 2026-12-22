@@ -54,7 +54,9 @@ The GPU and decoder quote is separate.
 
 ## Sources and pictures
 
-Declare each source's exact input in `supports`. The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Supply tightly packed NV12 or little-endian I420p10 and keep the descriptor stable. Select at or before the requested time. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.
+For a presentation-ordered decoder, implement `weftcut_engine::cursor::Storage` and wrap it in `cursor::Cursor::new(storage, input, policy)` to get a `FrameSource`. The cursor handles at-or-before selection, repeated pictures, opening gaps, seek decisions and cancellation. Use `cursor::SeekPolicy::default()` for the desktop key-interval estimate or supply your own bounds and weights. Only the decoder needs to know how to retain frames, verify a landing and materialise the selected picture.
+
+Declare each source's exact input in `supports`. The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Supply tightly packed NV12 or little-endian I420p10 and keep the descriptor stable. Return `Decode::Frame` for the last picture at or before the requested time. For a target strictly before the first picture, return `Decode::Opening` with that picture’s true timestamp. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.
 
 With `decode_ahead`, a slot requests at most one successor after the current import. It uses the next grid position only if the same clip is still visible. The next demand can consume that job only with the same clip index, cursor incarnation and exact mapped source time under a live token. Otherwise the engine interrupts and drains it. A source error ends the scene even if no picture is due.
 

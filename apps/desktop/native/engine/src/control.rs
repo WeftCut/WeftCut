@@ -30,14 +30,66 @@ pub enum WaitResult {
 /// Interruption token scoped to an owner operation or an output copy.
 #[derive(Clone)]
 pub struct Cancel {
-    scope: Arc<Scope>,
+    scope: Arc<CancelHandle>,
     pub(crate) request: Option<Request>,
     job: Option<(Arc<AtomicU64>, JobId)>,
 }
+/// Cancellation authority for a standalone token and all its clones.
+pub struct CancelHandle {
+    clock: Clock,
+    bell: Arc<Bell>,
+    cancelled: AtomicBool,
+    #[cfg(test)]
+    polls: std::sync::OnceLock<AtomicU64>,
+}
+
+impl CancelHandle {
+    fn new(clock: Clock, bell: Arc<Bell>) -> Self {
+        Self {
+            clock,
+            bell,
+            cancelled: AtomicBool::new(false),
+            #[cfg(test)]
+            polls: Default::default(),
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn cancel_at_poll(&self, k: u64) {
+        self.polls.set(AtomicU64::new(k)).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn was_cancelled_by_poll(&self) -> bool {
+        self.polls
+            .get()
+            .is_some_and(|p| p.load(Ordering::Relaxed) == 0)
+    }
+
+    /// Permanently cancel the token and wake cooperative waits.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.bell.signal();
+    }
+}
+
 impl Cancel {
+    /// Create an independent token and handle for source tests and adapters.
+    /// The token belongs to no session. Dropping the handle leaves it live.
+    pub fn standalone() -> Result<(Self, Arc<CancelHandle>), ConfigError> {
+        let handle = Arc::new(CancelHandle::new(Clock::new(), Arc::new(Bell::new()?)));
+        Ok((
+            Self {
+                scope: handle.clone(),
+                request: None,
+                job: None,
+            },
+            handle,
+        ))
+    }
+
     pub(crate) fn new(scope: &Arc<Scope>, request: Option<Request>) -> Self {
         Self {
-            scope: scope.clone(),
+            scope: scope.cancel.clone(),
             request,
             job: None,
         }
@@ -57,10 +109,18 @@ impl Cancel {
         }
     }
     pub(crate) fn belongs_to(&self, scope: &Arc<Scope>) -> bool {
-        Arc::ptr_eq(&self.scope, scope) && self.request.is_some()
+        Arc::ptr_eq(&self.scope, &scope.cancel) && self.request.is_some()
     }
     /// Check between bounded operations, including before returning a result.
     pub fn is_cancelled(&self) -> bool {
+        #[cfg(test)]
+        if let Some(polls) = self.scope.polls.get() {
+            if polls.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                == Ok(1)
+            {
+                self.scope.cancelled.store(true, Ordering::Release);
+            }
+        }
         self.scope.cancelled.load(Ordering::Acquire)
             || self.request.as_ref().is_some_and(Request::interrupted)
             || self
@@ -82,25 +142,25 @@ impl Cancel {
 pub(crate) struct Scope {
     pub id: SessionId,
     pub signals: Signals,
-    clock: Clock,
-    bell: Arc<Bell>,
-    cancelled: AtomicBool,
+    cancel: Arc<CancelHandle>,
     cause: Mutex<Option<(EndReason, MonoUs)>>,
 }
 impl Scope {
     pub fn stopped(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.cancel.cancelled.load(Ordering::Acquire)
     }
     pub fn close(&self, reason: EndReason) -> (EndReason, MonoUs) {
         let mut cause = lock(&self.cause);
         if cause.is_none() {
-            *cause = Some((reason.clone(), self.clock.now_us()));
-            self.cancelled.store(true, Ordering::Release);
+            *cause = Some((reason.clone(), self.cancel.clock.now_us()));
+            self.cancel.cancelled.store(true, Ordering::Release);
             self.signals.retire();
             // A failed publication can already have consumed playback's final wake.
-            self.bell.signal();
+            self.cancel.bell.signal();
         }
-        cause.clone().unwrap_or((reason, self.clock.now_us()))
+        cause
+            .clone()
+            .unwrap_or((reason, self.cancel.clock.now_us()))
     }
 }
 
@@ -228,9 +288,10 @@ impl Control {
         let scope = Arc::new(Scope {
             id,
             signals: input.signals(),
-            clock: ingress.clock.clone(),
-            bell: ingress.bell.clone(),
-            cancelled: AtomicBool::new(false),
+            cancel: Arc::new(CancelHandle::new(
+                ingress.clock.clone(),
+                ingress.bell.clone(),
+            )),
             cause: Mutex::default(),
         });
         gate.candidate = Some(scope.clone());
@@ -280,4 +341,24 @@ impl SessionControl {
             scope.close(EndReason::Host(error));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn standalone_cancel_wakes_a_parked_waiter() {
+    use std::{sync::mpsc, thread, time::Duration};
+    let (token, handle) = Cancel::standalone().unwrap();
+    let (waiting, parked) = mpsc::channel();
+    handle.bell.waiting.set(waiting).unwrap();
+    let (send, done) = mpsc::channel();
+    let waiter = thread::spawn(move || send.send(token.wait_until(u64::MAX)).unwrap());
+    let limit = Duration::from_secs(10);
+    assert_eq!(parked.recv_timeout(limit).unwrap(), u64::MAX);
+    handle.cancel();
+    assert!(
+        handle.bell.pending(),
+        "cancellation did not signal the waiter"
+    );
+    assert_eq!(done.recv_timeout(limit).unwrap(), WaitResult::Cancelled);
+    waiter.join().unwrap();
 }

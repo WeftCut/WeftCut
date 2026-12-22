@@ -148,7 +148,7 @@ pub struct Info {
 }
 
 /// Work since the previous take, including discarded and interrupted attempts.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Work {
     /// Repositions, including retries and restarts from the beginning.
     pub seek_attempts: u64,
@@ -173,6 +173,10 @@ impl Frame {
     /// Positive display duration if known.
     pub fn duration_us(&self) -> Option<i64> {
         (self.dur_us > 0).then_some(self.dur_us)
+    }
+    /// Decoder keyframe flag for measuring intervals during sequential reads.
+    pub fn is_key(&self) -> bool {
+        self.video.is_key()
     }
     /// Decoder output before any copy-back or conversion.
     pub fn pixel_format(&self) -> Pixel {
@@ -354,6 +358,11 @@ impl Stream {
     /// Immutable facts after probing and the first receive.
     pub fn info(&self) -> &Info {
         &self.info
+    }
+
+    /// Packed layout used by materialise, independent of the decoder pixel format.
+    pub fn output_format(&self) -> SwOutFormat {
+        self.packer.format
     }
 
     /// Drain after each operation, including errors. Take once after open to
