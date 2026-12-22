@@ -6,11 +6,33 @@ import type { RecordingSourcesReply } from "../../shared/recording";
 
 const mocks = vi.hoisted(() => ({
   beginRecording: vi.fn(),
+  cancelRecording: vi.fn(),
   closeRecordingPrompt: vi.fn(),
   discardRecording: vi.fn(),
   permissions: vi.fn(),
   sources: vi.fn<() => Promise<RecordingSourcesReply>>(),
   enumerateDevices: vi.fn<() => Promise<Partial<MediaDeviceInfo>[]>>(),
+  composition: null as Record<string, unknown> | null,
+  playheadUs: 0,
+  /** The composition the preview draws; null: the one being edited. */
+  previewTarget: null as string | null,
+}));
+
+// The composition being edited and the playhead, which the Timeline card reads.
+vi.mock("../state/projectStore", () => {
+  const state = () => ({
+    summary: mocks.composition && { project_id: "p1", name: "Demo", root_id: "root", compositions: { root: mocks.composition } },
+  });
+  return {
+    useProjectStore: Object.assign((select: (s: ReturnType<typeof state>) => unknown) => select(state()), { getState: state }),
+    useOpenComposition: () => mocks.composition,
+    useGroupOrdinals: () => new Map(),
+  };
+});
+vi.mock("../state/playheadProjection", () => ({ playheadClockUs: () => mocks.playheadUs }));
+vi.mock("../state/compositionAnchorStore", async (importActual) => ({
+  ...await importActual<typeof import("../state/compositionAnchorStore")>(),
+  usePreviewRenderTargetId: () => mocks.previewTarget ?? (mocks.composition?.id as string | undefined) ?? null,
 }));
 
 vi.mock("./SourcePreview", () => ({
@@ -30,6 +52,7 @@ vi.mock("./recordingStore", async (importActual) => {
   return {
     ...actual,
     beginRecording: mocks.beginRecording,
+    cancelRecording: mocks.cancelRecording,
     closeRecordingPrompt: mocks.closeRecordingPrompt,
     discardRecording: mocks.discardRecording,
   };
@@ -37,6 +60,11 @@ vi.mock("./recordingStore", async (importActual) => {
 
 import { RecordingDialog } from "./RecordingDialog";
 import { useRecordingStore } from "./recordingStore";
+import { useAppSettingsStore } from "../settings/appSettingsStore";
+
+const setCountdown = (countdown: 0 | 3 | 5) => act(() => useAppSettingsStore.setState((s) => ({
+  settings: { ...s.settings, recording: { ...s.settings.recording, countdown } },
+})));
 
 const devices = [
   { deviceId: "cam-1", kind: "videoinput", label: "FaceTime Camera" },
@@ -46,7 +74,12 @@ const devices = [
 
 beforeEach(async () => {
   await i18n.changeLanguage("en-US");
+  localStorage.clear();
+  mocks.composition = { id: "root", label: null, ordinal: 0, fps_num: 30, fps_den: 1 };
+  mocks.playheadUs = 0;
+  mocks.previewTarget = null;
   mocks.beginRecording.mockReset();
+  mocks.cancelRecording.mockReset();
   mocks.closeRecordingPrompt.mockReset();
   mocks.discardRecording.mockReset();
   mocks.permissions.mockResolvedValue({ camera: true, microphone: true });
@@ -83,6 +116,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  setCountdown(0);
   act(() => useRecordingStore.setState({ phase: "idle", clock: null, sourceName: null, stopShortcut: null }));
 });
 
@@ -257,5 +291,164 @@ describe("RecordingDialog", () => {
     fireEvent.click(videoSwitch);
     expect(await screen.findByTestId("source-preview")).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Microphone" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("reads the countdown back after the summary only when Settings → Recording has one", async () => {
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const summary = i18n.t("recording.summary", { size: "Source size", fps: 60, quality: "Medium" });
+    expect(screen.getByText(summary)).toBeTruthy();
+    expect(screen.queryByText(/countdown/)).toBeNull();
+
+    setCountdown(3);
+    expect(screen.getByText(`${summary} · 3 s countdown`)).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "Video" }));
+    expect(screen.getByText(`${i18n.t("recording.summary_audio")} · 3 s countdown`)).toBeTruthy();
+  });
+});
+
+describe("the Timeline card", () => {
+  const placeSwitch = () => screen.getByRole("switch", { name: "Place on timeline" });
+  const playSwitch = () => screen.getByRole("switch", { name: "Play timeline while recording" });
+  const soundNote = "The timeline's sound will be recorded too.";
+
+  it("starts with both switches off and Play timeline held until Place on timeline is on", async () => {
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    expect(placeSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(placeSwitch().hasAttribute("data-disabled")).toBe(false);
+    expect(playSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(playSwitch().hasAttribute("data-disabled")).toBe(true);
+
+    fireEvent.click(placeSwitch());
+    expect(placeSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(playSwitch().hasAttribute("data-disabled")).toBe(false);
+    fireEvent.click(playSwitch());
+    expect(playSwitch().getAttribute("aria-checked")).toBe("true");
+    // Remembered for the next opening, in any window.
+    expect(localStorage.getItem("weftcut.recording.placeOnTimeline")).toBe("true");
+    expect(localStorage.getItem("weftcut.recording.playTimeline")).toBe("true");
+  });
+
+  it("holds Play timeline off while the preview draws another timeline, since playback plays what it draws", async () => {
+    mocks.previewTarget = "group";
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    localStorage.setItem("weftcut.recording.playTimeline", "true");
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    expect(playSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(playSwitch().hasAttribute("data-disabled")).toBe(true);
+    expect(playSwitch().closest("[title]")!.getAttribute("title")).toBe("The preview shows another timeline.");
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording.mock.calls[0]![0]).toMatchObject({ destination: { playTimeline: false } });
+  });
+
+  it("cannot place without an open composition, and says why", async () => {
+    mocks.composition = null;
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    expect(placeSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(placeSwitch().hasAttribute("data-disabled")).toBe(true);
+    expect(screen.getByRole("note").textContent).toBe("No timeline is open.");
+    expect(screen.queryByRole("group", { name: "Start time on the timeline" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording.mock.calls[0]![0]).not.toHaveProperty("destination");
+  });
+
+  it("notes that the timeline's sound is recorded only with Play timeline and System audio both on", async () => {
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    expect(screen.queryByText(soundNote)).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "System audio" }));
+    expect(screen.queryByText(soundNote)).toBeNull();
+    fireEvent.click(playSwitch());
+    expect(screen.getByText(soundNote)).toBeTruthy();
+    fireEvent.click(placeSwitch());
+    expect(screen.queryByText(soundNote)).toBeNull();
+  });
+
+  it("hands over the destination: the composition and the start time, prefilled from the playhead's frame", async () => {
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    // 4 s and a part-frame: the start is the frame the playhead shows.
+    mocks.playheadUs = 4_010_000;
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const time = screen.getByRole("group", { name: "Start time on the timeline" });
+    expect(Array.from(time.querySelectorAll("input"), (input) => input.value).join(":")).toBe("00:00:04:00");
+
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording.mock.calls[0]![0]).toMatchObject({
+      destination: { compositionId: "root", compositionName: "Timeline", startUs: 4_000_000, timecode: "00:00:04:00", playTimeline: false },
+    });
+  });
+
+  it("takes a typed start time, and Playhead puts it back on the playhead", async () => {
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    mocks.playheadUs = 2_000_000;
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const seconds = screen.getByRole("textbox", { name: "seconds" });
+    fireEvent.focus(seconds);
+    fireEvent.change(seconds, { target: { value: "12" } });
+    fireEvent.blur(seconds);
+    fireEvent.click(screen.getByRole("button", { name: "Start Recording" }));
+    await waitFor(() => expect(mocks.beginRecording).toHaveBeenCalledOnce());
+    expect(mocks.beginRecording.mock.calls[0]![0]).toMatchObject({ destination: { startUs: 12_000_000, timecode: "00:00:12:00" } });
+  });
+
+  it("resets the start time to the playhead", async () => {
+    localStorage.setItem("weftcut.recording.placeOnTimeline", "true");
+    render(<RecordingDialog />);
+    await screen.findByTestId("source-preview");
+    const seconds = screen.getByRole("textbox", { name: "seconds" }) as HTMLInputElement;
+    fireEvent.change(seconds, { target: { value: "30" } });
+    mocks.playheadUs = 7_000_000;
+    // A press on the button takes focus from the field first, which commits the typed time.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(seconds.value).toBe("30");
+    fireEvent.click(screen.getByRole("button", { name: "Playhead" }));
+    expect(seconds.value).toBe("07");
+  });
+});
+
+describe("Esc during the countdown", () => {
+  const counting = () => act(() => useRecordingStore.setState({ phase: "counting", countdown: 3 }));
+
+  it("cancels it from the editor", () => {
+    render(<RecordingDialog />);
+    counting();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(mocks.cancelRecording).toHaveBeenCalledWith("escape");
+  });
+
+  it("is left to a field, a menu or a dialog that has focus, or to a listener that already answered it", () => {
+    render(
+      <>
+        <RecordingDialog />
+        <input aria-label="Clip name" />
+        <div role="menu"><button type="button">Item</button></div>
+      </>,
+    );
+    counting();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Clip name" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Item" }), { key: "Escape" });
+    // A status popover answers Escape in the capture phase.
+    const answer = (e: KeyboardEvent) => e.preventDefault();
+    document.addEventListener("keydown", answer, true);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    document.removeEventListener("keydown", answer, true);
+    expect(mocks.cancelRecording).not.toHaveBeenCalled();
+  });
+
+  it("does nothing once the recording runs", () => {
+    render(<RecordingDialog />);
+    act(() => useRecordingStore.setState({ phase: "recording", countdown: null }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(mocks.cancelRecording).not.toHaveBeenCalled();
   });
 });

@@ -11,7 +11,8 @@ import type { IdGen } from './ids'
 import { History, type Actor, type EntityRef, type TrackFlagsPatch, type RoleFlagsPatch, type ReviewState, type OpDiff } from './history'
 import type { ChangedRange } from '../../shared/review'
 import { mcpActor } from './mcp-actor'
-import { HISTORY_SUMMARY, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary, projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, roleGainSummary, updatedProjectMotifSummary, type HistorySummary } from './history-labels'
+import { mediaLabel } from './summary'
+import { HISTORY_SUMMARY, addedLayersSummary, groupAddMembersSummary, groupCreateSummary, layersEnabledSummary, moveToCompositionSummary, pastedLayersSummary, placedRecordingSummary, projectMotifSummary, removedMediaSummary, removedProjectMotifSummary, roleGainSummary, updatedProjectMotifSummary, type HistorySummary } from './history-labels'
 import { motifUsers, parseMotifSource, parseRevision } from './mutations/projectMotifs'
 import { CommandFailure, ValidationFailure, type CommandError } from './errors'
 import { validate, reconcileMarkers, reconcileTransitions, type DroppedMarker, type DroppedTransition } from './validate'
@@ -105,6 +106,11 @@ export interface ProjectMotifAccess {
  *  the layer is linked and stays linked, a patch naming one scale axis writes
  *  that value to both. `linkTo === false` unlinks first, so the axis lands
  *  alone; two axes sent are taken as sent (unequal ones clear the link). */
+/** A clip's params starting `srcInUs` into its source; kinds with no source window are returned as they are. */
+function trimmedHead(params: LayerParams, srcInUs: number): LayerParams {
+  return srcInUs !== 0 && 'src_in_us' in params ? { ...params, src_in_us: params.src_in_us + srcInUs } : params
+}
+
 function fanOutLinkedScale(p: Project, layer: Uuid, patch: LayerParamsPatch, linkTo: boolean | undefined): LayerParamsPatch {
   const t = (() => { const l = locateLayer(p, layer)?.layer; return l ? transformOf(l) : null })()
   if (!t || linkTo === false || (linkTo !== true && t.scale_linked !== true)) return patch
@@ -1890,6 +1896,38 @@ export function createActor(opts: ActorOptions): ActorHandle {
               applyLinksCreate(d, idGen, [videoId, audioId], false))
           }
           return { ok: true, value: videoId }
+        }
+        case 'place_recording': {
+          // A finished recording placed on the timeline: a fresh top track of
+          // the named composition, the clip, and for a video with sound its
+          // paired audio and link on that track — ONE commit, unlike
+          // add_media_layer's three, so one undo takes the take off the
+          // timeline and leaves its file in the pool (ADR 0202). `srcInUs`
+          // trims the head of a take aligned to start before the
+          // composition's 0, and carries an aligned start's part of a frame.
+          const scope = scopeComposition(current(), wireCompositionId(wireArgs))
+          const t0 = parseNum(wireArgs.tStartUs, 'tStartUs')
+          const srcInUs = parseNumOpt(wireArgs.srcInUs, 'srcInUs') ?? 0
+          const media = prodMediaLayer(wireArgs, current())
+          if (!Number.isInteger(srcInUs) || srcInUs < 0 || srcInUs >= media.durationUs) {
+            throw new McpArgError('srcInUs must be a whole number of µs within the recording', 'srcInUs')
+          }
+          const params = trimmedHead(media.params, srcInUs)
+          const autoPairAudio = media.autoPairAudio && trimmedHead(media.autoPairAudio, srcInUs)
+          const t1 = t0 + media.durationUs - srcInUs
+          const item = current().media_pool[wireArgs.mediaId as Uuid]!
+          let trackId: Uuid | null = null
+          const placed = commit(placedRecordingSummary(mediaLabel(item)), layerRefs, { kind: 'Coarse' }, (d) => {
+            // `label: null` leaves the new lane's name to its position (docs/data-model.md#track).
+            const track = applyAddTrack(d, idGen, null, undefined, scope.id)
+            trackId = track
+            const clip = applyAddLayer(d, idGen, track, params, t0, t1)
+            if (autoPairAudio === null) return [clip]
+            const audio = applyAddLayer(d, idGen, track, autoPairAudio, t0, t1)
+            applyLinksCreate(d, idGen, [clip, audio], false)
+            return [clip, audio]
+          })
+          return { ok: true, value: { layerId: placed[0], trackId } }
         }
         case 'add_motif': {
           // add_motif — pure TS recorded mutation.

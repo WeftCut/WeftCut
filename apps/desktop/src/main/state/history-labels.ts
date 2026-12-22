@@ -146,6 +146,10 @@ export function roleGainSummary(role: string): HistorySummary {
 export function restoredCheckpointSummary(label: string): HistorySummary {
   return { key: 'history.checkpoint.restore', text: `Restored to checkpoint '${label}'`, label_args: { label } }
 }
+/** `place_recording` — the summary quotes the recording's name in the media pool. */
+export function placedRecordingSummary(name: string): HistorySummary {
+  return { key: 'history.layer.record', text: `Recorded '${name}'`, label_args: { name } }
+}
 /** `paste_layers` — the summary counts the clones. */
 export function addedLayersSummary(count: number): HistorySummary {
   return { key: 'history.layer.add_multi', text: `Added ${count} ${clipWord(count)}`, label_args: { count } }
@@ -196,6 +200,7 @@ export const HISTORY_SUMMARY_KEYS: readonly string[] = [
   removedProjectMotifSummary('').key,
   updatedProjectMotifSummary('').key,
   restoredCheckpointSummary('').key,
+  placedRecordingSummary('').key,
   addedLayersSummary(0).key,
   pastedLayersSummary(0).key,
   groupCreateSummary(0).key,

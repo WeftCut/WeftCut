@@ -129,6 +129,7 @@ const api: WeftcutApi = {
     sources: () => ipcRenderer.invoke('recording:sources'),
     preview: sourceId => ipcRenderer.invoke('recording:preview', sourceId),
     begin: request => ipcRenderer.invoke('recording:begin', request),
+    counting: (id, seconds) => ipcRenderer.invoke('recording:counting', id, seconds),
     started: id => ipcRenderer.invoke('recording:started', id),
     append: (id, data, audio) => ipcRenderer.invoke('recording:append', id, data, audio),
     finish: id => ipcRenderer.invoke('recording:finish', id),

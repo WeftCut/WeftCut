@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { AppSelect } from "../components/AppSelect";
 import { AppSwitch } from "../components/AppSwitch";
 import {
+  RECORDING_COUNTDOWNS,
   RECORDING_FPS,
   RECORDING_QUALITIES,
   RECORDING_SIZES,
@@ -58,6 +59,20 @@ export function RecordingSection({ onError, stopKey }: { stopKey?: string | unde
         />
       </div>
       <p className="settings-toggle-hint">{t("recording.quality_hint")}</p>
+      <div className="settings-control-row">
+        <span className="settings-toggle-label">{t("recording.countdown")}</span>
+        <AppSelect
+          className="settings-select"
+          value={String(settings.countdown)}
+          ariaLabel={t("recording.countdown")}
+          onValueChange={(countdown) => change({ countdown: Number(countdown) as RecordingSettings["countdown"] })}
+          options={RECORDING_COUNTDOWNS.map((seconds) => ({
+            value: String(seconds),
+            label: seconds === 0 ? t("recording.countdown_off") : t("recording.countdown_seconds", { seconds }),
+          }))}
+        />
+      </div>
+      <p className="settings-toggle-hint">{t("recording.countdown_hint")}</p>
       <label className="settings-toggle-row">
         <AppSwitch checked={settings.minimize} onCheckedChange={(minimize) => change({ minimize })} />
         <span>

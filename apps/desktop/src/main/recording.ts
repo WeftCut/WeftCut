@@ -15,6 +15,7 @@ import { toNative } from './state/projectPathNative';
 import { LAYOUT_THEMES, readLayoutTheme } from '../shared/layout-theme';
 import {
   type RecordingBegin,
+  RECORDING_COUNTDOWNS,
   RECORDING_SAMPLE_RATE,
   setRecordingClockPaused,
   startRecordingClock,
@@ -81,6 +82,8 @@ interface Control {
   sourceName: string | null;
   /** Null until the first recorded picture. */
   clock: RecordingClock | null;
+  /** Seconds left before the recording starts; null when no countdown runs. */
+  countdown: number | null;
 }
 
 /** macOS answers a source request only after the user decides its permission prompt. */
@@ -287,7 +290,7 @@ export function registerRecording(deps: RecordingDependencies): void {
       if (!win.isDestroyed()) win.destroy();
     });
     win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy(); });
-    return { win, labels, sourceName: source ? (sourceName ?? source.name) : null, clock: null };
+    return { win, labels, sourceName: source ? (sourceName ?? source.name) : null, clock: null, countdown: null };
   };
   const controlOf = (e: IpcMainInvokeEvent | IpcMainEvent): Recording | null => {
     const win = current?.control?.win;
@@ -414,6 +417,7 @@ export function registerRecording(deps: RecordingDependencies): void {
       (request.audioOnly && (request.sourceId !== null || request.camera || request.systemAudio || request.audioChannels !== 1)) ||
       !(request.name == null || (typeof request.name === 'string' && request.name.length <= 200)) ||
       !(request.control == null || (label(request.control.stop) && label(request.control.pause) && label(request.control.resume) &&
+        label(request.control.cancel) && label(request.control.starting) &&
         (request.control.source == null || label(request.control.source))))) {
       return { kind: 'error', reason: 'capture' };
     }
@@ -449,8 +453,10 @@ export function registerRecording(deps: RecordingDependencies): void {
       minimized: request.minimize === true && request.sourceId !== null && request.sourceId.startsWith('screen:'),
       finishing: false,
       control: request.control && controlSupported()
-        ? openControl(owner, request.sourceId, { stop: request.control.stop, pause: request.control.pause, resume: request.control.resume },
-          request.control.source ?? null)
+        ? openControl(owner, request.sourceId, {
+          stop: request.control.stop, pause: request.control.pause, resume: request.control.resume,
+          cancel: request.control.cancel, starting: request.control.starting,
+        }, request.control.source ?? null)
         : null,
     };
     current = recording;
@@ -458,6 +464,17 @@ export function registerRecording(deps: RecordingDependencies): void {
     owner.once('closed', recording.gone);
     e.sender.once('render-process-gone', recording.gone);
     return { kind: 'armed', stopShortcut: shortcuts.start(deps.keybindings?.() ?? {}, wayland(), () => requestStop(recording, 'shortcut')) };
+  });
+
+  // The page counts down once the capture is armed; the control shows from the
+  // first count, so the recorded screen says when recording begins.
+  ipcMain.handle('recording:counting', (e, id: unknown, seconds: unknown): void => {
+    const control = mine(e, id)?.control;
+    if (!control || control.win.isDestroyed() || control.clock !== null ||
+      typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1 || seconds > Math.max(...RECORDING_COUNTDOWNS)) return;
+    if (control.countdown === null) control.win.showInactive();
+    control.countdown = seconds;
+    control.win.webContents.send('recordingControl:countdown', seconds);
   });
 
   // The page reports its first captured picture; minimizing any earlier would
@@ -469,6 +486,7 @@ export function registerRecording(deps: RecordingDependencies): void {
     const control = recording.control;
     if (control && !control.win.isDestroyed() && control.clock === null) {
       control.clock = startRecordingClock(Date.now());
+      control.countdown = null;
       control.win.showInactive();
       control.win.webContents.send('recordingControl:clock', control.clock);
     }
@@ -484,7 +502,9 @@ export function registerRecording(deps: RecordingDependencies): void {
 
   ipcMain.handle('recordingControl:state', (e): RecordingControlState | null => {
     const control = controlOf(e)?.control;
-    return control ? { clock: control.clock, labels: control.labels, sourceName: control.sourceName, layoutTheme: deps.layoutTheme() } : null;
+    return control
+      ? { clock: control.clock, countdown: control.countdown, labels: control.labels, sourceName: control.sourceName, layoutTheme: deps.layoutTheme() }
+      : null;
   });
   ipcMain.on('recordingControl:stop', e => {
     const recording = controlOf(e);

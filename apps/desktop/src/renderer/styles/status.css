@@ -265,6 +265,30 @@
   color: var(--muted-foreground);
 }
 
+/* A countdown's Cancel beside the trigger, the look of a work row's Cancel. */
+.work-pill-cancel {
+  align-self: center;
+  margin-left: calc(4 * var(--ui-px));
+  height: calc(20 * var(--ui-px));
+  padding: 0 calc(8 * var(--ui-px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--secondary);
+  color: var(--foreground);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.work-pill-cancel:hover {
+  background: var(--accent);
+}
+
+.work-pill-cancel:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .status-bar-spinner {
   display: inline-block;
   width: calc(10 * var(--ui-px));
@@ -523,6 +547,17 @@
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
   font-variant-numeric: tabular-nums;
+}
+
+/* Play timeline's guard stopped playback: one warning line under the row's controls. */
+.work-row-guard {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  padding-top: calc(6 * var(--ui-px));
+  border-top: 1px solid var(--border-soft);
+  color: var(--warning);
+  font-size: var(--font-size-caption);
 }
 
 .work-row-progress {

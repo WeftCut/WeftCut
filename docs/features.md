@@ -1454,6 +1454,23 @@ or window capture. Both audio options start off. Video starts on, with the first
 a camera is never picked for you. When no display, window or camera can be
 listed, the list says so and Video stays off.
 
+The **Timeline** card under Microphone puts the recording on the timeline as
+a clip ([ADR 0202](adr/0202-a-recording-can-land-on-the-timeline-in-one-commit.md)).
+**Place on timeline** is off by default; with no timeline open it is held off
+and says so. Beside it are the composition being edited (the timeline holding
+the keyboard), by its tab's name, and the start time as a timecode at that
+composition's rate. The time is the playhead's frame each time the prompt
+opens; it can be typed, and **Playhead** puts it back. **Play timeline while
+recording** sits below in the same column, usable only while Place on timeline
+is on and the preview draws that composition (a preview locked to another
+timeline holds it off and says so on hover: playback plays what the preview
+draws). With it and System audio both on, a line says the timeline's own sound
+will be recorded too; not on Windows, whose system sound capture leaves out the
+app's own output. Both
+switches are remembered on this machine for every window and project
+(localStorage, like the colour picker's boxes); the time and the destination
+are not.
+
 Turning **Video** off records no picture: the microphone alone. The list dims
 and keeps its pick for when Video comes back on, the microphone is held on,
 the preview area says what will be recorded, and Start needs a microphone the
@@ -1464,10 +1481,11 @@ track, each at its own level.
 
 How a recording is made lives in **Settings → Recording**, not in the prompt:
 Size (source size, or scaled down to 1080p or 720p; never up), Frame rate (60
-by default, or 30), Quality (three bitrates scaled to the picture size and rate), whether
+by default, or 30), Quality (three bitrates scaled to the picture size and rate), Countdown
+(Off, 3 s or 5 s; Off by default), whether
 the editor minimizes when a display recording starts, and whether the floating
 stop button shows (Windows and macOS). The prompt reads the current values
-back and its footer links to that pane. A change applies to the next
+back, the countdown only when it is on ("· 3 s countdown"), and its footer links to that pane. A change applies to the next
 recording. The pane shows the requested stop shortcut. Change it under **Settings → Keyboard**.
 
 Start closes the prompt and the recording runs beside the editor, which stays
@@ -1480,6 +1498,68 @@ recording and releases them when the session ends. If registration fails,
 use Stop in the work pill. On Wayland the desktop can decline or remap a
 request after Electron accepts it, so the pill leaves the key unconfirmed.
 
+With a countdown, Start first readies everything that can fail or ask: the
+capture grant, the system's own picker (macOS, Wayland), the display, window,
+camera or microphone, and the encoder for the first picture. A refusal fails
+there, before any count. Then it counts down, and only at zero does the
+recorded time start; pictures and sound from the count are not in the file.
+During the count the work pill reads **Starting in 3** with a green light and
+a **Cancel** button beside it, and its row holds Cancel in place of Pause and
+Stop. Cancel, Esc in the editor (unless a field, menu or dialog holding focus
+takes it), the stop shortcut, the floating bar's Cancel and **Stop
+Recording** all cancel: the capture closes, nothing is written or imported,
+and the status log gets one info row, not an error. Nothing is drawn on the
+recorded screen. A recording being placed shows the count on the target
+composition's timeline too: a green insert line at the start time, with the
+seconds left on a tag in the ruler.
+
+While a placed recording runs, the top of its target composition's timeline
+holds a view-only row: a header with the recording light and the take's name,
+and a body that starts at the start time and grows with the recorded time, a
+tick each second behind a 2 px green leading edge. A take with both picture
+and sound shows both halves of a track, as the clip will land; with the
+project's `auto_pair_audio_on_import` off (Import auto-pair), a video's row
+has no sound half, since its sound does not land. Paused, the light is the grey pause mark
+and the edge stands still; once the take stops, by Stop or because its source
+ended, the row stops growing while the file is finished. Only that composition
+shows it; nothing is in the project, its history or a save until the end.
+
+With **Play timeline while recording** on, the composition plays while the take
+records, so a voiceover can be read against it. Start stops any playback and
+moves the playhead one count before the start time (0 at the earliest); the
+timeline plays from the count's start, so it reaches the start time as the
+recorded time begins. A start time nearer 0 than the count is long starts
+playing within the count instead. Without a countdown the playhead goes to the
+start time and plays when the recorded time begins. Pause and Resume pause and
+resume playback with the recording; Stop, a source ending on its own and
+Cancel stop it, and a cancelled count puts the playhead back where Start found
+it. Playback the user stops, or that reaches the end of the material, stays
+stopped: the recording carries on and nothing starts playback again. The
+editor stays on screen whatever the Minimize setting says, since a minimized
+editor is throttled and shows nothing.
+
+The guard: when playback stalls while the take records (the preview's dropped
+or late frames light the transport bar's indicator), playback stops and the
+recording carries on. The work pill's row says *Playback stopped to protect the
+recording* and the status log gets one warning. A stalling playback starves
+the display capture, and stopping it gives the capture back within a second;
+the recording itself is never stopped by the guard. A stall that began during
+the count is acted on when the recorded time begins.
+
+A take that records the microphone this way is placed where the voice heard the timeline: the
+clip starts at the start time, moved by how far the recorded time's start led
+the moment playback reached the start time (both measured), less the output
+latency (rendering to speaker, as the audio output reports it) and the
+microphone's own latency where its track reports one. A start that would fall
+before 0 trims the take's head instead, and a start between frames goes to the
+next frame and trims the part of a frame it passed, so the sound keeps its
+exact place. A latency the platform does not report counts as 0. A take paused,
+or a playback stopped, before playback reached the start time, and a take
+without the microphone (no sound, or system sound alone), land at the start
+time as typed. Pausing after that keeps the
+measured offset; each resume restarts playback, and the moment it takes to
+start again is not measured.
+
 **Pause** stops the recorded time; **Resume** continues it. The paused time is
 not in the file: the frame after a pause follows the one before it at the same
 rate, starts a new group of pictures and shows the screen as it is at Resume.
@@ -1489,7 +1569,8 @@ shortcut.
 
 On Windows and macOS a small floating bar also shows while recording: the
 dot, the recorded time, the recorded display's or window's name as the prompt
-listed it, and Pause and Stop buttons. It stays above other applications,
+listed it, and Pause and Stop buttons. With a countdown it shows from the
+first second: the seconds left, "Starting · " and the source's name, and Cancel. It stays above other applications,
 never takes focus, can be dragged, and starts at the bottom centre of the
 recorded display (of the editor's display for a window recording). It is not
 in the recording: the system is told to leave that window out of every
@@ -1501,8 +1582,18 @@ The result is `Media/<name>.mp4`, or `Media/Recording <date> <time>.mp4`
 without a name. It contains H.264 at the chosen frame rate and, when enabled,
 48 kHz AAC audio. With Video off it is `Media/<name>.mp3` (or
 `Media/Recording <date> <time>.mp3`): 48 kHz mono MP3 at 128 kbps, with the
-paused time left out the same way. It is imported like any file. No clip is added. The
-status log row names it and carries the encoder kind and the repeated,
+paused time left out the same way. It is imported like any file. Without Place on
+timeline no clip is added. With it, once the file is in the media pool one
+commit puts it on a fresh top track of the target composition at the start
+time (aligned as above for a Play timeline take with sound), a video's sound
+paired and linked on the same track as on any drop; like a dropped clip's
+track, the new track shows in A/B Roll display mode, though it carries no role. It
+is one undo step, **Recorded “name”**; undo takes the clip and the track and
+leaves the file in the media pool. Switching tabs or moving the playhead during
+the take does not change where it lands. When the target composition was
+deleted during the take, or the placement is refused, the file stays in the
+media pool and a status log warning says why. The
+status log row names it, where a placed take landed (composition and timecode), and carries the encoder kind and the repeated,
 skipped and fitted counts; skipped pictures make the row a warning. A failure
 is a status log error with a sentence for each cause the user can act on.
 

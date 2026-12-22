@@ -217,8 +217,11 @@ already says what it is has no title.
   recording, the export and a pack, started by the user, show at once. The
   label: a screen recording leads with a red dot and its recorded time
   ("1:05 · 2 more"; the dot breathes while it records and is a grey pause
-  mark with "Paused · 1:05" while paused), and its row names the recorded display
-  or window and holds Pause or Resume and Stop; without one, a running
+  mark with "Paused · 1:05" while paused; during a countdown it is green, with
+  "Starting in 3" and a Cancel beside the trigger), and its row names the
+  recorded display or window and holds Pause or Resume and Stop (Cancel during
+  the countdown), with a warning line once Play timeline's guard stopped
+  playback; without one, a running
   export leads with a progress ring and its percent, the rest counted after it
   ("Export 42% · 3 more"), and a pack leads the same way when no export runs
   ("Packing 42%"); otherwise one row names what it does (Transcribing,

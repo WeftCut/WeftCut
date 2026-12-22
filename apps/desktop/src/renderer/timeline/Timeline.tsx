@@ -101,6 +101,8 @@ import { ReviewLane, ReviewLaneHeader } from "./ReviewLane";
 import { registerTimelineSurface } from "./timelineSurfaces";
 import { TimelineFixedRow } from "./TimelineFixedRow";
 import { TimelinePlayhead } from "./TimelinePlayhead";
+import { RecordingInsertMark, RecordingPlaceholderRow } from "./RecordingPlaceholder";
+import { onRecordingPlaced } from "../recording/recordingStore";
 import { TimelineRuler } from "./TimelineRuler";
 import { TrackHeader } from "./TrackHeader";
 import { TrackHeightHandle } from "./TrackHeightHandle";
@@ -925,14 +927,21 @@ export const Timeline = memo(function Timeline({
     if (attempt()) return;
     return useProjectStore.subscribe(() => void attempt());
   }, [spawnRevealTrackId]);
-  // Both spawn paths — a media-pool drop and an existing-clip raise — end here,
-  // so the visibility rule has one home.
+  // Every spawn path — a media-pool drop, an existing-clip raise, a placed
+  // recording — ends here, so the visibility rule has one home.
   const revealSpawnedTrack = useCallback(
     (trackId: string) => {
       if (displayMode !== "AllTracks") setSpawnRevealTrackId(trackId);
       else trackReorder.reveal(trackId);
     },
     [displayMode, trackReorder.reveal],
+  );
+  // A placed recording spawns its own track too (`recordingStore.ts`).
+  useEffect(
+    () => onRecordingPlaced((placedOn, trackId) => {
+      if (placedOn === compositionId) revealSpawnedTrack(trackId);
+    }),
+    [compositionId, revealSpawnedTrack],
   );
 
   // The gesture itself lives in `layerDragStore`, not here: one `useState` on
@@ -1888,6 +1897,8 @@ export const Timeline = memo(function Timeline({
           >
             <div inert={editingLocked} ref={(el) => { trackReorder.containerRef.current = el; }} className="relative flex min-h-full flex-col" style={{ width: headerColPx + widthPx }}>
               <DropStripSeam intoLanePx={dropSeamIntoLanePx} />
+              <RecordingPlaceholderRow compositionId={compositionId ?? rootCompositionId} headerColPx={headerColPx}
+                widthPx={widthPx} pxPerSec={pxPerSec} visible={visible} />
               {/* Reserve the first lane's upward link badge inside the viewport.
                   Carry the sticky header through this gap so scrolled badges
                   cannot paint or receive clicks behind the header column. */}
@@ -2049,6 +2060,7 @@ export const Timeline = memo(function Timeline({
             <TimelinePlayhead compositionId={compositionId} anchorFrame={anchorFrame}
               pxPerSec={pxPerSec} fpsNum={fpsNum} fpsDen={fpsDen} visible={visible} />
             <TimelineSnapGuide compositionId={compositionId} pxPerSec={pxPerSec} />
+            <RecordingInsertMark compositionId={compositionId ?? rootCompositionId} pxPerSec={pxPerSec} />
             {bladePreview && (
               <TimelineBladeMark compositionId={compositionId}
                 atUs={bladePreview.atUs}

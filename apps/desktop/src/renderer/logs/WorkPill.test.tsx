@@ -374,6 +374,23 @@ describe("background export in the work pill", () => {
     }
   });
 
+  it("says on the recording's row once Play timeline's guard stopped playback, and the recording keeps its controls", async () => {
+    const { useRecordingStore } = await import("../recording/recordingStore");
+    act(() => useRecordingStore.setState({ phase: "recording", clock: { startedAt: Date.now(), pausedAt: null }, sourceName: "Notes" }));
+    try {
+      const { container } = render(<WorkPill />);
+      fireEvent.click(pill(container)!);
+      const guardLine = () => container.querySelector('[data-work="recording"] [role="status"]');
+      expect(guardLine()).toBeNull();
+      act(() => useRecordingStore.setState({ playbackGuarded: true }));
+      expect(guardLine()!.textContent).toBe(i18n.t("recording.playback_guarded"));
+      expect([...container.querySelectorAll('[data-work="recording"] button')].map((b) => b.textContent))
+        .toEqual([i18n.t("status_bar.work.recording_pause"), i18n.t("status_bar.work.recording_stop")]);
+    } finally {
+      act(() => useRecordingStore.setState({ phase: "idle", clock: null, sourceName: null, playbackGuarded: false }));
+    }
+  });
+
   it("shows a paused recording standing still, with a still light and Resume", async () => {
     const { useRecordingStore } = await import("../recording/recordingStore");
     vi.useFakeTimers();
@@ -395,6 +412,34 @@ describe("background export in the work pill", () => {
     } finally {
       act(() => useRecordingStore.setState({ phase: "idle", clock: null, sourceName: null }));
       vi.useRealTimers();
+    }
+  });
+
+  it("counts down to the start with Cancel in Pause and Stop's place, beside the pill and in its row", async () => {
+    const { useRecordingStore } = await import("../recording/recordingStore");
+    act(() => useRecordingStore.setState({ phase: "counting", countdown: 3, clock: null, sourceName: "Notes" }));
+    try {
+      const { container } = render(<WorkPill />);
+      const starting = i18n.t("recording.starting_in", { seconds: 3 });
+      expect(pill(container)!.textContent).toBe(starting);
+      expect(pill(container)!.querySelector(".recording-dot")!.getAttribute("data-state")).toBe("counting");
+      const cancelName = i18n.t("recording.cancel_countdown");
+      expect(screen.getAllByRole("button", { name: cancelName })).toHaveLength(1);
+
+      fireEvent.click(pill(container)!);
+      const row = container.querySelector('[data-work="recording"]')!;
+      expect(row.querySelector(".work-row-elapsed")!.textContent).toBe(starting);
+      expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual([i18n.t("status_bar.work.recording_cancel")]);
+      act(() => useRecordingStore.setState({ countdown: 2 }));
+      expect(pill(container)!.textContent).toBe(i18n.t("recording.starting_in", { seconds: 2 }));
+
+      // Once it records, the time and Pause and Stop come back, and no Cancel stays.
+      act(() => useRecordingStore.setState({ phase: "recording", countdown: null, clock: { startedAt: Date.now(), pausedAt: null } }));
+      expect(screen.queryByRole("button", { name: cancelName })).toBeNull();
+      expect([...container.querySelectorAll('[data-work="recording"] button')].map((b) => b.textContent))
+        .toEqual([i18n.t("status_bar.work.recording_pause"), i18n.t("status_bar.work.recording_stop")]);
+    } finally {
+      act(() => useRecordingStore.setState({ phase: "idle", countdown: null, clock: null, sourceName: null }));
     }
   });
 });

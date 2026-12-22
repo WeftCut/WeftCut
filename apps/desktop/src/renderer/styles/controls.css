@@ -890,7 +890,8 @@
   gap: calc(12 * var(--ui-px)) calc(10 * var(--ui-px));
 }
 
-.recording-audio-card {
+.recording-audio-card,
+.recording-timeline-card {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: subgrid;
@@ -899,6 +900,68 @@
   background: var(--surface-raised);
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-card);
+}
+
+/* Timeline card: Place on timeline with the destination on its right, Play
+   timeline below it, both switches and labels in one column. */
+.recording-timeline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(10 * var(--ui-px));
+  min-height: calc(24 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-timeline-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(10 * var(--ui-px));
+  min-width: 0;
+}
+
+.recording-timeline-switch-label {
+  font-size: var(--font-size-body);
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.recording-timeline-switch-label[data-disabled] {
+  color: var(--muted-foreground);
+}
+
+.recording-destination {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  flex: none;
+  min-width: 0;
+}
+
+.recording-destination[data-disabled] .recording-destination-name {
+  opacity: 0.5;
+}
+
+.recording-destination-name {
+  max-width: calc(110 * var(--ui-px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+}
+
+.recording-destination-time {
+  background: var(--background);
+  font-size: var(--font-size-caption);
+}
+
+.recording-destination-reset {
+  gap: calc(4 * var(--ui-px));
+}
+
+.recording-timeline-warning {
+  color: var(--warning);
 }
 
 .recording-form-row {
@@ -1094,8 +1157,10 @@
 }
 
 /* The recording light: breathes while recording, solid while starting or
-   saving. Paused, it is a grey pause mark instead: a different shape, not a
-   dimmer light. The floating control draws the same looks. */
+   saving, green while counting down to the start, when nothing is recorded
+   yet. Paused, it is a grey pause mark instead: a different shape, not a
+   dimmer light. The floating control draws the same looks, with the seconds
+   left in the light's place during the countdown. */
 .recording-dot {
   flex: none;
   width: calc(8 * var(--ui-px));
@@ -1106,6 +1171,10 @@
 
 .recording-dot[data-state="recording"] {
   animation: recording-breathe 2s ease-in-out infinite;
+}
+
+.recording-dot[data-state="counting"] {
+  background: var(--success);
 }
 
 .recording-dot[data-state="paused"] {

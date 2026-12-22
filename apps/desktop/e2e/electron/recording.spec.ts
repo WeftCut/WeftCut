@@ -4,7 +4,7 @@
 // Media/ folder and in the media pool (ADR 0194); with Video off the microphone
 // alone makes an MP3 the same way.
 import { test, expect, type Page } from '@playwright/test'
-import { launchApp, newProject, invokeCmd, tmpDir } from './helpers/driver'
+import { launchApp, newProject, invokeCmd, tmpDir, importAndPlaceMedia } from './helpers/driver'
 import { METER_FLOOR_DB } from '../../src/renderer/panels/useMasterMeterDisplay'
 import { RECORDING_SAMPLE_RATE } from '../../src/shared/recording'
 import enUS from '../../src/renderer/i18n/locales/en-US'
@@ -266,6 +266,200 @@ test('Video off records the microphone alone as an MP3, without the pause', asyn
     expect(toneDb(middle(mono!), MIC_HZ), 'the microphone is in the file').toBeGreaterThan(METER_FLOOR_DB)
     await expect(page.locator('.media-item', { hasText: 'voice' })).toBeVisible()
     expect(readdirSync(path.join(parentFolder, 'voice', 'Media'))).toEqual(['voice.mp3'])
+  } finally {
+    await app.close()
+  }
+})
+
+test('Place on timeline puts the take on a new track at the typed time, and one undo takes it off again', async () => {
+  test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
+  const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-placed-')
+    await newProject(page, { parentFolder, name: 'placed', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    type Summary = { root_id: string; media: Array<{ id: string; label: string }>; compositions: Record<string, { tracks: Array<{ id: string; layers: Array<{ kind: string; t_start_us: number; params: { media_id?: string } }> }> }> }
+    const summary = () => invokeCmd<Summary>(page, 'project_summary')
+    const tracksOf = (s: Summary) => s.compositions[s.root_id]!.tracks
+    const before = tracksOf(await summary()).map(t => t.id)
+    const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
+
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    const denied = dialog.getByText(enUS.recording.mic_denied)
+    const meter = dialog.getByRole('meter', { name: 'Microphone level' })
+    await expect(meter.or(denied)).toBeVisible({ timeout: 15_000 })
+    test.skip(await denied.isVisible(), 'microphone access is denied in the system settings')
+    await expect(dialog.getByRole('switch', { name: enUS.recording.place_on_timeline })).not.toBeChecked()
+    await dialog.getByRole('switch', { name: enUS.recording.place_on_timeline }).click()
+    const start = dialog.getByRole('group', { name: enUS.recording.start_time })
+    await start.getByRole('textbox', { name: 'seconds' }).fill('04')
+    await start.getByRole('textbox', { name: 'seconds' }).press('Enter')
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('voice')
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+
+    // While it runs the timeline shows it, and the project holds nothing new.
+    await expect(page.getByTestId('recording-placeholder')).toBeVisible({ timeout: 20_000 })
+    expect(tracksOf(await summary()).map(t => t.id), 'nothing is committed while recording').toEqual(before)
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill).toContainText(/\d+:0[1-9]/, { timeout: 20_000 })
+    await pill.click()
+    await page.locator('[data-work="recording"]').getByRole('button', { name: 'Stop recording' }).click()
+    // The placeholder's header carries a recording dot too: it goes once the take is placed.
+    await expect(page.getByTestId('recording-placeholder')).toHaveCount(0, { timeout: 30_000 })
+    await expect(page.getByTestId('status-bar-work').locator('.recording-dot')).toHaveCount(0)
+
+    const placed = await summary()
+    const media = placed.media.find(m => m.label.startsWith('voice'))
+    expect(media, 'the take is in the media pool').toBeDefined()
+    const tracks = tracksOf(placed)
+    expect(tracks.slice(0, -1).map(t => t.id), 'the existing tracks are untouched').toEqual(before)
+    const top = tracks.at(-1)!
+    expect(before).not.toContain(top.id)
+    expect(top.layers.map(l => [l.kind, l.t_start_us, l.params.media_id]), 'one clip on a new top track at the typed time')
+      .toEqual([['Audio', 4_000_000, media!.id]])
+    const row = (await invokeCmd<any[]>(page, 'log_list')).find(e => !logsBefore.has(e.id) && String(e.i18n_key).startsWith('log.recording_'))
+    expect(row).toMatchObject({ i18n_key: 'log.recording_done_placed', i18n_args: { composition: 'Timeline', timecode: '00:00:04:00' } })
+
+    await invokeCmd(page, 'project_undo', {})
+    const undone = await summary()
+    expect(tracksOf(undone).map(t => t.id), 'one undo takes the clip and its track').toEqual(before)
+    expect(undone.media.map(m => m.id), 'the file stays in the media pool').toContain(media!.id)
+  } finally {
+    await app.close()
+  }
+})
+
+/// When the timeline sounds a click, in seconds: at irregular gaps over half
+/// a second apart, so a voice placed off by less than that still matches its
+/// own click.
+const CLICKS_S = [2.3, 2.9, 3.7, 4.3, 5.1, 5.8, 6.4, 7.2, 7.9, 8.6]
+const CLICK_HZ = 1000
+
+/// Where bursts of `CLICK_HZ` start in `x`, in seconds: the first 5 ms step
+/// of each run 20 dB over the take's quietest steps, after 200 ms below it.
+function clickOnsets(x: Float32Array): number[] {
+  const rate = RECORDING_SAMPLE_RATE, hop = rate / 200, size = rate / 100
+  const levels: number[] = []
+  for (let at = 0; at + size <= x.length; at += hop) levels.push(toneDb(x.subarray(at, at + size), CLICK_HZ))
+  const floor = [...levels].sort((p, q) => p - q)[levels.length >> 2]!
+  const onsets: number[] = []
+  let quiet = 0
+  levels.forEach((db, i) => {
+    if (db > floor + 20) { if (quiet >= 40) onsets.push((i * hop + size / 2) / rate); quiet = 0 } else quiet++
+  })
+  return onsets
+}
+
+test('a voice recorded against the playing timeline lands where it heard the timeline', async () => {
+  test.skip(process.platform !== 'linux', 'needs a private PulseAudio server that loops the app\'s sound into a microphone')
+  test.skip(!process.env.CI && spawnSync('pulseaudio', ['--version']).status !== 0, 'install pulseaudio for the isolated loopback test')
+
+  // The microphone hears the app's own output with no device in between: what
+  // it records is what the timeline played, as a voice reading along would.
+  const dir = tmpDir('weftcut-pulse-')
+  const script = path.join(dir, 'server.pa')
+  writeFileSync(script, [
+    'load-module module-null-sink sink_name=desktop',
+    'load-module module-remap-source source_name=microphone master=desktop.monitor channels=1 source_properties=device.description=TestMic',
+    'load-module module-native-protocol-unix',
+    'set-default-sink desktop',
+  ].join('\n') + '\n')
+  const server = spawn('pulseaudio', ['-n', '-F', script, '--daemonize=no', '--use-pid-file=no', '--exit-idle-time=-1'],
+    { env: { ...process.env, PULSE_RUNTIME_PATH: dir, PULSE_STATE_PATH: dir }, stdio: 'inherit' })
+  await once(server, 'spawn')
+  await expect.poll(() => existsSync(path.join(dir, 'native'))).toBe(true)
+  const { app, page } = await launchApp({ env: { PULSE_SERVER: `unix:${path.join(dir, 'native')}` } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-aligned-')
+    await newProject(page, { parentFolder, name: 'aligned', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    const track = sine(10, CLICK_HZ, 0.5, t => CLICKS_S.some(c => t >= c && t < c + 0.05))
+    await importAndPlaceMedia(page, { mediaAbsPath: writeWav([track]), tStartUs: 0 })
+
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    await dialog.getByRole('combobox', { name: 'Microphone device' }).click()
+    await page.getByRole('option', { name: /TestMic/ }).first().click()
+    await dialog.getByRole('switch', { name: enUS.recording.place_on_timeline }).click()
+    const start = dialog.getByRole('group', { name: enUS.recording.start_time })
+    await start.getByRole('textbox', { name: 'seconds' }).fill('02')
+    await start.getByRole('textbox', { name: 'seconds' }).press('Enter')
+    await dialog.getByRole('switch', { name: enUS.recording.play_timeline }).click()
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('voice')
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill).toContainText(/\d+:0[7-9]/, { timeout: 30_000 })
+    await pill.click()
+    await page.locator('[data-work="recording"]').getByRole('button', { name: 'Stop recording' }).click()
+    await expect(page.getByTestId('recording-placeholder')).toHaveCount(0, { timeout: 30_000 })
+
+    type Summary = { root_id: string; media: Array<{ id: string; label: string; path: string }>; compositions: Record<string, { tracks: Array<{ layers: Array<{ t_start_us: number; params: { media_id?: string; src_in_us?: number } }> }> }> }
+    const s = await invokeCmd<Summary>(page, 'project_summary')
+    const media = s.media.find(m => m.label.startsWith('voice'))!
+    const clip = s.compositions[s.root_id]!.tracks.flatMap(t => t.layers).find(l => l.params.media_id === media.id)!
+    const [voice] = decodeSound(media.path, 1)
+    const heard = clickOnsets(voice!)
+    // Each click as the voice put it on the timeline, against the click it heard.
+    const offsetsMs = heard.map(f => {
+      const at = (clip.t_start_us - (clip.params.src_in_us ?? 0)) / 1e6 + f
+      const click = CLICKS_S.reduce((best, c) => Math.abs(c - at) < Math.abs(best - at) ? c : best)
+      return Math.round((at - click) * 1000)
+    })
+    const row = (await invokeCmd<any[]>(page, 'log_list')).find(e => e.i18n_key === 'log.recording_done_placed')
+    console.log(`[e2e] voice alignment: ${JSON.stringify(row?.details)}, offsets ms ${JSON.stringify(offsetsMs)}`)
+    // Echo cancellation takes some clicks out: the microphone hears the very sound the app plays.
+    expect(heard.length, 'the microphone recorded the timeline\'s clicks').toBeGreaterThanOrEqual(3)
+    const median = [...offsetsMs].sort((p, q) => p - q)[offsetsMs.length >> 1]!
+    // Within two frames of the 30 fps timeline. A wrong clock base or sign
+    // moves the voice by hundreds of milliseconds; what remains here is how far
+    // the virtual devices' reported latency differs from their real delay.
+    expect(Math.abs(median), `voice lands ${median} ms from what it heard`).toBeLessThanOrEqual(67)
+  } finally {
+    await app.close()
+    server.kill()
+  }
+})
+
+test('Esc during the countdown cancels the recording: nothing is written or imported', async () => {
+  test.skip(process.platform === 'darwin', 'macOS prompts require an interactive grant')
+  const { app, page } = await launchApp({ fakeMedia: { audioFile: writeWav([micBursts()]) } })
+  try {
+    const parentFolder = tmpDir('weftcut-recording-countdown-')
+    await newProject(page, { parentFolder, name: 'countdown', canvas: { width: 640, height: 360, fpsNum: 30, fpsDen: 1 } })
+    const logsBefore = new Set((await invokeCmd<any[]>(page, 'log_list')).map(e => e.id as string))
+    await invokeCmd(page, 'app_settings_set', { patch: { recording: { countdown: 5 } } })
+    await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Record…', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Record' })
+    // Video off: the fake microphone is the whole capture, so nothing but the countdown waits.
+    await dialog.getByRole('switch', { name: enUS.recording.video, exact: true }).click()
+    const denied = dialog.getByText(enUS.recording.mic_denied)
+    const meter = dialog.getByRole('meter', { name: 'Microphone level' })
+    await expect(meter.or(denied)).toBeVisible({ timeout: 15_000 })
+    test.skip(await denied.isVisible(), 'microphone access is denied in the system settings')
+    await expect(dialog.locator('.recording-meta-bar')).toContainText(enUS.recording.summary_countdown.replace('{{seconds}}', '5'))
+    await dialog.getByRole('button', { name: 'Start Recording' }).click()
+    await expect(dialog).toBeHidden()
+
+    // Armed and counting: the light is green, and Esc in the editor cancels.
+    const pill = page.getByTestId('status-bar-work')
+    await expect(pill.locator('.recording-dot')).toHaveAttribute('data-state', 'counting', { timeout: 20_000 })
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.recording-dot')).toBeHidden()
+
+    const rows = async () => (await invokeCmd<any[]>(page, 'log_list'))
+      .filter(e => !logsBefore.has(e.id) && String(e.i18n_key ?? '').startsWith('log.recording_'))
+      .map(e => ({ level: e.level, i18n_key: e.i18n_key, cancelled_by: e.i18n_args?.cancelled_by }))
+    await expect.poll(rows, { message: 'one info row names the cancel, and no failure is logged' })
+      .toEqual([{ level: 'info', i18n_key: 'log.recording_cancelled', cancelled_by: 'escape' }])
+    const mediaDir = path.join(parentFolder, 'countdown', 'Media')
+    expect(existsSync(mediaDir) ? readdirSync(mediaDir) : [], 'no file reached the project').toEqual([])
+    await expect(page.locator('.media-item')).toHaveCount(0)
   } finally {
     await app.close()
   }

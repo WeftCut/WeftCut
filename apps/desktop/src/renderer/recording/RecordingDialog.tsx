@@ -6,11 +6,13 @@ import {
   AlertCircleIcon,
   AppWindowIcon,
   CameraIcon,
+  CrosshairIcon,
   MicIcon,
   MicOffIcon,
   MonitorIcon,
   ScreenShareIcon,
   SettingsIcon,
+  TextAlignStartIcon,
   VideoIcon,
   VideoOffIcon,
   Volume2Icon,
@@ -23,6 +25,13 @@ import { AppDialog } from "../components/AppDialog";
 import { AppInput } from "../components/AppInput";
 import { AppSelect } from "../components/AppSelect";
 import { AppSwitch } from "../components/AppSwitch";
+import { AppTimecodeField } from "../components/AppTimecodeField";
+import { displayedFrameStartUs, formatTimecode } from "../frames";
+import type { CompositionSummary } from "../ipc";
+import { playheadClockUs } from "../state/playheadProjection";
+import { usePreviewRenderTargetId } from "../state/compositionAnchorStore";
+import { useGroupOrdinals, useOpenComposition, useProjectStore } from "../state/projectStore";
+import { timelineTabLabel } from "../workspace/timelineTabName";
 import { MicrophoneLevel } from "./MicrophoneLevel";
 import { requestSettings } from "../settings/settingsRequest";
 import { useRecordingSettings } from "../settings/appSettingsStore";
@@ -31,16 +40,26 @@ import {
   type RecordingSourcesReply,
 } from "../../shared/recording";
 import { useEffectiveBindings } from "../shortcuts/bindings-context";
-import { resolveAccelerator } from "../shortcuts/match";
+import { isEditableTarget, isInTransientWidget, resolveAccelerator } from "../shortcuts/match";
+import { rendererOS } from "../platform";
 import { sourceLabel } from "./labels";
 import { SourcePreview } from "./SourcePreview";
+import { useTimelineHabit } from "./timelineHabits";
 import {
   beginRecording,
+  cancelRecording,
   closeRecordingPrompt,
   discardRecording,
   type RecordingChoice,
+  type RecordingDestination,
   useRecordingStore,
 } from "./recordingStore";
+
+/// Where the playhead stands on `composition`'s clock, on the start of the frame it shows.
+function playheadStartUs(composition: CompositionSummary | null): number {
+  if (!composition) return 0;
+  return displayedFrameStartUs(playheadClockUs(composition.id), composition.fps_num, composition.fps_den);
+}
 
 /// Record: pick a video source and sound, name the recording if wanted, and
 /// start. The dialog closes at Start; how the recording is made is set in
@@ -48,6 +67,7 @@ import {
 /// it was started in.
 export function RecordingDialog() {
   const choosing = useRecordingStore((s) => s.phase === "choosing");
+  const counting = useRecordingStore((s) => s.phase === "counting");
   // The editor unmounts when its project closes or is replaced.
   useEffect(() => discardRecording, []);
   useEffect(() => window.api?.on?.("recording:shortcut", value => {
@@ -55,6 +75,18 @@ export function RecordingDialog() {
       useRecordingStore.setState({ stopShortcut: typeof value === "string" ? value : null });
     }
   }), []);
+  // Esc in the editor cancels the countdown, unless a field, menu or dialog
+  // holding focus answers it, or an earlier listener already did.
+  useEffect(() => {
+    if (!counting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isEditableTarget(e.target) || isInTransientWidget(e.target)) return;
+      e.preventDefault();
+      cancelRecording("escape");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [counting]);
   if (!choosing) return null;
   return <Choose />;
 }
@@ -79,6 +111,16 @@ function Choose() {
   const [name, setName] = useState("");
   const [starting, setStarting] = useState<RecordingChoice | null>(null);
   const previewGate = useRef(Promise.resolve());
+  // The composition being edited, and where on it the take would start: the
+  // playhead at each opening, as the prompt mounts per opening.
+  const composition = useOpenComposition();
+  const summary = useProjectStore((s) => s.summary);
+  const ordinals = useGroupOrdinals();
+  const [placeOnTimeline, setPlaceOnTimeline] = useTimelineHabit("placeOnTimeline");
+  const [playTimeline, setPlayTimeline] = useTimelineHabit("playTimeline");
+  const [startUs, setStartUs] = useState(() => playheadStartUs(composition));
+  // Playback plays what the preview draws: a preview locked to another timeline holds Play timeline off.
+  const previewShowsTimeline = usePreviewRenderTargetId() === composition?.id;
 
   // Unmount both previews before reopening a device for recording. An outstanding
   // display preview must also consume its one-shot grant before we arm another.
@@ -147,6 +189,11 @@ function Choose() {
   const capturesScreen = source?.kind === "display" || source?.kind === "window" || source?.kind === "picker";
   const systemAudioActive = capturesScreen && systemAudio;
   const canStart = reply !== null && !missingMic && (audioOnly ? micActive : source !== undefined);
+  const placing = placeOnTimeline && composition !== null;
+  const playing = placing && previewShowsTimeline && playTimeline;
+  const compositionName = composition
+    ? timelineTabLabel(summary, composition.id, ordinals, t("dock_workspace.panels.timeline"), (key, values) => t(key, values))
+    : "";
 
   const micOptions = [
     ...(missingMic && activeMicId ? [{ value: activeMicId, label: t("recording.mic_unavailable"), disabled: true }] : []),
@@ -162,10 +209,17 @@ function Choose() {
 
   const start = (): void => {
     if (!canStart || starting) return;
+    const destination: RecordingDestination | null = placing ? {
+      compositionId: composition.id, compositionName, startUs,
+      timecode: formatTimecode(startUs, composition.fps_num, composition.fps_den),
+      playTimeline: playing,
+    } : null;
+    const placed = destination ? { destination } : {};
     if (audioOnly) {
       setStarting({
         sourceId: null, name, audioOnly: true, microphoneId: activeMicId, systemAudio: false,
         sourceName: micOptions.find(option => option.value === activeMicId)?.label ?? t("recording.microphone"),
+        ...placed,
       });
       return;
     }
@@ -176,6 +230,7 @@ function Choose() {
       ...(source.kind === "camera" ? { cameraId: source.id } : {}),
       ...(micActive && activeMicId ? { microphoneId: activeMicId } : {}),
       systemAudio: systemAudioActive,
+      ...placed,
     });
   };
   const openSettings = (): void => {
@@ -227,6 +282,11 @@ function Choose() {
   const previewEmpty = reply === null || !source || source.kind === "picker";
   // Said only when no error or camera notice already says why.
   const noVideoNotice = noVideo && reply?.kind === "sources" && permissions?.camera !== false;
+  const timelineNote = composition === null
+    ? t("recording.place_no_composition")
+    // LANDMINE — Windows system sound capture leaves out the recording app's
+    // own output, so there the timeline's sound never reaches the take.
+    : playing && systemAudioActive && rendererOS !== "windows" ? t("recording.timeline_sound_note") : null;
 
   return (
     <AppDialog
@@ -362,6 +422,73 @@ function Choose() {
 
         </div>
 
+        {/* The take as a clip on a fresh top track; the two switches share one column. */}
+        <div className="recording-timeline-card">
+          <div className="recording-form-row is-top">
+            <span className="recording-form-label">
+              <AppIcon icon={TextAlignStartIcon} size="body" aria-hidden />
+              <span>{t("recording.timeline")}</span>
+            </span>
+            <div className="recording-form-field">
+              <div className="recording-timeline-row">
+                <span className="recording-timeline-switch" title={composition ? t("recording.place_hint") : t("recording.place_no_composition")}>
+                  <AppSwitch
+                    checked={placing}
+                    disabled={composition === null}
+                    onCheckedChange={setPlaceOnTimeline}
+                    ariaLabel={t("recording.place_on_timeline")}
+                  />
+                  <span className="recording-timeline-switch-label" aria-hidden="true" data-disabled={composition === null || undefined}>
+                    {t("recording.place_on_timeline")}
+                  </span>
+                </span>
+                {composition && (
+                  <span className="recording-destination" data-disabled={!placing || undefined}>
+                    <span className="recording-destination-name" title={compositionName}>{compositionName}</span>
+                    <AppTimecodeField
+                      className="recording-destination-time"
+                      valueUs={startUs}
+                      fpsNum={composition.fps_num}
+                      fpsDen={composition.fps_den}
+                      disabled={!placing}
+                      onCommit={setStartUs}
+                      onValueChange={setStartUs}
+                      ariaLabel={t("recording.start_time")}
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="recording-destination-reset"
+                      disabled={!placing}
+                      title={t("recording.to_playhead_hint")}
+                      onClick={() => setStartUs(playheadStartUs(composition))}
+                    >
+                      <AppIcon icon={CrosshairIcon} size="caption" aria-hidden />
+                      {t("recording.to_playhead")}
+                    </Button>
+                  </span>
+                )}
+              </div>
+              <div className="recording-timeline-row">
+                <span className="recording-timeline-switch" title={placing && !previewShowsTimeline ? t("recording.play_timeline_other_preview") : undefined}>
+                  <AppSwitch
+                    checked={playing}
+                    disabled={!placing || !previewShowsTimeline}
+                    onCheckedChange={setPlayTimeline}
+                    ariaLabel={t("recording.play_timeline")}
+                  />
+                  <span className="recording-timeline-switch-label" aria-hidden="true" data-disabled={!placing || !previewShowsTimeline || undefined}>
+                    {t("recording.play_timeline")}
+                  </span>
+                </span>
+              </div>
+              {timelineNote && (
+                <span className={`recording-field-hint${composition ? " recording-timeline-warning" : ""}`} role="note">{timelineNote}</span>
+              )}
+            </div>
+          </div>
+        </div>
+
         <label className="recording-form-row recording-name">
           <span className="recording-form-label">{t("recording.name")}</span>
           <AppInput
@@ -389,6 +516,7 @@ function Choose() {
             fps: settings.fps,
             quality: t(`recording.quality_${settings.quality}`),
           })}
+          {settings.countdown > 0 && ` · ${t("recording.summary_countdown", { seconds: settings.countdown })}`}
         </span>
         {stopKey ? (
           <span className="recording-meta-shortcut">

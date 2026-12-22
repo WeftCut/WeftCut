@@ -3362,6 +3362,7 @@ const enUS = {
       recording_pause: "Pause",
       recording_resume: "Resume",
       recording_stop: "Stop",
+      recording_cancel: "Cancel",
       many: "{{count}} in progress",
       waiting: "{{count}} waiting",
       transcribing: "Transcribing",
@@ -3563,6 +3564,17 @@ const enUS = {
       "Recording added — {{name}}. The encoder fell behind; pictures skipped: {{skipped}}",
     recording_ended_early:
       "Recording stopped early — {{name}} holds what was recorded",
+    // A placed take's rows say where its clip went.
+    recording_done_placed: "Recording added — {{name}}, on {{composition}} at {{timecode}}",
+    recording_done_skipped_placed:
+      "Recording added — {{name}}, on {{composition}} at {{timecode}}. The encoder fell behind; pictures skipped: {{skipped}}",
+    recording_ended_early_placed:
+      "Recording stopped early — {{name}} holds what was recorded, on {{composition}} at {{timecode}}",
+    recording_not_placed_gone:
+      "{{name}} is in the media pool, not on the timeline: {{composition}} was deleted during the recording",
+    recording_not_placed_closed:
+      "{{name}} is in the media pool, not on the timeline: its project was closed during the recording",
+    recording_not_placed: "{{name}} is in the media pool, but it could not be placed on {{composition}}",
     // One sentence per reason the user can act on; the rest name their code.
     recording_failed: "Recording failed ({{reason}})",
     recording_failed_capture: "Recording failed: the source could not be recorded",
@@ -3575,6 +3587,9 @@ const enUS = {
     recording_failed_file: "Recording failed: the file could not be written",
     recording_failed_kept: "Recording could not be saved into the project. What was recorded is kept at {{kept}}",
     recording_failed_import: "Recording saved at {{kept}}, but it could not be added to the media pool",
+    recording_cancelled: "Recording cancelled before it started",
+    // The guard of Play timeline: playback stalled while a take recorded against it.
+    recording_playback_guarded: "Playback stopped to protect the recording; it is still recording",
     mark_pauses_started: "Marking pauses in “{{clip}}”",
     // The COUNT is the whole point of the row: the marks land in the ruler's
     // lower half, which the user may not have been looking at.
@@ -3645,6 +3660,8 @@ const enUS = {
       scale_unlink: "Unlinked scale",
       separate_audio: "Separated audio",
       add_av_pair: "Added A/V pair",
+      // A recording placed on the timeline: its clip and fresh track in one entry.
+      record: "Recorded “{{name}}”",
     },
     // A selected gap closed (docs/features.md#ripple-delete): the subject is
     // the gap, no clip went.
@@ -3836,6 +3853,25 @@ const enUS = {
     // The settings the recording will use, read back beside the Start button.
     summary: "{{size}} · {{fps}} fps · {{quality}} quality",
     summary_audio: "MP3 · mono · 128 kbps",
+    // Follows the summary, after " · ", only when Settings → Recording has a countdown.
+    summary_countdown: "{{seconds}} s countdown",
+    // The Timeline card: whether the take lands on the timeline as a clip, and where.
+    timeline: "Timeline",
+    place_on_timeline: "Place on timeline",
+    place_hint: "Each recording gets a new track of its own",
+    place_no_composition: "No timeline is open.",
+    start_time: "Start time on the timeline",
+    to_playhead: "Playhead",
+    to_playhead_hint: "Start at the playhead",
+    play_timeline: "Play timeline while recording",
+    // Why Play timeline is held off: playback plays what the preview shows.
+    play_timeline_other_preview: "The preview shows another timeline.",
+    // The work pill's line once the guard stopped playback.
+    playback_guarded: "Playback stopped to protect the recording",
+    // Shown when Play timeline and System audio are both on.
+    timeline_sound_note: "The timeline's sound will be recorded too.",
+    // A placed take's name on the timeline until its file has one.
+    take_untitled: "Recording",
     open_settings: "Recording Settings…",
     // "Requested": the key is registered only when the recording starts, and another app may hold it.
     stop_shortcut_label: "Requested stop shortcut",
@@ -3846,6 +3882,11 @@ const enUS = {
     resume: "Resume recording",
     starting: "Starting recording…",
     finishing: "Saving recording…",
+    // The countdown between Start and the first recorded moment.
+    starting_in: "Starting in {{seconds}}",
+    cancel_countdown: "Cancel recording",
+    // The floating control's lead during the countdown: "Starting · Monitor 1".
+    control_starting: "Starting",
     settings_heading: "Recording",
     size: "Size",
     size_hint: "A source smaller than this keeps its own size.",
@@ -3859,6 +3900,10 @@ const enUS = {
     quality_low: "Low",
     quality_medium: "Medium",
     quality_high: "High",
+    countdown: "Countdown",
+    countdown_off: "Off",
+    countdown_seconds: "{{seconds}} s",
+    countdown_hint: "Counts down after Start, before anything is recorded. Esc or Cancel during the count records nothing.",
     minimize: "Minimize WeftCut when a display recording starts",
     minimize_hint: "Stopping with the shortcut brings the window back.",
     float_control: "Show a floating stop button while recording",

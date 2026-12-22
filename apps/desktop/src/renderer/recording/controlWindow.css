@@ -26,3 +26,10 @@ button:focus-visible { outline: 2px solid #60a5fa; outline-offset: -2px; }
   background: linear-gradient(90deg, currentColor 0 37.5%, transparent 37.5% 62.5%, currentColor 62.5% 100%); }
 body[data-state="paused"] #pause .mark { width: calc(9 * var(--ui-px)); background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 #stop .mark { width: calc(9 * var(--ui-px)); height: calc(9 * var(--ui-px)); border-radius: 1px; background: #ef4444; }
+/* The countdown: the seconds left in the dot's place, the source after "Starting", and Cancel alone. */
+#count, #cancel { display: none; }
+body[data-state="counting"] #dot, body[data-state="counting"] #elapsed,
+body[data-state="counting"] #pause, body[data-state="counting"] #stop { display: none; }
+body[data-state="counting"] #count { display: block; flex: none; min-width: calc(16 * var(--ui-px)); text-align: center;
+  font-size: calc(var(--font-size-body) * 1.25); font-weight: 600; }
+body[data-state="counting"] #cancel { display: flex; width: auto; padding: 0 calc(9 * var(--ui-px)); font: inherit; }

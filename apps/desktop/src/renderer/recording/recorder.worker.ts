@@ -29,6 +29,8 @@ const chunkAcks = new Map<boolean, () => void>();
 let stop: (() => void) | null = null;
 let stopRequested = false;
 let setPaused: ((paused: boolean) => void) | null = null;
+let go: (() => void) | null = null;
+let goRequested = false;
 
 self.onmessage = (e: MessageEvent<RecorderRequest>) => {
   const req = e.data;
@@ -42,6 +44,9 @@ self.onmessage = (e: MessageEvent<RecorderRequest>) => {
     ack?.();
   } else if (req.type === "pause") {
     setPaused?.(req.paused);
+  } else if (req.type === "go") {
+    goRequested = true;
+    go?.();
   } else {
     stopRequested = true;
     stop?.();
@@ -90,19 +95,40 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     : null;
   if (req.pictures && !video) return;
 
+  const stopped = new Promise<void>((resolve) => { stop = resolve; });
+  if (stopRequested) stop!();
+  // The source ended on its own: a closed window, or the system's stop control.
+  const pump = video ? video.pump(() => stop?.()).catch(fail) : Promise.resolve();
+  if (req.hold) {
+    // Held for the page's countdown. Pictures meanwhile only replace the one
+    // slot 0 shows; sound is not read, and what it captured before the clock
+    // starts falls before slot 0 by its timestamp (RecordingAudio).
+    post({ type: "ready" });
+    await Promise.race([new Promise<void>((resolve) => { go = resolve; if (goRequested) resolve(); }), stopped]);
+    go = null;
+    if (!goRequested) {
+      // Stopped first: the capture ended during the hold, and nothing was recorded.
+      const refusal: { reason: RecorderFailure; detail: string } =
+        failure ?? { reason: "no-picture", detail: "The capture ended before the recording started" };
+      ended = true;
+      await video?.cancel();
+      await pump;
+      post({ type: "refused", ...refusal });
+      return;
+    }
+  }
+
   const startMs = performance.now();
   // Without picture the clock starts now; with one, at the first picture.
   if (video) video.start(startMs);
   else grid.arrive(startMs);
-  post({ type: "started", stats: video?.started ?? null });
+  post({ type: "started", stats: video?.started ?? null, clockStartEpochMs: performance.timeOrigin + startMs });
 
   /// Claims the slots up to `now`; with a picture, each repeats the last one.
   const settle = (now: number): void => {
     const range = grid.settle(now);
     video?.repeat(range);
   };
-  const stopped = new Promise<void>((resolve) => { stop = resolve; });
-  if (stopRequested) stop!();
   const timer = setInterval(() => settle(performance.now()), 1000 / fps);
   const sounds = req.audio.map(stream => stream.getReader());
   let audioWrites = Promise.resolve();
@@ -158,13 +184,12 @@ async function record(req: Extract<RecorderRequest, { type: "start" }>): Promise
     }
     paused = next;
   };
-  // The source ended on its own: a closed window, or the system's stop control.
-  const pump = video ? video.pump(() => stop?.()).catch(fail) : Promise.resolve();
 
   await stopped;
   ended = true;
   clearInterval(timer);
   const stoppedMs = performance.now();
+  post({ type: "ended" });
   settle(stoppedMs);
   grid.pause(stoppedMs);
   if (!paused) audioClosed = closeAudio();
@@ -231,7 +256,8 @@ async function openPictures(
     first.value.close();
     return refuse("no-encoder", `${encode.codec} ${width}x${height} at ${fps} fps`);
   }
-  const firstPicture = first.value;
+  /// The picture slot 0 shows: the first, or a newer one that arrived before the clock started.
+  let opening: VideoFrame | null = first.value;
 
   const sink = new EncoderSink({
     config: chosen.config, width, height, fpsNum: fps, fpsDen: 1,
@@ -286,6 +312,11 @@ async function openPictures(
   };
   const arrived = (picture: VideoFrame, now = performance.now()): void => {
     if (state.failed()) return picture.close();
+    if (opening) {
+      opening.close();
+      opening = picture;
+      return;
+    }
     if (state.paused()) {
       // Not recorded, but kept: the capturer sends a picture only when the
       // screen changes, so this is what the screen shows when recording resumes.
@@ -315,7 +346,11 @@ async function openPictures(
   return {
     started: { width, height, fps, codec: encode.codec, encoder: chosen.encoder },
     stats,
-    start: (startMs) => arrived(firstPicture, startMs),
+    start: (startMs) => {
+      const picture = opening!;
+      opening = null;
+      arrived(picture, startMs);
+    },
     repeat,
     async pump(sourceEnded) {
       for (;;) {
@@ -337,6 +372,8 @@ async function openPictures(
       }
       latest?.close();
       latest = null;
+      opening?.close();
+      opening = null;
     },
   };
 }

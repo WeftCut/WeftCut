@@ -44,24 +44,50 @@ export interface RecordingSession {
   stop(): void;
   /** Ends the recording and drops it. */
   cancel(): void;
+  /** Starts a held recording's clock: what is captured from now on is recorded. */
+  go(): void;
+  /** Shows `seconds` left on the floating control while a held recording counts down. */
+  showCountdown(seconds: number): void;
   outcome: Promise<RecordingOutcome>;
 }
 
 export interface RecordingHooks {
   /** Main holds the capture grant; `stopShortcut` stops from any application, null when the system refused it. */
   onArmed(stopShortcut: string | null): void;
+  /**
+   * With a countdown in the settings: the capture, any system picker and the
+   * encoder are past, and nothing is recorded until `go`.
+   */
+  onReady(): void;
   /** The first picture is in the file, or a recording without picture began; null stats: no picture. */
-  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null): void;
+  onStarted(stats: Pick<RecordingStats, "width" | "height" | "fps" | "codec" | "encoder"> | null, timing: RecordingStartTiming): void;
+  /** The recording's clock stopped, by Stop or on its own; the file is still being finished and imported. */
+  onEnded(): void;
   /** The floating control asked to pause or resume. */
   onPauseRequested(): void;
   /** The stop shortcut or the floating control asked to stop. */
   onStopRequested(by: RecordingStopRequest): void;
 }
 
+/** When the recording's clock started, and how late its microphone hears. */
+export interface RecordingStartTiming {
+  /** Slot 0, in this page's `performance.now()` ms. */
+  clockStartMs: number;
+  /** The microphone track's own latency estimate; 0 without a microphone or where the track reports none. */
+  inputLatencyMs: number;
+}
+
 type End =
   | Extract<RecorderEvent, { type: "done" | "refused" }>
   | { type: "crashed"; detail: string }
   | { type: "cancelled" };
+
+/** A track's `latency` setting in ms; 0 where the platform does not report it. */
+function trackLatencyMs(track: MediaStreamTrack | undefined): number {
+  // Absent from the DOM typings, and not reported by every platform's capture.
+  const seconds = (track?.getSettings() as { latency?: unknown } | undefined)?.latency;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+}
 
 const text = (error: unknown): string => String(error instanceof Error ? error.message : error).slice(0, 500);
 
@@ -111,6 +137,7 @@ export function startRecording(
       control: settings.float_control
         ? {
             stop: i18n.t("recording.stop"), pause: i18n.t("recording.pause"), resume: i18n.t("recording.resume"),
+            cancel: i18n.t("recording.cancel"), starting: i18n.t("recording.control_starting"),
             source: sourceName?.slice(0, 100) ?? null,
           }
         : null,
@@ -137,6 +164,7 @@ export function startRecording(
     const audio: ReadableStream<AudioData>[] = [];
     let lostAudio = false;
     let openingSound = false;
+    let inputLatencyMs = 0;
     try {
       const video = captureConstraints(settings);
       const stream = audioOnly ? null : keep(cameraId
@@ -153,9 +181,11 @@ export function startRecording(
       if (microphoneId || systemAudio) {
         openingSound = true;
         const inputs = systemAudio && stream ? [stream] : [];
-        if (microphoneId) inputs.push(keep(await navigator.mediaDevices.getUserMedia({
-          audio: { deviceId: { exact: microphoneId } },
-        })));
+        if (microphoneId) {
+          const mic = keep(await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: microphoneId } } }));
+          inputLatencyMs = trackLatencyMs(mic.getAudioTracks()[0]);
+          inputs.push(mic);
+        }
         for (const input of inputs) {
           const sound = input.getAudioTracks()[0];
           if (!sound || sound.readyState === "ended") throw new Error("No audio track from the selected source");
@@ -180,9 +210,13 @@ export function startRecording(
     let writeError: unknown = null;
     worker.onmessage = (e: MessageEvent<RecorderEvent>) => {
       const event = e.data;
-      if (event.type === "started") {
+      if (event.type === "ready") {
+        hooks.onReady();
+      } else if (event.type === "started") {
         void api.started(id);
-        hooks.onStarted(event.stats);
+        hooks.onStarted(event.stats, { clockStartMs: event.clockStartEpochMs - performance.timeOrigin, inputLatencyMs });
+      } else if (event.type === "ended") {
+        hooks.onEnded();
       } else if (event.type === "chunk") {
         // Acknowledged even after a failed write, so the Worker can finish and report.
         const written = writeError === null ? api.append(id, new Uint8Array(event.data), event.audio) : Promise.resolve();
@@ -196,7 +230,7 @@ export function startRecording(
     worker.onerror = (e) => end({ type: "crashed", detail: e.message });
     let result: End;
     try {
-      send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality } },
+      send({ type: "start", pictures, audio, channels, settings: { fps: settings.fps, quality: settings.quality }, hold: settings.countdown > 0 },
         pictures ? [pictures, ...audio] : audio);
       result = await ended;
     } catch (error) {
@@ -214,7 +248,7 @@ export function startRecording(
     }
     if (result.type === "refused") {
       await api.cancel(id);
-      return failed(result.reason, result.detail);
+      return failed(lostAudio ? "audio" : result.reason, result.detail);
     }
     // Whatever reached the disk is kept, including after a failure part-way.
     const finished = await api.finish(id);
@@ -243,6 +277,10 @@ export function startRecording(
       void api.paused(id, paused);
     },
     stop,
+    go: () => send({ type: "go" }),
+    showCountdown: (seconds) => {
+      if (worker) void api.counting(id, seconds);
+    },
     cancel: () => {
       cancelled = true;
       end({ type: "cancelled" });
