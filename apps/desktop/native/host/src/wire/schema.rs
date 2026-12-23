@@ -22,10 +22,10 @@ macro_rules! messages {
 
         /// One typed header body. Use From to wrap a message. The prefix
         /// carries the discriminator. Object names and enum names use lower
-        /// camel case except transport (planes or shared-d3d11). Unit variants
+        /// camel case except delivery (bytes or shared-d3d11). Unit variants
         /// are strings, for example `"parked"`. Data variants are single-key
         /// objects, for example `{"admissionDenied":"sessions"}`, containing the
-        /// argument. Outputs uses `kind` (bytes, shared, inspection) and
+        /// argument. Outputs uses `kind` (bytes, shared-d3d11, inspection) and
         /// DecodePath uses `lane` (sw, nvdec, vaapi, videotoolbox, d3d11va).
         /// The project document retains its own spelling and numeric rules.
         #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,7 +77,7 @@ vocabulary!(
 vocabulary!(Rgba, "Viewer pixel layout in both grants.", Rgba8);
 vocabulary!(
     Straight,
-    "Planes alpha after conversion for the page.",
+    "Byte output alpha after conversion for the page.",
     Straight
 );
 vocabulary!(
@@ -86,10 +86,10 @@ vocabulary!(
     Premultiplied
 );
 vocabulary!(
-    Payload,
-    "Bytes means packed straight RGBA8. Shared names a premultiplied texture.",
-    Bytes,
-    Shared
+    SourceKind,
+    "Input storage of one decoder slot.",
+    Planes,
+    D3d11
 );
 vocabulary!(
     Question,
@@ -213,12 +213,12 @@ vocabulary!(
     Host
 );
 
-/// Decoder transport. Shared support is offered only by capable Windows workers.
+/// Picture delivery. Shared support is offered only by capable Windows workers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Transport {
-    /// Packed planes.
-    #[serde(rename = "planes")]
-    Planes,
+pub enum Delivery {
+    /// Packed straight RGBA8.
+    #[serde(rename = "bytes")]
+    Bytes,
     /// Keyed Direct3D textures.
     #[serde(rename = "shared-d3d11")]
     SharedD3d11,
@@ -274,7 +274,8 @@ pub enum Outputs {
         reservation_ids: Vec<U>,
     },
     /// One premultiplied texture per distinct owner handle.
-    Shared {
+    #[serde(rename = "shared-d3d11")]
+    SharedD3d11 {
         /// Main generation.
         output_set: U,
         /// Canvas width.
@@ -309,7 +310,7 @@ object!(Policy,"Timing::new takes leadFrames and observationExpiryUs. Policy::ne
 });
 object!(Denied,"Reply::deny argument and main's detail.",{reason:Denial,detail:String});
 object!(Rate,"Grid::rate numerator and denominator.",{num:u32,den:u32});
-object!(Slot,"SlotDemand fields. Pixel and storage maxima are independent.",{slot:u32,width:u32,height:u32,coded_pixels:U,input_bytes:U});
+object!(Slot,"SlotDemand fields. Pixel and storage maxima are independent.",{slot:u32,source_kind:SourceKind,width:u32,height:u32,coded_pixels:U,input_bytes:U});
 object!(Retained,"RetainedCredit fields in proposal priority order.",{slot:u32,owner:U,credit:U});
 object!(Clip,"Snapshot::clips index, Clip::id, aligned slot, host media ID by layer, Source fields and Clip::interval endpoints.",{
     clip_index:u32,layer_id:String,slot:u32,media_id:String,path:String,version:Option<String>,decode_path:DecodePath,start_us:I,end_us:I

@@ -12,10 +12,10 @@ const ADAPTER: &str = "0123abcd:89abcdef";
 
 pub(super) fn offer() -> Hello {
     Hello {
-        major: Version::V1.major,
-        minor: Version::V1.minor,
+        major: Version::V2.major,
+        minor: Version::V2.minor,
         mode: Mode::Viewer,
-        transports: vec![Transport::Planes],
+        deliveries: vec![Delivery::Bytes],
         features: vec![],
         limits: LIMITS,
     }
@@ -41,7 +41,7 @@ pub(super) fn stage(n: u64) -> Stage {
         revision: U(10 + n),
         project: project.as_object().unwrap().clone(),
         paths: [("a".into(), "a.webm".into()), ("b".into(), "b.webm".into())].into(),
-        transport: Transport::Planes,
+        delivery: Delivery::Bytes,
         output: Format::Rgba8,
         require_hardware: false,
         policy: Policy {
@@ -61,6 +61,7 @@ pub(super) fn planned(s: &Stage, request: U) -> Planned {
     for (media_id, path) in &s.paths {
         let slot = u32::try_from(slots.len()).unwrap();
         slots.push(Slot {
+            source_kind: SourceKind::Planes,
             slot,
             width: 2,
             height: 2,
@@ -93,7 +94,7 @@ pub(super) fn planned(s: &Stage, request: U) -> Planned {
         rate: Rate { num: 25, den: 1 },
         duration_us: I(1_000_000),
         output: s.output.clone(),
-        transport: s.transport,
+        delivery: s.delivery,
         coded_pixels: U(slots.iter().map(|s| s.coded_pixels.0).sum()),
         slots,
         clips,
@@ -106,7 +107,7 @@ pub(super) fn planned(s: &Stage, request: U) -> Planned {
         spare_bytes: U(0),
         preparation_possible: false,
         require_hardware: s.require_hardware,
-        adapter_luid: matches!(s.transport, Transport::SharedD3d11).then(|| ADAPTER.into()),
+        adapter_luid: matches!(s.delivery, Delivery::SharedD3d11).then(|| ADAPTER.into()),
     }
 }
 
@@ -150,7 +151,7 @@ pub(super) fn ready(p: &Planned, g: &Grant) -> Ready {
         output_set: U(50 + p.command.0),
         output_count: count,
         decoder_threads: g.decoder_threads,
-        transport: p.transport,
+        delivery: p.delivery,
     }
 }
 
@@ -229,7 +230,7 @@ pub(super) fn picture(r: &Ready, o: &Observe) -> Picture {
             audible_us: o.audible_us,
             playing: o.playing,
         }),
-        payload_kind: Payload::Bytes,
+        delivery: Delivery::Bytes,
     }
 }
 
@@ -313,12 +314,12 @@ pub(super) fn records() -> Vec<Example> {
     let scope = p.scope;
 
     let empty = Hello {
-        transports: vec![],
+        deliveries: vec![],
         ..offer()
     };
     let full = Hello {
         mode: Mode::Inspection,
-        transports: vec![Transport::SharedD3d11, Transport::Planes],
+        deliveries: vec![Delivery::SharedD3d11, Delivery::Bytes],
         features: vec!["trace".into(), "stats".into()],
         ..offer()
     };
@@ -334,13 +335,15 @@ pub(super) fn records() -> Vec<Example> {
         ..s.clone()
     };
     let shared = Stage {
-        transport: Transport::SharedD3d11,
+        delivery: Delivery::SharedD3d11,
         ..s
     };
     rows.add("stage.empty", blank.clone());
     rows.add("stage.nested", shared.clone());
     rows.add("planned.empty", planned(&blank, U(1)));
     let mut full = planned(&shared, U(1));
+    full.slots[0].source_kind = SourceKind::D3d11;
+    full.clips[0].decode_path = DecodePath::D3d11va;
     full.retained = CREDITS
         .into_iter()
         .enumerate()
@@ -358,7 +361,7 @@ pub(super) fn records() -> Vec<Example> {
         ("empty", vec![], vec![]),
         ("full", vec![U(73), MAX], vec![U(71), U(72)]),
     ] {
-        let outputs = Outputs::Shared {
+        let outputs = Outputs::SharedD3d11 {
             output_set: U(92),
             width: full.width,
             height: full.height,
@@ -510,7 +513,7 @@ fn publications(rows: &mut Records, r: &Ready) {
     let shared = Picture {
         selections: vec![],
         observation: None,
-        payload_kind: Payload::Shared,
+        delivery: Delivery::SharedD3d11,
         ..packed.clone()
     };
     rows.add("picture.bytes", packed.clone());
@@ -707,6 +710,15 @@ fn diagnoses(rows: &mut Records, p: &Planned) {
             kind: FAILURES[i % FAILURES.len()].clone(),
             message: "provider detail".into(),
         };
+        if i == 1 {
+            rows.add(
+                "sourceFailed",
+                SourceFailed {
+                    scope,
+                    source: source.clone(),
+                },
+            );
+        }
         rows.add(
             format!("ended.source.{}", phase.variant()),
             ended(p, Reason::Source(source), None),

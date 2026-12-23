@@ -19,7 +19,7 @@ export interface PictureIdentity {
   revision: string
   epoch: string
   positionUs: string
-  transport: 'planes' | 'shared-d3d11'
+  delivery: 'bytes' | 'shared-d3d11'
   width: number
   height: number
 }

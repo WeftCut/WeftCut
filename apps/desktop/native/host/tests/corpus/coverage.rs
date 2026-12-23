@@ -22,12 +22,12 @@ macro_rules! vocabulary {
 }
 
 vocabulary!(Mode: Viewer, Inspection);
-vocabulary!(Transport: Planes, SharedD3d11);
+vocabulary!(Delivery: Bytes, SharedD3d11);
 vocabulary!(Format: Rgba8, Working);
 vocabulary!(Rgba: Rgba8);
 vocabulary!(Straight: Straight);
 vocabulary!(Premultiplied: Premultiplied);
-vocabulary!(Payload: Bytes, Shared);
+vocabulary!(SourceKind: Planes, D3d11);
 vocabulary!(QUESTIONS, Question: Plan, Capacity);
 vocabulary!(DENIALS, Denial: Sessions, Area, Bytes, Resource, Threads, Refused);
 vocabulary!(Decision: Granted, Denied);
@@ -47,9 +47,9 @@ vocabulary!(ORIGINS, Origin: Resolver, Admission, Worker, Decoder, Renderer, Out
     Main, Preload, Page, DisplayDevice, Benchmark);
 vocabulary!(FAULTS, FaultKind: Transport, Protocol, DeviceLost, Import, Delivery, Presentation, Host);
 vocabulary!(DecodePath: Sw, D3d11va, Nvdec, Vaapi, Videotoolbox);
-vocabulary!(Outputs: Bytes, Shared, Inspection);
+vocabulary!(Outputs: Bytes, SharedD3d11, Inspection);
 vocabulary!(VIOLATIONS, Violation: Magic, Version, Kind, Flags, Limit, Payload, Json, Serial,
-    Seen, Feature, Mode, Transport, Handshake, Worker, Direction, Graph, Answer, Credits,
+    Seen, Feature, Mode, Delivery, Handshake, Worker, Direction, Graph, Answer, Credits,
     Binding, Closed);
 
 fn covers<'a, T: Vocabulary + 'a>(values: impl Iterator<Item = &'a T>) {
@@ -142,9 +142,14 @@ fn every_kind_variant_and_member_shape_has_an_example() {
     members(bodies!(Bye));
 
     covers(bodies!(Hello).map(|h| &h.mode));
-    covers(bodies!(Hello).flat_map(|h| &h.transports));
+    covers(bodies!(Hello).flat_map(|h| &h.deliveries));
+    covers(
+        bodies!(Planned)
+            .flat_map(|p| &p.slots)
+            .map(|s| &s.source_kind),
+    );
     covers(bodies!(Planned).map(|p| &p.output));
-    covers(bodies!(Picture).map(|p| &p.payload_kind));
+    covers(bodies!(Picture).map(|p| &p.delivery));
     covers(bodies!(Withdrawn).map(|w| &w.kind));
     covers(bodies!(DenyPlan).map(|d| &d.reason));
     covers(bodies!(CapacityAnswer).map(|a| &a.decision));
@@ -160,10 +165,10 @@ fn every_kind_variant_and_member_shape_has_an_example() {
 
     let outputs = || bodies!(Grant).map(|g| &g.outputs);
     members(outputs().filter(|o| matches!(o, Outputs::Bytes { .. })));
-    members(outputs().filter(|o| matches!(o, Outputs::Shared { .. })));
+    members(outputs().filter(|o| matches!(o, Outputs::SharedD3d11 { .. })));
     covers(outputs());
     covers(outputs().filter_map(|o| match o {
-        Outputs::Bytes { format, .. } | Outputs::Shared { format, .. } => Some(format),
+        Outputs::Bytes { format, .. } | Outputs::SharedD3d11 { format, .. } => Some(format),
         Outputs::Inspection { .. } => None,
     }));
     covers(outputs().filter_map(|o| match o {
@@ -171,7 +176,7 @@ fn every_kind_variant_and_member_shape_has_an_example() {
         _ => None,
     }));
     covers(outputs().filter_map(|o| match o {
-        Outputs::Shared { alpha, .. } => Some(alpha),
+        Outputs::SharedD3d11 { alpha, .. } => Some(alpha),
         _ => None,
     }));
 

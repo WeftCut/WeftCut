@@ -48,9 +48,10 @@ function ledgerReleases() {
 
 export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   let editor: WebContents | undefined
-  const shared = mode === 'viewer' && process.platform === 'win32'
+  const hardware = process.platform === 'win32' && !!inputs.luid
+  const delivery = hardware && (mode === '1' || (mode === 'viewer' && inputs.gpu)) ? 'shared-d3d11' : 'bytes'
   const page: ViewerPage | undefined = mode === '1' ? undefined : {
-    shared, gpu: inputs.gpu, luid: inputs.luid,
+    gpu: inputs.gpu, luid: inputs.luid,
     send: message => editor!.send(viewerIpc.message, message),
     texture(picture, texture, released) {
       let frame
@@ -67,6 +68,35 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   }
   const args = [page ? viewerIpc.argument : viewerIpc.clockArgument]
   const processHooks = { guard: inputs.guard, release: inputs.release }
+  function probeFailure(reason: string) {
+    const message = '[native-video] ' + reason
+    console.warn(message)
+    recordDiagnosticFailure('native-video', message)
+  }
+  let warnedUnguarded = false
+  let resolveLane = inspectionResolver(inputs, {
+    spawn() {
+      const child = spawnDecodeProbe()
+      child.once('spawn', () => {
+        const pid = child.pid
+        if (!pid) return
+        try {
+          if (inputs.guard(pid) === false) throw Error('Probe guard refused')
+          child.once('exit', () => {
+            try { inputs.release(pid) } catch (error) { probeFailure(String(error)) }
+          })
+        } catch (error) {
+          if (!warnedUnguarded) {
+            warnedUnguarded = true
+            probeFailure(`Probe ${pid} is not guarded and may outlive the app (${String(error)})`)
+          }
+        }
+      })
+      return child
+    },
+    kill: killDecodeProbe, failure: probeFailure,
+    reserve: () => reserveResources(inspection.probe.threads, inspection.probe.memoryMiB),
+  })
   const test: Pick<Desktop, 'start' | 'documentEvent' | 'workerEvent' | 'capacityDenied' | 'wake' | 'offerSkipped' | 'epochBase'> = {}
   let request: ((session: string) => void) | undefined
   let yielded: ((scope: unknown) => void) | undefined
@@ -96,6 +126,14 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       events.push(event)
       if (events.length > inspection.history) events.shift()
     }
+    if (!page) {
+      const resolver = resolveLane
+      resolveLane = async (request, signal) => {
+        const result = await resolver(request, signal)
+        if (!signal.aborted) record({ kind: 'Resolved', lane: result.ok && result.lane ? result.lane : 'sw' })
+        return result
+      }
+    }
     test.documentEvent = event => {
       if (event.kind === 'Picture') record({ kind: event.kind, body: event.body })
       else if (event.kind === 'parked' || event.kind === 'resumed') record({ ...event, ...budgets() })
@@ -108,10 +146,10 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     test.workerEvent = (worker, event) => {
       const { kind } = event
       if (kind === 'Planned') {
-        const { scope, clips, transport } = event.body
+        const { scope, clips, delivery } = event.body
         record({ kind, scope, slots: event.body.slots.length, decoderThreads: grants.get(event.body),
           lanes: clips.map(c => c.decodePath.lane),
-          worker, transport, clips: clips.map(({ clipIndex, layerId, decodePath }) =>
+          worker, delivery, clips: clips.map(({ clipIndex, layerId, decodePath }) =>
             ({ clipIndex, layerId, lane: decodePath.lane })) })
       }
       if (kind === 'Settled') record({ kind, worker, exit: event.archive.exit })
@@ -139,7 +177,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     processHooks.guard = pid => { pids.push(pid); return inputs.guard(pid) }
     // A retiring launch can overlap its replacement. Guard order cannot identify a worker.
     if (playback) test.start = host => {
-      if (host.launch.transport === 'planes') host.launch.onPictureRead = (publication, elapsed) => {
+      if (host.launch.delivery === 'bytes') host.launch.onPictureRead = (publication, elapsed) => {
         read = publication
         pipeMs = elapsed
       }
@@ -175,17 +213,11 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     }
     yielded = scope => record({ kind: 'yielded', scope, ...budgets() })
     Object.assign(app, { nativeVideoInspection: (section?: string) =>
-      json(playback && section === 'playback' ? playback : { events, pids, lastRequest, ...budgets() }) })
+      json(playback && section === 'playback' ? playback : { events, pids, lastRequest, adapterLuid: inputs.luid, ...budgets() }) })
   }
 
-  function probeFailure(reason: string) {
-    const message = '[native-video] ' + reason
-    console.warn(message)
-    recordDiagnosticFailure('native-video', message)
-  }
-  let warnedUnguarded = false
   const host = createPlayback({
-    ...inputs, ...test, viewer: page, exists: existsSync,
+    ...inputs, ...test, delivery, viewer: page, exists: existsSync,
     control: message => editor!.send(viewerIpc.message, message),
     process: { ...installation(resolve(import.meta.dirname, '../..'), process.platform, process.env), ...processHooks },
     budgets: {
@@ -193,36 +225,14 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       resources: { reserve: reserveResources, snapshot: resourceSnapshot, onRelease: ledgerReleases(),
         limitMiB: () => resourceAllocation().work_mib },
     },
-    resolve: inspectionResolver(inputs, {
-      spawn() {
-        const child = spawnDecodeProbe()
-        child.once('spawn', () => {
-          const pid = child.pid
-          if (!pid) return
-          try {
-            if (inputs.guard(pid) === false) throw Error('Probe guard refused')
-            child.once('exit', () => {
-              try { inputs.release(pid) } catch (error) { probeFailure(String(error)) }
-            })
-          } catch (error) {
-            if (!warnedUnguarded) {
-              warnedUnguarded = true
-              probeFailure(`Probe ${pid} is not guarded and may outlive the app (${String(error)})`)
-            }
-          }
-        })
-        return child
-      },
-      kill: killDecodeProbe, failure: probeFailure,
-      reserve: () => reserveResources(inspection.probe.threads, inspection.probe.memoryMiB),
-    }),
+    resolve: resolveLane,
     log: {
       line: message => console.log(message),
       diagnostic: message => recordDiagnostic('native-video', message),
       failure: message => recordDiagnosticFailure('native-video', message),
     },
   })
-  if (page?.shared) app.on('child-process-gone', (_, details) => {
+  if (page && delivery === 'shared-d3d11') app.on('child-process-gone', (_, details) => {
     if (details.type === 'GPU') host.gpuLost()
   })
   app.once('will-quit', host.quit)

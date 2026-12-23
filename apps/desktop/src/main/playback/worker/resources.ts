@@ -15,7 +15,7 @@ export function check(ok: unknown, violation: Violation, path: string): asserts 
 }
 
 function matches(a: Slot | undefined, b: Slot) {
-  return a?.slot === b.slot && a.width === b.width && a.height === b.height
+  return a?.slot === b.slot && a.sourceKind === b.sourceKind && a.width === b.width && a.height === b.height
     && a.codedPixels === b.codedPixels && a.inputBytes === b.inputBytes
 }
 
@@ -72,8 +72,8 @@ export class Resources {
   }
 
   private describe(p: Quote, o: Outputs): Body<'Grant'>['outputs'] | Denial {
-    const { mode, transport, maxPayloadBytes } = this.host.launch
-    const expected = mode === 'inspection' ? 'inspection' : transport === 'planes' ? 'bytes' : 'shared'
+    const { mode, delivery, maxPayloadBytes } = this.host.launch
+    const expected = mode === 'inspection' ? 'inspection' : delivery
     if (o.kind !== expected) return invalid('Output kind does not match launch')
     const outputSet = ++this.proposedSet
     if (o.kind === 'inspection') return { kind: 'inspection', count: 1, outputSet }
@@ -107,11 +107,11 @@ export class Resources {
     const unique = new Set(handles)
     if (unique.size !== handles.length) return invalid('Duplicate shared handle')
     for (const pool of this.pools) {
-      if (pool.outputs.kind === 'shared' && pool.outputs.handles.some(id => unique.has(id))) {
+      if (pool.outputs.kind === 'shared-d3d11' && pool.outputs.handles.some(id => unique.has(id))) {
         return invalid('Shared handle still in use')
       }
     }
-    return { ...viewer, kind: 'shared', adapterLuid, handles, ownerPid, alpha: 'premultiplied',
+    return { ...viewer, kind: 'shared-d3d11', adapterLuid, handles, ownerPid, alpha: 'premultiplied',
       reservationIds: handles.map(() => ++this.reservation) }
   }
 
@@ -126,7 +126,7 @@ export class Resources {
     if (retainedCredits.some(id => !existing.has(id))) return invalid('Retained credit not offered')
     const outputs = this.describe(p, g.outputs)
     if ('reason' in outputs) return outputs
-    const count = outputs.kind === 'shared' ? outputs.handles.length : outputs.count
+    const count = outputs.kind === 'shared-d3d11' ? outputs.handles.length : outputs.count
     const body = { scope, command, request, plan, decoderThreads, maxActiveDecoders, allowSpare,
       retainedCredits, outputs, fixedReservation: ++this.reservation }
     const pool: Pool = { scope, outputs: g.outputs, readers: new Map(), retired: false }
@@ -262,7 +262,7 @@ export class Resources {
     const { epoch, outputSet, output, ticket } = publication
     this.admit(b, publication)
     this.ticket = ticket
-    if (!('payloadKind' in body)) return { kind: 'Inspection', body }
+    if (!('delivery' in body)) return { kind: 'Inspection', body }
     const { pool } = b
     pool.readers.set(output, publication)
     const release = () => {
@@ -271,6 +271,6 @@ export class Resources {
       if (pool.retired) this.collect(pool)
       else this.send({ kind: 'Release', body: { scope: pool.scope, epoch, outputSet, output, ticket } })
     }
-    return { kind: 'Picture', body, release, bytes: body.payloadKind === 'bytes' ? bytes ?? undefined : undefined }
+    return { kind: 'Picture', body, release, bytes: body.delivery === 'bytes' ? bytes ?? undefined : undefined }
   }
 }

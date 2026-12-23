@@ -11,8 +11,8 @@ and [ADR 0199](../../../../docs/adr/0199-the-playback-engine-is-a-hosted-library
 | `WEFTCUT_NATIVE_VIDEO` | Windows | macOS and Linux |
 | --- | --- | --- |
 | unset | Pixi | Pixi |
-| `1` | Inspect via D3D11VA | Inspect via copy |
-| `viewer` | D3D11VA and shared textures | Copy Viewer |
+| `1` | Inspect via copy | Inspect via copy |
+| `viewer` | Shared textures on a hardware adapter, otherwise copy | Copy Viewer |
 | `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
 
 The host copy source decodes to NV12 in host memory and passes the planes to the
@@ -38,11 +38,11 @@ does not show that the codec survives seeking.
 At stage, an unknown path or a factory that cannot carry the source is refused
 with a reason, before any decoder opens; the Viewer returns to Pixi.
 
-A source that fails to open or decode ends the serving loop with a
-`SourceFailure` naming the file, its version and the path it was decoding on;
-the Viewer returns to Pixi. The app remembers a failed hardware path until it
-exits and names software for that file on later stages. A shared-texture
-worker refuses software at stage, so such a file then plays on Pixi.
+A `SourceFailure` identifies the file, version and failed decoder. Main
+retries a hardware failure once with that source in software and remembers
+the exclusion for the session. Shared delivery stays in place. With other
+credits live, a D3D11VA failure suspends the scene until replacement so
+healthy cursors can transfer. A software failure returns the Viewer to Pixi.
 
 ## Calling the producer
 
@@ -288,9 +288,11 @@ After building the worker, set `WEFTCUT_REQUIRE_VIDEO_HOST=1` and run
 Build the release worker above. In an unpackaged editor choose Auto decoding
 and Full playback resolution. Run `WEFTCUT_NATIVE_VIDEO=viewer npm run dev`
 from `apps/desktop`, or set `$env:WEFTCUT_NATIVE_VIDEO = 'viewer'` in
-PowerShell before `npm run dev`. On Windows a stage whose videos all use
-D3D11VA takes the shared texture route. Other stages use planes. Set the
-value to `copy` to force planes on every platform. With `1` only the clock
+PowerShell before `npm run dev`. A Windows viewer with a hardware adapter
+delivers shared textures even when every source decodes in software.
+D3D11VA supplies a keyed texture for each eligible source. Software and
+copy-back decoders supply packed planes to the same compositor. Set the
+value to `copy` to force byte delivery and replace D3D11VA with software. With `1` only the clock
 and inspection run. With the switch unset or in a packaged app the viewer
 is absent. Both cases leave the shipped preview in charge.
 
@@ -346,7 +348,7 @@ the denial's `clear` only if `asked ≤ limit − (held − editor)`. The
 denial supplies the request, usage and limit. Main subtracts engine
 holdings across launches from the live totals for `editor` ledger
 memory, sessions, coded area and preview bytes. See the governor's
-[decoder credits by transport](../../src/main/playback/governor/README.md#decoder-credits).
+[decoder credits by source kind](../../src/main/playback/governor/README.md#decoder-credits).
 Retired imports can keep some bytes charged. A later slot can still fail.
 
 The offer names the view, revision and first-picture limit. Thread
@@ -474,7 +476,10 @@ Pixi ownership cannot recover it.
 
 For the [Electron specs and pixel comparison](../../../../docs/conformance.md#native-engine)
 build the E2E app and run `npx playwright test native-viewer --workers=1`
-under each viewer value. The benchmark can sample `nativeVideoScreen()` for
+under each viewer value. The pixel spec compares a side-by-side H.264
+and MPEG-2 scene with software byte delivery. On Windows it checks both
+software-only and mixed inputs through the same shared output path.
+The benchmark can sample `nativeVideoScreen()` for
 owner, reason, displayed position and identity, tick and outcome counts,
 give-backs by reason and Pixi's unchanged owner composite count. During a
 yield the owner is `yielded`. `waitingForClear` marks a held screen awaiting
@@ -484,12 +489,12 @@ failures. Read `yields`, `taken`, `yieldGiveBacks`
 by reason, `snapshotMs` (page time to create the texture and submit the
 render, excluding GPU completion) and `yieldToPictureMs` (through the
 successful replacement). Record
-transport, post-break wait, progress, lag in time, and decoder occupancy
+delivery, source lanes, post-break wait, progress, lag in time, and decoder occupancy
 on each machine before revisiting the lead and deadlines.
 
 The handover spec generates a UHD H.264 clip with FFmpeg and opens a
 paused project. Removing a neutral unsupported effect lets the worker
-request the clip while Pixi already has it. For shared textures, the spec
+request the clip while Pixi already has it. For D3D11VA, the spec
 sets `performance_policy.decoder_limit` to one. For planes, it observes
 each producer alone and sets `resource_policy.memory_mib` so the work
 allowance fits each solo ledger total but falls below the engine's

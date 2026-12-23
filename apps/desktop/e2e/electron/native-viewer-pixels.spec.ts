@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { copyFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 import { interiorTolerance } from './helpers/nativeViewer'
@@ -164,4 +165,68 @@ test('software decode of one saved project agrees across the entire captured RGB
       compare(scene.name, expected, actual)
     }
   } finally { await app.close() }
+})
+
+test('H.264 and MPEG-2 share one picture with independently selected decoders @serial', async () => {
+  test.setTimeout(420_000)
+  const shared = mode === 'viewer' && process.platform === 'win32'
+  async function render(viewer: string, software: boolean) {
+    const { app, page } = await launchApp({ env: { WEFTCUT_NATIVE_VIDEO: viewer,
+      WEFTCUT_FORCE_HW_LANE: software ? 'software' : '' } })
+    try {
+      await waitForHook(page, 'nativeVideoScreen')
+      const parentFolder = tmpDir('viewer-mixed-')
+      await newProject(page, { parentFolder, name: 'Pair', canvas })
+      async function place(file: string, name: string, x: number) {
+        const path = join(parentFolder, name)
+        copyFileSync(resolve(import.meta.dirname, '../..', file), path)
+        const mediaId = await invokeCmd<string>(page, 'import_media', { path })
+        const trackId = await invokeCmd<string>(page, 'add_track')
+        const layerId = await invokeCmd<string>(page, 'add_media_layer', { trackId, mediaId, tStartUs: 0 })
+        await invokeCmd(page, 'update_layer_params', { layerId, patch: {
+          kind: 'VideoClip', x, y: 120, scale_x: 0.5, scale_y: 0.5,
+        } })
+        return layerId
+      }
+      const h264 = await place('fixtures/media/tiny.mp4', 'left.mp4', 80)
+      const mpeg2 = await place('native/media/tests/fixtures/tiny_mpeg2.mpg', 'right.mpg', 240)
+      const time = 1_000_000
+      const frame = await capture(page, { name: 'pair', layerId: h264, time, pts: time }, true)
+      const sample = (x: number) => {
+        const offset = (85 * canvas.width + x) * 4
+        return [...frame.data.subarray(offset, offset + 4)]
+      }
+      const [left, right] = [sample(35), sample(195)]
+      expect(left[3]).toBe(255)
+      expect(right[3]).toBe(255)
+      expect(left[2]).toBeGreaterThan(left[0])
+      expect(right[1]).toBeGreaterThan(right[2])
+      const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
+      const { events } = JSON.parse(await app.evaluate(({ app }) =>
+        (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
+        events: { kind: string, scope?: { view: string, revision: string }, delivery?: string,
+          clips?: { layerId: string, lane: string }[] }[]
+      }
+      const plan = events.findLast(e => e.kind === 'Planned' && e.scope?.view === picture.view
+        && e.scope.revision === picture.revision)
+      const textures = shared && viewer === 'viewer'
+      expect(plan?.delivery).toBe(textures ? 'shared-d3d11' : 'bytes')
+      expect(picture.delivery).toBe(textures ? 'shared-d3d11' : 'bytes')
+      const lanes = new Map(plan?.clips?.map(c => [c.layerId, c.lane]))
+      expect(lanes.get(mpeg2)).toBe('sw')
+      if (software || process.platform === 'win32') expect(lanes.get(h264)).toBe(software || !textures ? 'sw' : 'd3d11va')
+      else expect(['sw', 'videotoolbox', 'nvdec', 'vaapi']).toContain(lanes.get(h264))
+      expect(events).toContainEqual(expect.objectContaining({
+        kind: 'Picture', body: expect.objectContaining({
+          scope: plan!.scope,
+          publication: expect.objectContaining({ epoch: picture.epoch, positionUs: String(time) }),
+          selections: [expect.anything(), expect.anything()],
+        }),
+      }))
+      return frame
+    } finally { await app.close() }
+  }
+  const reference = await render('copy', true)
+  if (shared) compare('software shared', reference, await render('viewer', true))
+  compare('pair', reference, await render(mode!, false))
 })

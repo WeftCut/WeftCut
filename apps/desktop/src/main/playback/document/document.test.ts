@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { classKeyOf, type HwLaneResolution } from '../../decode-capability'
 import { rootComposition as root, type MediaItem, type Project } from '../../state/model'
 import type { Body } from '../wire'
-import type { Archive, Spec } from '../worker'
+import type { Spec } from '../worker'
 import { capacity, Clock, denial, ended, inspection, invalid, park, picture, plan, ready, refused, retired, rig, sample, spec } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { Preparation } from './prepare'
@@ -34,7 +34,7 @@ function setup(options: Partial<DocumentHost> = {}) {
   const clock = new Clock()
   const events: DocumentEvent[] = []
   const host: DocumentHost = {
-    mode: 'viewer', shared: false, requireHardware: false, policy: spec.policy,
+    mode: 'viewer', delivery: 'bytes', requireHardware: false, policy: spec.policy,
     defer(run) { clock.after(0n, run) },
     stat: async () => ({ size: facts.file_size, mtimeSecs: facts.file_mtime }),
     probe: async () => facts, resolve: async () => lane(null),
@@ -268,7 +268,8 @@ test.for([3, 70, 517, 989])('only the latest edit can serve or publish under sch
 
 test('only a named hardware failure retries and the ban follows path, version and device', async () => {
   let device = '/dev/dri/renderD128'
-  const { script, first, other, workers, flush, stages, doc } = setup({ resolve: async () => lane('vaapi', device) })
+  const resolve = vi.fn(async () => lane('vaapi', device))
+  const { script, first, other, workers, flush, stages, doc } = setup({ resolve })
   await flush()
   const w = workers[0]
   const source = { path: w.last.paths[first], version: pool(w.last)[first].version, decodePath: pool(w.last)[first].decode_path,
@@ -277,9 +278,11 @@ test('only a named hardware failure retries and the ban follows path, version an
     ...source, decodePath: { lane: 'vaapi', device },
   } } }
   w.serve()
+  resolve.mockClear()
   w.send({ kind: 'Ended', body })
   w.send({ kind: 'Failure', reason: { kind: 'boundary' } })
   await flush()
+  expect(resolve).not.toHaveBeenCalled()
   expect(stages()).toHaveLength(2)
   expect(stages()[1].revision).toBe(w.last.revision)
   expect(pool(stages()[1])[first].decode_path.lane).toBe('sw')
@@ -329,14 +332,69 @@ test('capacity signals only retry a denial once and rejection survives exit unti
   expect(stages()).toHaveLength(3)
 })
 
-test('mixed lanes retire shared transport and suppress stale observations and deliveries', async () => {
+test('a D3D11VA failure replaces only that source on the same shared worker', async () => {
+  const resolve = vi.fn(async () => lane('d3d11va'))
+  const { workers, events, flush, script, first, other } = setup({ delivery: 'shared-d3d11', resolve })
+  await flush()
+  const w = workers[0]
+  w.serve()
+  const scope = w.scope()
+  const source = { path: w.last.paths[first], version: pool(w.last)[first].version, decodePath: { lane: 'd3d11va' },
+    phase: 'open', kind: 'decode', message: 'device failed' } as const
+  resolve.mockClear()
+  w.send({ kind: 'SourceFailed', body: { scope, source } })
+  await flush()
+  expect(resolve).not.toHaveBeenCalled()
+  expect(workers).toHaveLength(1)
+  expect(w.last.revision).toBe(scope.revision)
+  expect(pool(w.last)[first].decode_path.lane).toBe('sw')
+  expect(pool(w.last)[other].decode_path.lane).toBe('d3d11va')
+  w.send({ kind: 'Ended', body: { ...ended, scope, reason: 'replaced' } })
+  w.serve()
+  expect(events.at(-1)?.kind).toBe('serving')
+  script.edit(p => { root(p).width++ })
+  await flush()
+  expect(pool(w.last)[first].decode_path.lane).toBe('sw')
+  expect(pool(w.last)[other].decode_path.lane).toBe('d3d11va')
+  w.serve()
+  w.send({ kind: 'SourceFailed', body: { scope: w.scope(), source } })
+  await flush()
+  expect(w.stages).toHaveLength(3)
+  expect(events.at(-1)).toMatchObject({ kind: 'failed', cause: Error(source.message) })
+  expect(w.park).toHaveBeenCalledOnce()
+})
+
+test('a software failure parks the suspended scene without retrying', async () => {
+  const { workers, events, flush, first } = setup({ delivery: 'shared-d3d11' })
+  await flush()
+  const w = workers[0]
+  w.serve()
+  const source = { path: w.last.paths[first], version: pool(w.last)[first].version, decodePath: { lane: 'sw' },
+    phase: 'receive', kind: 'decode', message: 'bad frame' } as const
+  w.send({ kind: 'SourceFailed', body: { scope: w.scope(), source } })
+  await flush()
+  expect(w.stages).toHaveLength(1)
+  expect(events.at(-1)).toMatchObject({ kind: 'failed', cause: Error(source.message) })
+  expect(w.park).toHaveBeenCalledOnce()
+})
+
+test('software alone still needs the hardware compositor for shared delivery', async () => {
+  const { workers, flush, first, other } = setup({ delivery: 'shared-d3d11' })
+  await flush()
+  const w = workers[0]
+  expect(w.config.delivery).toBe('shared-d3d11')
+  expect(w.last.requireHardware).toBe(true)
+  for (const id of [first, other]) expect(pool(w.last)[id].decode_path.lane).toBe('sw')
+})
+
+test('mixed lanes keep shared delivery and suppress stale observations and deliveries', async () => {
   let mixed = false
   const { workers, doc, events, flush, script, first, other } = setup({
-    shared: true, resolve: async ({ path }) => lane(mixed && path.endsWith('mkv') ? 'nvdec' : 'd3d11va'),
+    delivery: 'shared-d3d11', resolve: async ({ path }) => lane(mixed && path.endsWith('mkv') ? 'nvdec' : 'd3d11va'),
   })
   await flush()
   const w = workers[0]
-  expect(w.config.transport).toBe('shared-d3d11')
+  expect(w.config.delivery).toBe('shared-d3d11')
   expect(w.last.requireHardware).toBe(true)
   expect(doc.observe(sample)).toBe(false)
   w.serve()
@@ -348,22 +406,18 @@ test('mixed lanes retire shared transport and suppress stale observations and de
   script.edit(p => { root(p).width++ })
   expect(doc.observe(sample)).toBe(false)
   await flush()
-  expect(w.shutdown).toHaveBeenCalledOnce()
-  const next = workers[1]
-  expect(next.config.transport).toBe('planes')
-  expect(pool(next.last)[first].decode_path.lane).toBe('sw')
-  expect(pool(next.last)[other].decode_path.lane).toBe('nvdec')
+  expect(w.shutdown).not.toHaveBeenCalled()
+  expect(workers).toHaveLength(1)
+  expect(w.config.delivery).toBe('shared-d3d11')
+  expect(pool(w.last)[first].decode_path.lane).toBe('d3d11va')
+  expect(pool(w.last)[other].decode_path.lane).toBe('nvdec')
   const count = events.length
   w.send(publication)
-  w.serve()
+  w.serve(w.stages[0])
   expect(events).toHaveLength(count)
-  const archive: Archive = { attempts: [], exit: { kind: 'clean', code: 0 }, retained: [], stderr: 'tail' }
-  w.send({ kind: 'Settled', archive })
-  expect(events.at(-1)).toMatchObject({ kind: 'Settled', archive })
-  next.serve()
+  w.serve()
   expect(doc.observe(sample)).toBe(true)
-  expect(next.observe).toHaveBeenCalledWith(sample)
-  expect(w.observe).toHaveBeenCalledOnce()
+  expect(w.observe).toHaveBeenLastCalledWith(sample)
 })
 
 test('detach stops delivery synchronously, drops crossing pictures and returns every loan', async () => {
@@ -617,7 +671,7 @@ test('the local denial reaches the host and a retry can cross Ended on the same 
   expect(events.filter(e => e.kind === 'denied')).toHaveLength(1)
 })
 
-test('a failed hardware source retries in software on its existing planes process', async () => {
+test('a failed hardware source retries in software on its existing byte delivery process', async () => {
   const { runs, first, flush, events } = supervised()
   await flush()
   const { child, bank } = runs[0]
@@ -841,10 +895,10 @@ test('an immaterial edit during launch cannot strand the prepared stage', async 
   expect(events.map(e => e.kind)).toEqual(['preparing', 'staged'])
 })
 
-test('without shared transport even an all-D3D11 graph uses software on planes', async () => {
-  const { workers, first, other, flush } = setup({ shared: false, resolve: async () => lane('d3d11va') })
+test('without shared delivery even an all-D3D11 graph uses software on planes', async () => {
+  const { workers, first, other, flush } = setup({ delivery: 'bytes', resolve: async () => lane('d3d11va') })
   await flush()
-  expect(workers[0].config.transport).toBe('planes')
+  expect(workers[0].config.delivery).toBe('bytes')
   for (const id of [first, other]) expect(pool(workers[0].last)[id].decode_path).toEqual({ lane: 'sw' })
 })
 

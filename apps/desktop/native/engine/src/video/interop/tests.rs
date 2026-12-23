@@ -94,7 +94,7 @@ struct Shared {
     output: Mutex<Option<OwnedHandle>>,
 }
 impl FrameSourceFactory for Shared {
-    fn supports(&self, _: &Source, _: Transport) -> Result<InputRequirements, Refusal> {
+    fn supports(&self, _: &Source) -> Result<InputRequirements, Refusal> {
         Ok(InputRequirements::Shared {
             size: (4, 4),
             color: COLOR,

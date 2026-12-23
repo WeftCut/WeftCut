@@ -29,7 +29,7 @@ function pair() {
   const stdin = new Stalled()
   const hooks = { record: vi.fn(), fault: vi.fn(), end: vi.fn(), io: vi.fn() }
   const link = connect(stdout, stdin, launch, hooks)
-  stdout.write(frame('helloAck.planes'))
+  stdout.write(frame('helloAck.bytes'))
   return { link, stdout, stdin, ...hooks }
 }
 

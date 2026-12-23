@@ -163,6 +163,11 @@ pub(super) fn slots(demands: &[e::SlotDemand]) -> Vec<w::Slot> {
         .iter()
         .map(|d| w::Slot {
             slot: d.slot,
+            source_kind: match d.source_kind {
+                e::SourceKind::Planes => w::SourceKind::Planes,
+                #[cfg(windows)]
+                e::SourceKind::D3d11 => w::SourceKind::D3d11,
+            },
             width: d.width,
             height: d.height,
             coded_pixels: U(d.coded_pixels),
@@ -174,7 +179,7 @@ pub(super) fn slots(demands: &[e::SlotDemand]) -> Vec<w::Slot> {
 pub(super) struct Dictionary {
     pub media: BTreeMap<String, String>,
     pub require_hardware: bool,
-    pub transport: w::Transport,
+    pub delivery: w::Delivery,
 }
 
 impl Dictionary {
@@ -219,7 +224,7 @@ impl Dictionary {
                 e::OutputFormat::Rgba8 => w::Format::Rgba8,
                 e::OutputFormat::Working => w::Format::Working,
             },
-            transport: self.transport,
+            delivery: self.delivery,
             require_hardware: self.require_hardware,
             slots: slots(&p.slots),
             clips,
@@ -297,6 +302,17 @@ fn refusal(r: &e::Refusal) -> Result<w::Refusal, Violation> {
     })
 }
 
+pub(super) fn source_failure(f: &e::SourceFailure) -> Result<w::SourceFailure, Violation> {
+    Ok(w::SourceFailure {
+        path: path(&f.path)?,
+        version: f.version.clone(),
+        decode_path: lane(&f.decode_path),
+        phase: phase(f.phase),
+        kind: failure_kind(f.kind),
+        message: f.message.clone(),
+    })
+}
+
 pub(super) fn reason(r: &e::EndReason) -> Result<w::Reason, Violation> {
     use e::EndReason as E;
     use w::Reason as W;
@@ -307,14 +323,7 @@ pub(super) fn reason(r: &e::EndReason) -> Result<w::Reason, Violation> {
         E::HostGone => W::HostGone,
         E::Refused(f) => W::Refused(refusal(f)?),
         E::InvalidStage(s) => W::InvalidStage(stage_error(*s)),
-        E::Source(f) => W::Source(w::SourceFailure {
-            path: path(&f.path)?,
-            version: f.version.clone(),
-            decode_path: lane(&f.decode_path),
-            phase: phase(f.phase),
-            kind: failure_kind(f.kind),
-            message: f.message.clone(),
-        }),
+        E::Source(f) => W::Source(source_failure(f)?),
         E::AdmissionDenied(d) => W::AdmissionDenied(denied(*d)),
         E::DeviceLost(d) => W::DeviceLost(d.0.clone()),
         E::Render(f) => W::Render(f.0.clone()),

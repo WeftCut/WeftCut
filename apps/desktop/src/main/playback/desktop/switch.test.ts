@@ -10,6 +10,7 @@ import { capacity, ended, invalid, picture, plan, progress, ready, refused } fro
 import { ScriptedWorker } from '../worker/testing/launch'
 import { setup, accepted } from '../governor/testing/budgets'
 import { Script, timeline } from '../document/testing/fixture'
+import type { Device } from './outputs'
 import { device } from './testing/device'
 import { inspection, viewer } from './policy'
 
@@ -241,7 +242,7 @@ test('the viewer uses the application pool interface and its adapter identity', 
   host.quit()
 })
 
-async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn()) {
+async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), adapter: Device = device()) {
   const module = (await loadInspection(false, mode))!
   const desktop = await import('.')
   const { options, settings, limits, background } = setup()
@@ -257,7 +258,7 @@ async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn()) {
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }))
   try {
     module.startInspection({
-      ...device(), project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
+      ...adapter, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
       guard, release: vi.fn(),
       environment: hardwareEnvironment(['d3d11va'], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
     }).watch(editor as unknown as Electron.WebContents)
@@ -268,21 +269,21 @@ async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn()) {
   return { editor, frame, host, worker, settings, limits, options, background }
 }
 
-test.each([['copy', 'planes'], ['viewer', 'shared-d3d11']] as const)(
-  'only shared textures stop at the default preview session limit in %s mode', async (mode, transport) => {
+test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
+  'only shared textures stop at the default preview session limit in %s mode', async (mode, delivery) => {
     const { editor, host, worker, options } = await windowsEditor(mode)
-    expect(host.launch.transport).toBe(transport)
+    expect(host.launch.delivery).toBe(delivery)
     const scope = worker.scope()
     const limit = PERFORMANCE_DEFAULTS.preview_gpu_sessions
     const codedPixels = 1920n * 1080n
     const slots = Array.from({ length: limit + 1 }, (_, slot) => ({
-      slot, width: 1920, height: 1080, codedPixels, inputBytes: codedPixels * 8n,
+      slot, sourceKind: mode === 'copy' ? 'planes' as const : 'd3d11' as const, width: 1920, height: 1080, codedPixels, inputBytes: codedPixels * 8n,
     }))
-    const grant = accepted(host.governor.plan({ ...plan, scope, slots, transport, requireHardware: worker.last.requireHardware }, new Map()))
+    const grant = accepted(host.governor.plan({ ...plan, scope, slots, delivery, requireHardware: worker.last.requireHardware }, new Map()))
     expect(grant.maxActiveDecoders).toBe(slots.length)
-    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
     const result = host.governor.capacity({ ...capacity, scope, slots })
-    if (transport === 'planes') {
+    if (delivery === 'bytes') {
       expect(result).toHaveLength(slots.length)
       expect(options.preview.snapshot()).toMatchObject({ sessions: { used: 0 }, codedPixelArea: { used: 0 } })
       for (const loan of accepted(result)) loan.release()
@@ -420,9 +421,9 @@ test('a local sessions denial cannot borrow earlier memory numbers from the same
   const scope = worker.scope()
   const slot = { ...capacity.slots[0], width: 1, height: 1, codedPixels: 1n, inputBytes: 4n }
   const pixi = options.preview.reserve('pixi', slot, 1)!
-  const transport = host.launch.transport
-  const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
-  worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+  const delivery = host.launch.delivery
+  const grant = accepted(host.governor.plan({ ...plan, scope, delivery, requireHardware: true }, new Map()))
+  worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
   // One Pixi session would cover the one-MiB shortfall if the units were mixed.
   limits.memory = options.resources.snapshot().reserved_mib
   expect(host.governor.capacity({ ...capacity, scope, slots: [slot] })).toMatchObject({ reason: 'resource' })
@@ -444,12 +445,12 @@ test('only the watched editor main frame can report a yield', async () => {
   const mainFrame = {}
   frame.mockReturnValue(mainFrame)
   const scope = worker.scope()
-  const transport = host.launch.transport
-  const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
-  worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+  const delivery = host.launch.delivery
+  const grant = accepted(host.governor.plan({ ...plan, scope, delivery, requireHardware: true }, new Map()))
+  worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
   settings.preview_gpu_sessions = 1
   const pixi = options.preview.reserve('pixi', { width: 1, height: 1 }, 1)
-  expect(host.governor.capacity({ ...capacity, scope })).toMatchObject({ reason: 'sessions' })
+  expect(host.governor.capacity({ ...capacity, scope, slots: [{ ...capacity.slots[0], sourceKind: 'd3d11' }] })).toMatchObject({ reason: 'sessions' })
   grant.fixed.release()
   grant.outputs.lease.release()
   worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'sessions' } } })
@@ -466,17 +467,17 @@ test('only the watched editor main frame can report a yield', async () => {
 
 test('a detached main frame returns the shared picture before any import', async () => {
   const { editor, frame, host, worker } = await windowsEditor('viewer')
-  const transport = 'shared-d3d11'
+  const delivery = 'shared-d3d11'
   const scope = worker.scope()
-  const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
-  worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+  const grant = accepted(host.governor.plan({ ...plan, scope, delivery, requireHardware: true }, new Map()))
+  worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
   await vi.advanceTimersByTimeAsync(0)
   const sender = {}
   frame.mockReturnValueOnce(sender)
   report(editor, sender)
   frame.mockClear()
   const release = vi.fn()
-  worker.send({ kind: 'Picture', body: { ...picture, payloadKind: 'shared', scope }, release })
+  worker.send({ kind: 'Picture', body: { ...picture, delivery: 'shared-d3d11', scope }, release })
   await vi.advanceTimersByTimeAsync(0)
   expect(frame).toHaveBeenCalledOnce()
   expect(release).toHaveBeenCalledOnce()
@@ -489,7 +490,7 @@ test('a detached main frame returns the shared picture before any import', async
 
 test('only GPU child loss retires the Windows shared worker', async () => {
   const { editor, host, worker } = await windowsEditor('viewer')
-  expect(host.launch.transport).toBe('shared-d3d11')
+  expect(host.launch.delivery).toBe('shared-d3d11')
   const children: EventEmitter = app
   children.emit('child-process-gone', {}, { type: 'Utility' })
   expect(worker.shutdown).not.toHaveBeenCalled()
@@ -498,10 +499,25 @@ test('only GPU child loss retires the Windows shared worker', async () => {
   editor.emit('destroyed')
 })
 
-test('Windows copy forces planes even when every video supports D3D11VA', async () => {
-  const { editor, host } = await windowsEditor('copy')
-  expect(host.launch.transport).toBe('planes')
-  expect(app.listenerCount('child-process-gone')).toBe(0)
+test.each([
+  ['1', true, false, 'shared-d3d11', 'd3d11va'],
+  ['1', true, true, 'shared-d3d11', 'd3d11va'],
+  ['viewer', true, true, 'shared-d3d11', 'd3d11va'],
+  ['viewer', true, false, 'bytes', 'sw'],
+  ['1', false, true, 'bytes', 'sw'],
+  ['viewer', false, true, 'bytes', 'sw'],
+  ['copy', true, true, 'bytes', 'sw'],
+] as const)('Windows %s with adapter %s and pool %s stages %s', async (mode, hardware, poolAvailable, delivery, lane) => {
+  const { gpu, luid } = device()
+  const { editor, host, worker } = await windowsEditor(mode, vi.fn(), {
+    gpu: poolAvailable ? gpu : null, luid: hardware ? luid : null,
+  })
+  expect(host.launch.delivery).toBe(delivery)
+  expect(worker.last.requireHardware).toBe(delivery === 'shared-d3d11')
+  const pool = worker.last.project.media_pool as Record<string, { kind: string, decode_path?: { lane: string } }>
+  const lanes = Object.values(pool).filter(item => item.kind === 'Video').map(item => item.decode_path?.lane)
+  expect(new Set(lanes)).toEqual(new Set([lane]))
+  if (mode === 'copy') expect(app.listenerCount('child-process-gone')).toBe(0)
   editor.emit('destroyed')
 })
 
@@ -686,7 +702,7 @@ test('viewer evidence retains a whole window independently of the short journal 
   const wire = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === 'bigint' ? String(v) : v))
   const id = String(host.launch.worker)
   expect(data.leadFrames).toBe(worker.last.policy.leadFrames)
-  expect(data.events).toContainEqual({ kind: 'Planned', atMs, worker: id, scope: wire(scope), transport: plan.transport,
+  expect(data.events).toContainEqual({ kind: 'Planned', atMs, worker: id, scope: wire(scope), delivery: plan.delivery,
     slots: plan.slots.length, lanes: plan.clips.map(c => c.decodePath.lane),
     clips: plan.clips.map(c => ({ clipIndex: c.clipIndex, layerId: c.layerId, lane: c.decodePath.lane })) })
   expect(data.events).toContainEqual({ kind: 'Ended', atMs, worker: id, scope: wire(scope), reason: 'shutdown' })
@@ -771,7 +787,7 @@ test.each(['0', '1'])('E2E=%s keeps picture IPC identical and only the viewer jo
     const publication = { ...picture.publication, epoch: BigInt(epoch), ticket: BigInt(id) }
     worker.send({ kind: 'Picture', bytes, body: { ...picture, scope, publication }, release: vi.fn() })
     const expected = { kind: 'picture', picture: {
-      id, transport: 'planes', width: plan.width, height: plan.height, view: String(scope.view),
+      id, delivery: 'bytes', width: plan.width, height: plan.height, view: String(scope.view),
       revision: String(scope.revision), epoch, positionUs: String(publication.positionUs),
     }, bytes }
     const actual = editor.send.mock.calls.at(-1)!
@@ -824,39 +840,39 @@ test('a failed send and a loan settled on teardown have no measured acknowledgem
 })
 
 test.each([['1', '1'], ['0', 'copy'], ['1', 'viewer']] as const)(
-  'build %s mode %s leaves the pipe probe off without an E2E planes viewer', async (build, mode) => {
+  'build %s mode %s leaves the pipe probe off without an E2E byte viewer', async (build, mode) => {
     vi.stubEnv('WEFTCUT_E2E_BUILD', build)
     const { editor, host } = await windowsEditor(mode)
     expect(host.launch).not.toHaveProperty('onPictureRead')
     editor.emit('destroyed')
   })
 
-test.each([['copy', 'planes'], ['viewer', 'shared-d3d11']] as const)(
-  'the %s journal pairs pipe duration with the same publication and keeps only the payload length', async (mode, transport) => {
+test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
+  'the %s journal pairs pipe duration with the same publication and keeps only the payload length', async (mode, delivery) => {
     vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
     const { editor, host, worker, frame } = await windowsEditor(mode)
     const senderFrame = {}
     frame.mockReturnValue(senderFrame)
     const scope = worker.scope()
-    const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: worker.last.requireHardware }, new Map()))
-    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    const grant = accepted(host.governor.plan({ ...plan, scope, delivery, requireHardware: worker.last.requireHardware }, new Map()))
+    worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
     const epoch = BigInt(editor.send.mock.calls.at(-1)![1].firstEpoch)
     report(editor, senderFrame)
     const bytes = new Uint8Array(16).subarray(4, 12)
     for (const ticket of [1n, 2n]) {
       const publication = { ...picture.publication, epoch, ticket }
       const body = { ...picture, scope, publication }
-      if (transport === 'planes') {
+      if (delivery === 'bytes') {
         if (ticket === 1n) host.launch.onPictureRead!(publication, 13)
         worker.send({ kind: 'Picture', bytes, body, release: vi.fn() })
       } else {
         frame.mockImplementation(() => { throw Error('frame gone') })
-        worker.send({ kind: 'Picture', body: { ...body, payloadKind: 'shared' }, release: vi.fn() })
+        worker.send({ kind: 'Picture', body: { ...body, delivery: 'shared-d3d11' }, release: vi.fn() })
       }
     }
     const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
     const { pictures } = JSON.parse(inspect('playback'))
-    if (transport === 'planes') {
+    if (delivery === 'bytes') {
       expect(pictures[0]).toMatchObject({ id: '1', pipeMs: 13, payloadBytes: bytes.byteLength })
     } else {
       expect(pictures[0]).toMatchObject({ id: '1', payloadBytes: 0 })
@@ -901,7 +917,7 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
     function checkGrant(count: number, allocation: typeof initial) {
       const slots = Array.from({ length: count }, (_, slot) => ({ ...plan.slots[0], slot }))
       const scope = { ...worker.scope(), session: ++session }
-      const quote = { ...plan, scope, slots, transport: host.launch.transport, requireHardware: worker.last.requireHardware }
+      const quote = { ...plan, scope, slots, delivery: host.launch.delivery, requireHardware: worker.last.requireHardware }
       const grant = accepted(host.governor.plan(quote, new Map()))
       const ceiling = requested ?? Math.max(2, allocation.task_threads)
       expect(grant.decoderThreads).toBe(Math.min(count, ceiling))
@@ -921,7 +937,7 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
     // The journal's wrapper stays transparent: a retained credit still reaches the governor.
     const slots = [plan.slots[0]]
     const [loan] = accepted(host.governor.capacity({ ...capacity, slots }))
-    const quote = { ...plan, scope: { ...worker.scope(), session: 9n }, slots, transport: host.launch.transport,
+    const quote = { ...plan, scope: { ...worker.scope(), session: 9n }, slots, delivery: host.launch.delivery,
       requireHardware: worker.last.requireHardware, retained: [{ slot: slots[0].slot, owner: 1n, credit: 7n }] }
     const kept = accepted(host.governor.plan(quote, new Map([[7n, loan]])))
     expect(kept.retainedCredits).toEqual([7n])

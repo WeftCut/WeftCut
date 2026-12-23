@@ -24,11 +24,8 @@ const INPUT: FrameDesc = FrameDesc {
 struct Ramp;
 struct Cursor(Input);
 impl FrameSourceFactory for Ramp {
-    fn supports(&self, s: &Source, transport: Transport) -> Result<InputRequirements, Refusal> {
-        if transport != Transport::Planes
-            || s.decode_path != DecodePath::Software
-            || s.path != std::path::Path::new("ramp")
-        {
+    fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
+        if s.decode_path != DecodePath::Software || s.path != std::path::Path::new("ramp") {
             return Err(Refusal::Transport);
         }
         Ok(InputRequirements::Planes(INPUT))
@@ -158,7 +155,6 @@ fn main() -> Result<(), String> {
             snapshot: snapshot()?,
             policy,
             adapter: AdapterPolicy::AllowSoftware,
-            transport: Transport::Planes,
             output: OutputFormat::Rgba8,
         })
         .map_err(|_| "stage rejected")?;

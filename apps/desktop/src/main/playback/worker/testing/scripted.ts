@@ -6,7 +6,7 @@ import { frame, limits } from '../../wire/testing/corpus'
 import { startWorker, type Archive, type Event, type Host, type Launch, type Lease, type Spec } from '..'
 
 export const launch: Launch = {
-  worker: 29n, mode: 'viewer', transport: 'planes', maxHeaderBytes: 4194304n, maxPayloadBytes: 8294400n,
+  worker: 29n, mode: 'viewer', delivery: 'bytes', maxHeaderBytes: 4194304n, maxPayloadBytes: 8294400n,
   lifecycle: 64, progress: 2, pictures: 4, pictureBytes: 33177600n, progressUs: 100000n,
   retirementMs: 30000n, softwareThreads: 1, seekSeedUs: 1000000n, seekMinUs: 250000n,
   seekMaxUs: 3000000n, seekHistoryWeight: 3,
@@ -31,7 +31,9 @@ function body<K extends From<'worker'>>(kind: K, name: string): Body<K> {
 }
 
 export const plan: Body<'Planned'> = {
-  ...body('Planned', 'planned.full'), transport: 'planes', retained: [], preparationPossible: true,
+  ...body('Planned', 'planned.full'), delivery: 'bytes',
+  slots: body('Capacity', 'capacity.full').slots,
+  clips: body('Planned', 'planned.full').clips.map(c => ({ ...c, decodePath: { lane: 'sw' } })), retained: [], preparationPossible: true,
 }
 export const ready = body('Ready', 'ready.bytes')
 export const ended = body('Ended', 'ended.Parked')
@@ -84,7 +86,7 @@ export class Child extends EventEmitter {
     return this.writes.filter(h => h.kind === kind) as Header<K>[]
   }
   send<K extends Exclude<From<'worker'>, 'HelloAck'>>(kind: K, body: Body<K>, seen = this.sent,
-    bytes = kind === 'Picture' && 'payloadKind' in body && body.payloadKind === 'bytes' ? Buffer.alloc(8, 9) : Buffer.alloc(0)) {
+    bytes = kind === 'Picture' && 'delivery' in body && body.delivery === 'bytes' ? Buffer.alloc(8, 9) : Buffer.alloc(0)) {
     this.stdout.write(encode('worker', { kind, body, serial: ++this.serial, worker: launch.worker, seen } as Header<From<'worker'>>, ceilings, bytes))
   }
 }
@@ -104,8 +106,8 @@ export class Bank {
     const fixed = this.loan('fixed', p.scope)
     const lease = this.loan('set', p.scope)
     const outputs = config.mode === 'inspection' ? { kind: 'inspection' as const, lease }
-      : config.transport === 'shared-d3d11' ? {
-        kind: 'shared' as const, lease, ownerPid: 4200, adapterLuid: p.adapterLuid ?? '', handles: [(1n << 62n) + p.command - 1n, 424n + p.command - 1n],
+      : config.delivery === 'shared-d3d11' ? {
+        kind: 'shared-d3d11' as const, lease, ownerPid: 4200, adapterLuid: p.adapterLuid ?? '', handles: [(1n << 62n) + p.command - 1n, 424n + p.command - 1n],
       } : { kind: 'bytes' as const, lease, views: Array.from({ length: count }, () => {
         const v = new Uint8Array(Number(p.outputBytes))
         this.views.push(v)
@@ -131,21 +133,21 @@ export function rig(options: Partial<Host> = {}, bank = new Bank(), child = new 
   function hello() {
     child.emit('spawn')
     child.stdout.write(encode('worker', { kind: 'HelloAck', worker: config.worker, body: {
-      mode: config.mode, transport: config.transport, features: [], major: 1, minor: 0,
+      mode: config.mode, delivery: config.delivery, features: [], major: 2, minor: 0,
       limits: { maxHeaderBytes: Number(config.maxHeaderBytes), maxPayloadBytes: config.maxPayloadBytes },
     } }, ceilings))
   }
   function stage() {
     hello()
-    app.stage({ ...spec, requireHardware: config.transport === 'shared-d3d11' })
+    app.stage({ ...spec, requireHardware: config.delivery === 'shared-d3d11' })
   }
   function quote() {
     stage()
-    child.send('Planned', { ...plan, transport: config.transport, requireHardware: config.transport === 'shared-d3d11' })
+    child.send('Planned', { ...plan, delivery: config.delivery, requireHardware: config.delivery === 'shared-d3d11' })
   }
   function serve() {
     quote()
-    child.send('Ready', { ...ready, transport: config.transport, outputCount: config.mode === 'inspection' ? 1 : 2 })
+    child.send('Ready', { ...ready, delivery: config.delivery, outputCount: config.mode === 'inspection' ? 1 : 2 })
   }
   function archive(): Archive {
     const last = events.at(-1)

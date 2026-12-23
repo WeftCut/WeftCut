@@ -33,8 +33,8 @@ export interface GovernorOptions {
     onRelease(notify: () => void): () => void
     limitMiB(): number
   }
-  /** Match the worker launch. Capacity questions omit the transport. */
-  transport: Quote['transport']
+  /** Match the worker launch. Capacity questions omit the delivery. */
+  delivery: Quote['delivery']
   outputs: OutputProvider
   /** Record committed charges until the last release in this reservation. */
   track?(held: Holdings): (() => void) | undefined
@@ -48,7 +48,6 @@ export interface GovernorOptions {
     allowSpare: boolean
     /** Inspection has one synchronous destination on the worker wire. */
     outputCount: number
-    storage: Record<Quote['transport'], 'shared' | 'copy'>
   }
 }
 
@@ -71,18 +70,18 @@ export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor
       if (!Number.isSafeInteger(count) || count < 1 || count > max) {
         return limit('refused', 'output count', count, 0, max)
       }
-      if (p.transport !== options.transport) {
-        return { reason: 'refused', detail: `Expected ${options.transport}, got ${p.transport}` }
+      if (p.delivery !== options.delivery) {
+        return { reason: 'refused', detail: `Expected ${options.delivery}, got ${p.delivery}` }
       }
       for (const name of ['decoderThreads', 'maxActiveDecoders'] as const) {
         const ceiling = policy[name]
         if (slots && (!Number.isSafeInteger(ceiling) || ceiling < 1)) return limit('threads', name, 1, 0, ceiling)
       }
-      const retainedCredits = decoders.retained(p, existing, policy.storage[p.transport])
+      const retainedCredits = decoders.retained(p, existing)
       const fixed = open()
       const set = open()
       const bytes = p.outputBytes * BigInt(count)
-      // Planes has a worker packet and a distinct writable destination in main.
+      // Byte delivery has a worker packet and a distinct writable destination in main.
       const denial = gpu(options, fixed, p.sceneBytes + p.targetBytes)
         ?? memoryBytes(options, fixed, p.readbackBytes)
         ?? gpu(options, set, bytes)
@@ -97,7 +96,7 @@ export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor
       if ('reason' in outputs) return outputs
       const storage = outputs.lease
       set.hold(() => storage.release())
-      const actual = outputs.kind === 'bytes' ? outputs.views.length : outputs.kind === 'shared' ? outputs.handles.length : 1
+      const actual = outputs.kind === 'bytes' ? outputs.views.length : outputs.kind === 'shared-d3d11' ? outputs.handles.length : 1
       if (outputs.kind !== provider.kind || actual !== count) {
         return limit('refused', `Expected ${provider.kind}, got ${outputs.kind}`, count, 0, actual)
       }

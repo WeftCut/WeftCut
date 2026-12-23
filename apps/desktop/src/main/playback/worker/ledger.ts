@@ -73,7 +73,7 @@ export class Ledger implements Worker {
     const { view, revision, output, requireHardware } = spec
     const command = ++this.stageId
     if (this.send({ kind: 'Stage', body: {
-      ...spec, command, transport: this.host.launch.transport, policy: { ...policy, gpuTimeoutMs: Number(policy.gpuTimeoutMs) },
+      ...spec, command, delivery: this.host.launch.delivery, policy: { ...policy, gpuTimeoutMs: Number(policy.gpuTimeoutMs) },
     } }) === undefined) return false
     const log: Attempt = { command, view, revision, complete: false, terminal: this.failure }
     this.attempts.push(log)
@@ -267,6 +267,9 @@ export class Ledger implements Worker {
       case 'Withdrawn': return this.withdraw(h.body)
       case 'Retired': return this.resources.retire(h.body, same(this.serving?.log.scope, h.body.scope)
         ? this.serving?.binding : this.candidate?.binding)
+      case 'SourceFailed':
+        check(this.serving && same(this.serving.log.scope, h.body.scope), 'graph', 'source')
+        break
       case 'Progress':
         check(this.serving && same(this.serving.log.scope, h.body.scope), 'graph', 'progress')
         this.serving.log.progress = h.body

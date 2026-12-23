@@ -3,7 +3,7 @@ import type { Event, Launch, Spec, Worker } from '..'
 import { ready } from './scripted'
 
 export class ScriptedWorker implements Worker {
-  constructor(readonly config: Pick<Launch, 'mode' | 'transport'>, readonly send: (event: Event) => void) {}
+  constructor(readonly config: Pick<Launch, 'mode' | 'delivery'>, readonly send: (event: Event) => void) {}
   stages: Spec[] = []
   stage(spec: Spec, sent?: () => void) {
     this.stages.push(spec)

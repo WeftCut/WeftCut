@@ -6,14 +6,14 @@ Pixi presents the preview in every mode.
 
 | Value | Worker | Editor preload |
 | --- | --- | --- |
-| `1` | Inspection | Clock only |
-| `viewer` | Viewer, shared on eligible Windows stages, planes otherwise | Clock and bitmap conversion |
-| `copy` | Viewer, always planes | Clock and bitmap conversion |
+| `1` | Inspection, shared on Windows with a hardware adapter, bytes otherwise | Clock only |
+| `viewer` | Viewer, shared on Windows with a hardware adapter, bytes otherwise | Clock and bitmap conversion |
+| `copy` | Viewer, always bytes | Clock and bitmap conversion |
 
 [createPlayback](index.ts) owns one [document attachment](../document/README.md).
 For each launch it pairs a [worker](../worker/README.md) with a fresh
 [governor](../governor/README.md) on the application's shared budgets.
-See [decoder credits by transport](../governor/README.md#decoder-credits).
+See [decoder credits by source kind](../governor/README.md#decoder-credits).
 Inspection decodes and composes with a synchronous inspection destination.
 The worker publishes source selections without sending pixels.
 
@@ -58,10 +58,15 @@ sets a new baseline.
 
 ## Viewer ownership
 
+On Windows an adapter LUID enables `shared-d3d11` for inspection and
+the viewer. The viewer also needs a GPU pool. Other launches use `bytes`
+and allow a software compositor. A change to the clip mix keeps the launch
+and its output provider.
+
 [Output providers](outputs.ts) allocate a fresh set per grant. The governor
 charges it through the worker ledger's set lease. The limit in [policy.ts](policy.ts)
 includes retired sets with unanswered loans across all launches. A stage
-that exceeds the planes payload ceiling or fails adapter admission waits
+that exceeds the byte payload ceiling or fails adapter admission waits
 for another edit or reset. A budget release cannot fix either refusal.
 
 [Delivery](viewer.ts) binds Ready's actual output set to its launch and
@@ -77,7 +82,7 @@ The page receipt allows the next conversion.
 Worker ownership ends independently of the page's selection. See the
 [IPC contract](../../../shared/nativeViewer.ts).
 
-- Planes use one exact Uint8Array per destination. The wire reader copies
+- Byte deliveries use one exact Uint8Array per destination. The wire reader copies
   pipe chunks into it. WebContents.send structured-clones the view into
   the preload. ImageData views the same straight RGBA8 bytes. Conversion
   premultiplies them. The matching frame acknowledges its delivery on
@@ -146,7 +151,7 @@ retry and the selection stays on hold or absent until the next break.
 Pixi retains presentation throughout.
 
 Look for `[native-video]` in the main log for revisions, denials, sampled
-source selections and process summaries. The serving line pairs the transport
+source selections and process summaries. The serving line pairs the delivery
 from Ready with the decode lanes from the worker's Planned clips. Match a
 selection's clip index to a media ID in `sources`. A VAAPI render node is
 identified by its device name. These are the serving plan's lanes. A clip

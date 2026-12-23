@@ -74,8 +74,9 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     let resumed = false
     let automatic = false
     const host = createPlayback({
+      delivery: 'bytes',
       viewer: deliver ? {
-        gpu: null, luid: null, shared: false,
+        gpu: null, luid: null,
         async texture() { failures.push('unexpected texture') },
         send(message) {
           if (message.kind !== 'picture') return
@@ -218,7 +219,7 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     const servingLines = lines.filter(line => line.includes('"kind":"serving"'))
     expect(servingLines).toHaveLength(1)
     const report = JSON.parse(servingLines[0].slice('[native-video] '.length))
-    expect(report.transport).toBe('planes')
+    expect(report.delivery).toBe('bytes')
     expect(report.sources).toEqual(expect.arrayContaining([first, other].map(mediaId =>
       expect.objectContaining({ mediaId, decodePath: { lane: 'sw' } }))))
     if (deliver) {

@@ -6,7 +6,7 @@ import { Ledger } from './ledger'
 
 function args(l: Launch) {
   const options = {
-    worker: l.worker, mode: l.mode, transport: l.transport,
+    worker: l.worker, mode: l.mode, delivery: l.delivery,
     'max-header-bytes': l.maxHeaderBytes, 'max-payload-bytes': l.maxPayloadBytes,
     lifecycle: l.lifecycle, progress: l.progress, pictures: l.pictures, 'picture-bytes': l.pictureBytes,
     'progress-us': l.progressUs, 'retirement-ms': l.retirementMs, 'software-threads': l.softwareThreads,

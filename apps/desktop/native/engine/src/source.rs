@@ -130,8 +130,7 @@ pub struct OpenContext {
 /// Host's exact named decoder implementation. Never substitute another path.
 pub trait FrameSourceFactory: Send + Sync + 'static {
     /// Producer-side preflight. No file access or resource acquisition.
-    fn supports(&self, source: &Source, transport: Transport)
-        -> Result<InputRequirements, Refusal>;
+    fn supports(&self, source: &Source) -> Result<InputRequirements, Refusal>;
     /// Runs on the owning decoder thread after admission. Honour cancellation during I/O.
     fn open(
         &self,

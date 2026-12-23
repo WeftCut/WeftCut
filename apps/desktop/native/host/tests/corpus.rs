@@ -35,11 +35,11 @@ fn record(sender: &Conversation, from: Endpoint, message: Message) -> Record {
         _ => Some(sender.next_serial(from).unwrap()),
     };
     let payload = match &message {
-        Message::Picture(p) if p.payload_kind == Payload::Bytes => examples::PIXELS.to_vec(),
+        Message::Picture(p) if p.delivery == Delivery::Bytes => examples::PIXELS.to_vec(),
         _ => vec![],
     };
     Record {
-        version: Version::V1,
+        version: Version::V2,
         worker: sender.worker(),
         serial,
         seen: serial.map(|_| sender.seen(from)),

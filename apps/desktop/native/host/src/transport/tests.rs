@@ -288,9 +288,9 @@ fn pictures_need_admission_exact_storage_and_available_budget() {
     );
 }
 
-fn picture_pool(transport: Transport) -> Conversation {
+fn picture_pool(delivery: Delivery) -> Conversation {
     let h = Hello {
-        transports: vec![transport],
+        deliveries: vec![delivery],
         ..offer()
     };
     let mut c = Conversation::new(U(1), LIMITS, h.clone());
@@ -299,7 +299,7 @@ fn picture_pool(transport: Transport) -> Conversation {
     deliver(
         &mut c,
         Stage {
-            transport,
+            delivery,
             ..stage()
         },
     );
@@ -307,15 +307,15 @@ fn picture_pool(transport: Transport) -> Conversation {
     deliver(
         &mut c,
         Planned {
-            transport,
+            delivery,
             adapter_luid: Some(luid.into()),
             ..planned()
         },
     );
     let mut g = grant();
     let ids = vec![U(7), U(8), U(9)];
-    if transport == Transport::SharedD3d11 {
-        g.outputs = Outputs::Shared {
+    if delivery == Delivery::SharedD3d11 {
+        g.outputs = Outputs::SharedD3d11 {
             output_set: U(6),
             width: 2,
             height: 1,
@@ -339,7 +339,7 @@ fn picture_pool(transport: Transport) -> Conversation {
     deliver(
         &mut c,
         Ready {
-            transport,
+            delivery,
             output_count: 3,
             ..ready()
         },
@@ -348,18 +348,18 @@ fn picture_pool(transport: Transport) -> Conversation {
 }
 
 fn picture_in_flush(
-    transport: Transport,
+    delivery: Delivery,
     allowance: Allowance,
     check: impl FnOnce(Reader, &Writer, &Record),
 ) {
-    let c = picture_pool(transport);
+    let c = picture_pool(delivery);
     let size = c.admitted();
     let (mut parent, pipe) = io::pipe().unwrap();
     let (sink, step) = stepped_output(pipe);
     let (reader, mut w) = connect(sink, Endpoint::Worker, c, allowance).unwrap();
     let mut p = picture();
-    if transport == Transport::SharedD3d11 {
-        p.payload_kind = Payload::Shared;
+    if delivery == Delivery::SharedD3d11 {
+        p.delivery = Delivery::SharedD3d11;
     }
     let first = record(p, 3);
     w.send(first.message, first.payload).unwrap();
@@ -383,19 +383,19 @@ fn next_picture(first: &Record, output: u16, ticket: u64) -> Message {
 #[test]
 fn release_during_flush_frees_the_output_count_and_bytes_before_dispatch() {
     watched(|| {
-        for (transport, pictures, picture_bytes) in [
-            (Transport::Planes, 2, 16),
-            (Transport::Planes, 1, 16),
-            (Transport::Planes, 2, 8),
-            (Transport::Planes, 1, 8),
-            (Transport::SharedD3d11, 1, 0),
+        for (delivery, pictures, picture_bytes) in [
+            (Delivery::Bytes, 2, 16),
+            (Delivery::Bytes, 1, 16),
+            (Delivery::Bytes, 2, 8),
+            (Delivery::Bytes, 1, 8),
+            (Delivery::SharedD3d11, 1, 0),
         ] {
             let allowance = Allowance {
                 pictures,
                 picture_bytes,
                 ..SPACE
             };
-            picture_in_flush(transport, allowance, |reader, w, first| {
+            picture_in_flush(delivery, allowance, |reader, w, first| {
                 let mut accepted = None;
                 let end = reader.run(input(release(), 3, 3).as_slice(), |event| {
                     assert!(matches!(event, Incoming::Message(_)));
@@ -405,7 +405,7 @@ fn release_during_flush_frees_the_output_count_and_bytes_before_dispatch() {
                 assert_eq!(
                     accepted,
                     Some(Ok(Queued::Appended)),
-                    "{transport:?} {allowance:?}"
+                    "{delivery:?} {allowance:?}"
                 );
             });
         }
@@ -421,7 +421,7 @@ fn stale_release_cannot_free_picture_count_or_bytes_during_flush() {
                 picture_bytes,
                 ..SPACE
             };
-            picture_in_flush(Transport::Planes, allowance, |reader, w, first| {
+            picture_in_flush(Delivery::Bytes, allowance, |reader, w, first| {
                 let other = || w.send(next_picture(first, 1, 14), first.payload.clone());
                 assert_eq!(other(), Err(SendError::Full(Class::Picture)));
                 let data = [
@@ -464,7 +464,7 @@ fn a_live_lease_during_flush_still_forbids_a_second_publication() {
             picture_bytes: 16,
             ..SPACE
         };
-        picture_in_flush(Transport::Planes, allowance, |_, w, first| {
+        picture_in_flush(Delivery::Bytes, allowance, |_, w, first| {
             assert_eq!(
                 w.send(next_picture(first, 0, 14), first.payload.clone()),
                 Err(SendError::Protocol(Violation::Binding))
@@ -481,7 +481,7 @@ fn release_during_flush_leaves_other_queued_pictures_charged() {
             picture_bytes: 16,
             ..SPACE
         };
-        picture_in_flush(Transport::Planes, allowance, |reader, w, first| {
+        picture_in_flush(Delivery::Bytes, allowance, |reader, w, first| {
             let send =
                 |output, ticket| w.send(next_picture(first, output, ticket), first.payload.clone());
             assert_eq!(send(1, 14), Ok(Queued::Appended));

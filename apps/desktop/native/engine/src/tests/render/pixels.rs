@@ -490,8 +490,15 @@ fn sixteen_bit_stills_preserve_sub_byte_differences_in_working_space() {
         .save(files.0.join("tile.png"))
         .unwrap();
     let run = Run::new();
-    let stage = candidate(s, OutputFormat::Working);
-    let plan = plan::quote(&stage, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    let mut stage = candidate(s, OutputFormat::Working);
+    let plan = plan::quote(
+        &mut stage,
+        None,
+        &Factory(false),
+        PlanId::new(1).unwrap(),
+        0,
+    )
+    .unwrap();
     assert_eq!(
         plan.scene_bytes,
         8 * 8 * (weftcut_video::STILL_BYTES + weftcut_video::WORKING_BYTES)
@@ -644,11 +651,18 @@ fn placements_share_one_still_charge_and_decode_but_keep_their_transforms() {
     let rgba = [203, 70, 30, 255];
     files.add(&mut s, "tile", RgbaImage::from_pixel(2, 4, Rgba(rgba)));
     let quote = |scene: &SceneDescription| {
-        let stage = Stage {
+        let mut stage = Stage {
             snapshot: Snapshot::new(scene).unwrap(),
             ..layers(&[80])
         };
-        plan::quote(&stage, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap()
+        plan::quote(
+            &mut stage,
+            None,
+            &Factory(false),
+            PlanId::new(1).unwrap(),
+            0,
+        )
+        .unwrap()
     };
     s.compositions
         .get_mut("root")

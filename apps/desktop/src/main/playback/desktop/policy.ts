@@ -1,3 +1,4 @@
+import type { Launch } from '../worker'
 import { posix, win32 } from 'node:path'
 import { probeDefaults } from '../../decodeProbeProcess'
 import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
@@ -27,9 +28,7 @@ function threadOverride({ variable, max }: { variable: string, max: number }) {
 const decoderOverride = threadOverride(threadLimits.decoderThreads)
 
 export const inspection = {
-  // D3D11VA needs a shared parent on Windows. Other systems use planes,
-  // allowing a software compositor on machines without a GPU.
-  mode: 'inspection', shared: process.platform === 'win32', requireHardware: false,
+  mode: 'inspection', requireHardware: false,
   launch: {
     // Room for a multi-MiB project and an expanded clip table. Inspection
     // travels entirely in lifecycle headers, even across generation changes.
@@ -67,7 +66,6 @@ export const inspection = {
     // Leave the live session limit (including zero) to shared textures.
     maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
     allowSpare: false, outputCount: 1, // Synchronous inspection destination.
-    storage: { planes: 'copy', 'shared-d3d11': 'shared' },
   },
   ledgerSampleMs: 250, // Keep background job releases well within the first-picture window.
   cadenceMs: 50, // Two clock corrections per progress interval, well inside expiry.
@@ -130,8 +128,8 @@ export const viewer = {
   // Leave space for all outstanding returns in addition to inspection's
   // observations and controls. Releases have no payload.
   queue: { ...inspection.queue, records: inspection.queue.records + pictures },
-  launch(transport: 'planes' | 'shared-d3d11') {
-    const maxPayloadBytes = transport === 'planes' ? this.maxPayloadBytes : 0n
+  launch(delivery: Launch['delivery']) {
+    const maxPayloadBytes = delivery === 'bytes' ? this.maxPayloadBytes : 0n
     return { ...inspection.launch, pictures, maxPayloadBytes, pictureBytes: maxPayloadBytes * BigInt(pictures) }
   },
 }

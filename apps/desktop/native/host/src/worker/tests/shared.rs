@@ -4,7 +4,7 @@ use weftcut_d3d::test_support::Pool;
 
 fn scene(command: u64) -> Stage {
     Stage {
-        transport: Transport::SharedD3d11,
+        delivery: Delivery::SharedD3d11,
         require_hardware: true,
         ..stage(command, 0)
     }
@@ -198,7 +198,7 @@ fn invalid_shared_handles_preserve_the_serving_pool() {
     ] {
         let p = app.shared_plan(scene(command)).unwrap();
         let (mut g, rejected) = app.shared_grant(&p, 2);
-        let Outputs::Shared {
+        let Outputs::SharedD3d11 {
             adapter_luid,
             owner_pid,
             handles,
@@ -261,7 +261,7 @@ fn bad_middle_texture_ends_after_replacement_and_releases_the_whole_grant() {
 
     let next = app.shared_plan(scene(2)).unwrap();
     let (mut g, good) = app.shared_grant(&next, 3);
-    let Outputs::Shared {
+    let Outputs::SharedD3d11 {
         adapter_luid,
         handles,
         ..
@@ -298,20 +298,15 @@ fn bad_middle_texture_ends_after_replacement_and_releases_the_whole_grant() {
 }
 
 #[test]
-fn shared_inspection_needs_no_pool_and_refuses_software_sources() {
+fn shared_inspection_accepts_planes_without_a_pool() {
     let (mut app, rx) = controlled(config(Mode::Inspection), vec![]);
-    let mut software = stage(1, 1);
-    software.transport = Transport::SharedD3d11;
-    app.send(software);
-    let Message::Refused(f) = app.next(Kind::Refused).message else {
-        unreachable!()
-    };
-    assert_eq!(f.reason, Reason::Refused(Refusal::Transport));
-    assert_ne!(f.scope.session, U(0));
-    assert_eq!(app.ended(1).reason, f.reason);
-    let Some(p) = app.shared_plan(scene(2)) else {
+    let mut software = stage(2, 1);
+    software.delivery = Delivery::SharedD3d11;
+    software.require_hardware = true;
+    let Some(p) = app.shared_plan(software) else {
         return done(app, rx);
     };
+    assert_eq!(p.slots[0].source_kind, SourceKind::Planes);
     app.send(app.grant(&p));
     app.shared_ready(&p);
     app.send(observe(p.scope, 1));
@@ -363,6 +358,107 @@ fn withdrawal_crossing_a_shared_answer_discards_the_duplicates() {
 }
 
 #[test]
+fn planes_reach_the_shared_pool_with_the_same_pixels_as_byte_delivery() {
+    let (mut app, rx) = viewer(vec![]);
+    let mut video = support::shared::video(1);
+    video.project.get_mut("media_pool").unwrap()["item0"]["decode_path"]["lane"] = "sw".into();
+    let Some(p) = app.shared_plan(video.clone()) else {
+        return done(app, rx);
+    };
+    assert_eq!(p.slots[0].source_kind, SourceKind::Planes);
+    let (g, pool) = app.shared_grant(&p, 1);
+    app.send(g);
+    app.shared_ready(&p);
+    app.send(observe(p.scope, 1));
+    let pic = app.shared_picture();
+    let actual = pool.read(pic.publication.output);
+    app.send(release(p.scope, pic.publication));
+    park(&mut app, p.scope, 1);
+    done(app, rx);
+
+    let (mut bytes, rx) = real(Mode::Viewer);
+    video.delivery = Delivery::Bytes;
+    let scope = bytes.ready(video);
+    bytes.send(observe(scope, 1));
+    let record = bytes.next(Kind::Picture);
+    assert!(actual == record.payload);
+    park(&mut bytes, scope, 1);
+    done(bytes, rx);
+}
+
+#[test]
+fn retry_transfers_the_healthy_cursor_and_asks_only_for_planes() {
+    let (mut app, rx) = start(
+        config(Mode::Viewer),
+        Arc::new(LateFailure(DecoderFactory::new(1).unwrap())),
+    );
+    let mut video = Stage {
+        delivery: Delivery::SharedD3d11,
+        require_hardware: true,
+        ..stage(1, 2)
+    };
+    let media = video.project.get_mut("media_pool").unwrap();
+    media["item0"]["version"] = "healthy".into();
+    for id in ["item0", "item1"] {
+        media[id]["decode_path"]["lane"] = "d3d11va".into();
+    }
+    let Some(p) = app.shared_plan(video.clone()) else {
+        return done(app, rx);
+    };
+    assert!(p.slots.iter().all(|s| s.source_kind == SourceKind::D3d11));
+    let (mut g, _first_pool) = app.shared_grant(&p, 1);
+    g.decoder_threads = 1;
+    app.send(g);
+    app.shared_ready(&p);
+    app.send(observe(p.scope, 1));
+    let Some(pic) = app.decoded_picture() else {
+        return done(app, rx);
+    };
+    let healthy = pic
+        .selections
+        .iter()
+        .find(|s| p.clips[s.clip_index as usize].media_id == "item0")
+        .unwrap();
+    app.send(release(p.scope, pic.publication));
+    app.send(Observe {
+        audible_us: I(100_000),
+        ..observe(p.scope, 2)
+    });
+    let Message::SourceFailed(f) = app.next(Kind::SourceFailed).message else {
+        unreachable!()
+    };
+    assert_eq!(f.scope, p.scope);
+    assert_eq!(f.source.version.as_deref(), Some("revision"));
+    video.command = U(2);
+    video.project.get_mut("media_pool").unwrap()["item1"]["decode_path"]["lane"] = "sw".into();
+    let next = app.shared_plan(video).unwrap();
+    assert_eq!(next.retained.len(), 1);
+    assert_eq!(next.retained[0].owner, healthy.owner);
+    let (grant, _second_pool) = app.shared_grant(&next, 1);
+    app.send(grant);
+    let end = app.ended(1);
+    assert_eq!(end.reason, Reason::Replaced);
+    assert_eq!(end.final_counters.credits_transferred, U(1));
+    assert_eq!(end.final_counters.decoder.closes, U(1));
+    app.shared_ready(&next);
+    app.send(observe(next.scope, 1));
+    let Message::Capacity(q) = app.next(Kind::Capacity).message else {
+        unreachable!()
+    };
+    assert_eq!(q.slots.len(), 1);
+    assert_eq!(q.slots[0].source_kind, SourceKind::Planes);
+    let answer = app.batch(&q);
+    app.send(answer);
+    let after = app.shared_picture();
+    assert_eq!(after.selections.len(), 2);
+    assert!(after.selections.iter().any(|s| s.owner == healthy.owner));
+    app.send(release(next.scope, after.publication));
+    let end = park(&mut app, next.scope, 2);
+    assert_eq!(end.final_counters.credits_retained, U(1));
+    done(app, rx);
+}
+
+#[test]
 fn d3d11va_reaches_the_shared_pool_with_the_software_selection_and_sdr_codes() {
     let (mut app, rx) = viewer(vec![]);
     let video = support::shared::video(1);
@@ -374,7 +470,7 @@ fn d3d11va_reaches_the_shared_pool_with_the_software_selection_and_sdr_codes() {
     app.send(g);
     app.shared_ready(&p);
     let mut software = video.clone();
-    software.transport = Transport::Planes;
+    software.delivery = Delivery::Bytes;
     software.project.get_mut("media_pool").unwrap()["item0"]["decode_path"]["lane"] = "sw".into();
     let mut last = None;
     for (epoch, time) in [(1, 0), (2, 40_000)] {
@@ -447,4 +543,94 @@ fn replacement_retires_the_old_pool_before_publishing_into_the_new_one() {
     app.send(release(next.scope, pic.publication));
     park(&mut app, next.scope, 2);
     done(app, rx)
+}
+
+struct WrongAdapter(DecoderFactory);
+impl e::FrameSourceFactory for WrongAdapter {
+    fn supports(&self, s: &e::Source) -> Result<e::InputRequirements, e::Refusal> {
+        self.0.supports(s)
+    }
+    fn open(
+        &self,
+        s: &e::Source,
+        context: &e::OpenContext,
+        cancel: &e::Cancel,
+    ) -> Result<Box<dyn e::FrameSource>, e::OpenError> {
+        let e::InputRequirements::Shared { size, color } = self.supports(s).unwrap() else {
+            return self.0.open(s, context, cancel);
+        };
+        // The LUID must fail before import touches the handle.
+        Ok(Box::new(Unbound(
+            e::Input::Shared {
+                size,
+                color,
+                adapter_luid: "wrong".into(),
+                handle: std::fs::File::open("NUL").unwrap().into(),
+            },
+            thread::current().id(),
+        )))
+    }
+}
+struct Unbound(e::Input, thread::ThreadId);
+impl e::FrameSource for Unbound {
+    fn input(&self) -> &e::Input {
+        &self.0
+    }
+    fn frame_at_or_before(
+        &mut self,
+        _: i64,
+        _: &e::Cancel,
+        _: &mut e::DecodeWork,
+    ) -> Result<e::Decode, e::SourceError> {
+        unreachable!("binding must fail before decoding")
+    }
+}
+impl Drop for Unbound {
+    fn drop(&mut self) {
+        assert_eq!(thread::current().id(), self.1);
+    }
+}
+
+#[test]
+fn inspection_suspends_and_closes_a_failed_bind_on_the_retained_thread() {
+    let (mut app, rx) = start(
+        config(Mode::Inspection),
+        Arc::new(WrongAdapter(DecoderFactory::new(1).unwrap())),
+    );
+    let mut video = Stage {
+        delivery: Delivery::SharedD3d11,
+        require_hardware: true,
+        ..stage(1, 2)
+    };
+    let media = video.project.get_mut("media_pool").unwrap();
+    media["item0"]["version"] = "healthy".into();
+    media["item1"]["decode_path"]["lane"] = "d3d11va".into();
+    let Some(p) = app.shared_plan(video.clone()) else {
+        return done(app, rx);
+    };
+    let mut g = app.grant(&p);
+    g.decoder_threads = 1;
+    app.send(g);
+    app.shared_ready(&p);
+    app.send(observe(p.scope, 1));
+    let Message::SourceFailed(f) = app.next(Kind::SourceFailed).message else {
+        unreachable!()
+    };
+    assert_eq!(f.scope, p.scope);
+    assert_eq!(f.source.kind, SourceFailureKind::Descriptor);
+    assert_eq!(f.source.message, "shared adapter mismatch");
+
+    video.command = U(2);
+    video.project.get_mut("media_pool").unwrap()["item1"]["decode_path"]["lane"] = "sw".into();
+    let next = app.shared_plan(video).unwrap();
+    assert_eq!(next.retained.len(), 1);
+    app.send(app.grant(&next));
+    let end = app.ended(1);
+    assert_eq!(end.final_counters.credits_transferred, U(1));
+    assert_eq!(end.final_counters.decoder.closes, U(1));
+    app.shared_ready(&next);
+    app.send(observe(next.scope, 1));
+    app.next(Kind::Inspection);
+    park(&mut app, next.scope, 2);
+    done(app, rx);
 }

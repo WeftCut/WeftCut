@@ -14,6 +14,13 @@ pub(super) struct Layout {
 // Half-open intervals let a cut hand its slot to the next clip. A new
 // slot is needed only when every existing slot is simultaneously visible.
 pub(super) fn layout<T: Eq>(inputs: &[(Range<i64>, T, u64)]) -> Option<Layout> {
+    grouped(inputs, |_| ())
+}
+
+pub(super) fn grouped<T: Eq, K: Eq>(
+    inputs: &[(Range<i64>, T, u64)],
+    group: impl Fn(usize) -> K,
+) -> Option<Layout> {
     let mut order: Vec<Window> = (0..inputs.len())
         .map(Window::try_from)
         .collect::<Result<_, _>>()
@@ -31,7 +38,7 @@ pub(super) fn layout<T: Eq>(inputs: &[(Range<i64>, T, u64)]) -> Option<Layout> {
         let free = last
             .iter()
             .enumerate()
-            .filter(|&(_, &j)| inputs[j].0.end <= range.start)
+            .filter(|&(_, &j)| inputs[j].0.end <= range.start && group(i) == group(j))
             .min_by_key(|&(slot, &j)| {
                 (
                     &inputs[j].1 != source,

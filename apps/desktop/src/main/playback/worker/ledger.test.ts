@@ -133,21 +133,21 @@ test('late operations cross only an unseen end and duplicate returns never escap
   r.bank.check()
 })
 
-const shared = { ...launch, transport: 'shared-d3d11' as const, maxPayloadBytes: 0n, pictureBytes: 0n }
-test.each([launch, shared])('held $transport output outlives its generation and process', config => {
+const shared = { ...launch, delivery: 'shared-d3d11' as const, maxPayloadBytes: 0n, pictureBytes: 0n }
+test.each([launch, shared])('held $delivery output outlives its generation and process', config => {
   const r = rig({ launch: config })
   const { app, child, bank } = r
   r.serve()
-  const isShared = config.transport === 'shared-d3d11'
+  const isShared = config.delivery === 'shared-d3d11'
   if (isShared) expect(child.of('Grant')[0].body.outputs).toMatchObject({
-    kind: 'shared', alpha: 'premultiplied', ownerPid: 4200, adapterLuid: plan.adapterLuid, handles: [1n << 62n, 424n],
+    kind: 'shared-d3d11', alpha: 'premultiplied', ownerPid: 4200, adapterLuid: plan.adapterLuid, handles: [1n << 62n, 424n],
   })
-  child.send('Picture', { ...picture, payloadKind: isShared ? 'shared' : 'bytes' })
+  child.send('Picture', { ...picture, delivery: isShared ? 'shared-d3d11' : 'bytes' })
   expect(r.pictures()[0].bytes).toBe(isShared ? undefined : bank.views[0])
   app.stage({ ...spec, revision: next.revision, requireHardware: isShared })
-  child.send('Planned', { ...replacement, transport: config.transport, requireHardware: isShared })
+  child.send('Planned', { ...replacement, delivery: config.delivery, requireHardware: isShared })
   child.send('Ended', ended)
-  child.send('Ready', { ...bound, transport: config.transport })
+  child.send('Ready', { ...bound, delivery: config.delivery })
   expect(bank.counts()).toEqual([1, 0, 0, 0])
   child.send('Ended', { ...ended, command: 2n, scope: next })
   child.exit(5)
@@ -219,7 +219,7 @@ test.each(['threads', 'active', 'spare', 'retention', 'adapter', 'handles', 'own
         if (reason === 'active') g.maxActiveDecoders++
         if (reason === 'spare') g.allowSpare = true
         if (reason === 'retention') g.retainedCredits = [99n]
-        if (g.outputs.kind === 'shared') {
+        if (g.outputs.kind === 'shared-d3d11') {
           if (reason === 'adapter') g.outputs.adapterLuid = '00000000:00000000'
           if (reason === 'handles') g.outputs.handles.fill(1n)
           if (reason === 'owner') g.outputs.ownerPid = 0
@@ -232,7 +232,7 @@ test.each(['threads', 'active', 'spare', 'retention', 'adapter', 'handles', 'own
       }, capacity: () => denial,
     } }, bank)
     r.stage()
-    r.child.send('Planned', { ...plan, preparationPossible: false, transport: config.transport,
+    r.child.send('Planned', { ...plan, preparationPossible: false, delivery: config.delivery,
       requireHardware: config === shared, adapterLuid: reason === 'null adapter' ? null : plan.adapterLuid,
       width: reason === 'dimensions' ? 0 : plan.width })
     const denials = r.child.of('DenyPlan')
@@ -317,7 +317,7 @@ test('a queued grant remains charged on overflow until process loss', () => {
 test('shared inspection grants no handles even without a viewer adapter', () => {
   const r = rig({ launch: { ...shared, mode: 'inspection' } })
   r.stage()
-  r.child.send('Planned', { ...plan, transport: shared.transport, requireHardware: true, adapterLuid: null })
+  r.child.send('Planned', { ...plan, delivery: shared.delivery, requireHardware: true, adapterLuid: null })
   expect(r.child.of('Grant')[0]?.body.outputs).toMatchObject({ kind: 'inspection', count: 1 })
   r.child.exit()
   r.bank.check()

@@ -12,6 +12,7 @@ import { inspection, viewer } from './policy'
 import { createViewer, type ViewerPage } from './viewer'
 
 export interface Desktop {
+  delivery: DocumentHost['delivery']
   viewer?: ViewerPage
   project(): ProjectSource | null
   control(message: Control): void
@@ -40,7 +41,7 @@ function validAvailability(value: unknown): value is Availability {
 export function createPlayback(desktop: Desktop) {
   const log = playbackLog(desktop.log)
   const page = desktop.viewer && createViewer(desktop.viewer, log)
-  let sharedLaunch = false
+  const { delivery } = desktop
   let watching = false
   let disabled = false
   let quitting = false
@@ -70,7 +71,6 @@ export function createPlayback(desktop: Desktop) {
     else clock.stop(undefined)
     current?.unsubscribe()
     current = undefined
-    sharedLaunch = false
     attached = undefined
     document.detach()
   }
@@ -96,7 +96,7 @@ export function createPlayback(desktop: Desktop) {
   }
 
   const document = createDocument({
-    mode: page ? 'viewer' : inspection.mode, shared: desktop.viewer?.shared ?? inspection.shared,
+    mode: page ? 'viewer' : inspection.mode, delivery,
     requireHardware: inspection.requireHardware,
     policy: page ? viewer.policy : inspection.policy, defer: queueMicrotask,
     ...proxyFiles(desktop.files), resolve: desktop.resolve,
@@ -104,18 +104,17 @@ export function createPlayback(desktop: Desktop) {
       const worker = ++serial
       const supervisor = log.launch(worker)
       current?.unsubscribe()
-      sharedLaunch = options.transport === 'shared-d3d11'
-      const delivery = page?.launch(options.transport)
+      const outputs = page?.launch(options.delivery)
       const credits = handover?.worker(worker)
       const { wake } = desktop
-      const governor = admission(desktop.budgets, options.transport, cause => {
+      const governor = admission(desktop.budgets, options.delivery, cause => {
         if (cause === 'ledger') handover?.ledgerReleased()
         document.capacityChanged(wake && (() => wake(worker, cause)))
-      }, delivery?.provider, desktop.viewer?.luid, credits)
+      }, outputs?.provider, desktop.viewer?.luid, credits)
       current = governor
       let negotiated = false
       return (desktop.start ?? startWorker)({
-        ...desktop.process, launch: { ...(page ? viewer.launch(options.transport) : inspection.launch), ...options, worker },
+        ...desktop.process, launch: { ...(page ? viewer.launch(options.delivery) : inspection.launch), ...options, worker },
         sampleOnBackpressure: true,
         deadlines: inspection.deadlines, queue: page ? viewer.queue : inspection.queue, tailBytes: inspection.tailBytes,
         after(ms, run) {
@@ -135,7 +134,7 @@ export function createPlayback(desktop: Desktop) {
           },
         },
         event(event) {
-          delivery?.event(event)
+          outputs?.event(event)
           supervisor(event)
           desktop.workerEvent?.(worker, event)
           if (event.kind === 'HelloAck') negotiated = true
@@ -204,7 +203,7 @@ export function createPlayback(desktop: Desktop) {
     summary: clock.summary,
     gpuLost() {
       page?.gpuLost()
-      if (page && sharedLaunch && attached) {
+      if (delivery === 'shared-d3d11' && current && attached) {
         log.line('GPU process lost, retiring shared view', true)
         detach()
         attach()

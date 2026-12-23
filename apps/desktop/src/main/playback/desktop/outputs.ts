@@ -21,7 +21,7 @@ export interface Generation {
 
 type Quote = Body<'Planned'>
 
-function planes({ outputBytes }: Quote, count: number, release: () => void): Outputs | Denial {
+function bytes({ outputBytes }: Quote, count: number, release: () => void): Outputs | Denial {
   if (outputBytes > viewer.maxPayloadBytes) {
     return { reason: 'refused', detail: `RGBA8 payload asked=${outputBytes} limit=${viewer.maxPayloadBytes}` }
   }
@@ -58,14 +58,14 @@ function shared(device: Device, quote: Quote, count: number, set: Generation, re
     return { reason: 'refused', detail: 'D3D11 pool or NT handle unavailable' }
   }
   set.imports = trackSharedOutput(() => { close(); release() })
-  return { kind: 'shared', ownerPid: process.pid, adapterLuid, handles, lease: { release: set.imports.releaseWorker } }
+  return { kind: 'shared-d3d11', ownerPid: process.pid, adapterLuid, handles, lease: { release: set.imports.releaseWorker } }
 }
 
 // Session and actual output set numbers are unique only within a launch.
-export function outputProvider(transport: Launch['transport'], device: Device, live: Set<Generation>) {
+export function outputProvider(delivery: Launch['delivery'], device: Device, live: Set<Generation>) {
   const sessions = new Map<bigint, Generation>()
   const provider: OutputProvider = {
-    kind: transport === 'planes' ? 'bytes' : 'shared',
+    kind: delivery,
     acquire(quote, count) {
       if (live.size >= viewer.sets) {
         return { reason: 'resource', detail: `Viewer sets asked=1 held=${live.size} limit=${viewer.sets}` }
@@ -76,7 +76,7 @@ export function outputProvider(transport: Launch['transport'], device: Device, l
         sessions.delete(session)
         live.delete(set)
       }
-      const result = transport === 'planes' ? planes(quote, count, release) : shared(device, quote, count, set, release)
+      const result = delivery === 'bytes' ? bytes(quote, count, release) : shared(device, quote, count, set, release)
       if (!('reason' in result)) {
         sessions.set(session, set)
         live.add(set)

@@ -9,11 +9,13 @@ import { accepted, setup } from './testing/budgets'
 const fixed = Number(plan.sceneBytes + plan.targetBytes)
 const output = Number(plan.outputBytes)
 const slot = { ...capacity.slots[0], width: 512, height: 512, codedPixels: BigInt(MIB / 4), inputBytes: BigInt(MIB + 1) }
-const transports = ['planes', 'shared-d3d11'] as const
+const deliveries = ['bytes', 'shared-d3d11'] as const
 const one = { ...capacity, slots: [slot] }
+const texture = { ...slot, sourceKind: 'd3d11' as const }
+const hardware = { ...capacity, slots: [texture] }
 
-test('a quote for a different transport is refused before admission', () => {
-  const { governor, snapshot } = setup({ transport: 'shared-d3d11' })
+test('a quote for a different delivery is refused before admission', () => {
+  const { governor, snapshot } = setup({ delivery: 'shared-d3d11' })
   const before = snapshot()
   expect(governor.plan(plan, new Map())).toMatchObject({ reason: 'refused' })
   expect(snapshot()).toEqual(before)
@@ -124,11 +126,48 @@ test('provider refusal, throw and wrong count leave no storage or budget behind'
   expect(snapshot()).toEqual(before)
 })
 
+test('mixed slots add their own pool and decoder charges to shared outputs and roll back either shortfall', () => {
+  const delivery = 'shared-d3d11'
+  const { governor, snapshot, settings, limits } = setup({ delivery, outputs: {
+    kind: delivery, acquire: () => ({
+      kind: delivery, ownerPid: 1, adapterLuid: plan.adapterLuid!, handles: [1n], lease: { release() {} },
+    }),
+  } })
+  const slots = [texture, { ...slot, slot: 1 }]
+  settings.preview_gpu_sessions = 1
+  limits.bytes = fixed + output + 4 * MIB
+  const before = snapshot()
+  const grant = accepted(governor.plan({ ...plan, delivery, slots, readbackBytes: 0n }, new Map()))
+  const fixedCharge = snapshot()
+  expect(fixedCharge).toMatchObject({ held: Math.ceil(fixed / MIB) + Math.ceil(output / MIB),
+    buffers: { preview_bytes: fixed + output } })
+  limits.bytes = fixed + output + 2 * MIB
+  const ask = () => governor.capacity({ ...capacity, slots })
+  expect(ask()).toMatchObject({ reason: 'bytes', detail: expect.stringContaining('slot 1') })
+  limits.bytes += 2 * MIB
+  expect(snapshot()).toEqual(fixedCharge)
+  settings.preview_gpu_sessions = 0
+  expect(ask()).toMatchObject({ reason: 'sessions', detail: expect.stringContaining('slot 0') })
+  settings.preview_gpu_sessions = 1
+  expect(snapshot()).toEqual(fixedCharge)
+  const loans = accepted(ask())
+  const area = Number(slot.codedPixels)
+  expect(snapshot()).toMatchObject({
+    preview: { sessions: { used: 1 }, codedPixelArea: { used: area } },
+    buffers: { preview_bytes: fixed + output + 4 * MIB },
+    held: fixedCharge.held + 4 + Math.ceil(previewDecoderMiB(area, 'copy')) + Math.ceil(previewDecoderMiB(area, 'shared')),
+  })
+  for (const loan of loans) loan.release()
+  grant.fixed.release()
+  grant.outputs.lease.release()
+  expect(snapshot()).toEqual(before)
+})
+
 test('shared Pixi and overlapping workers obey the same live limits in both directions', () => {
-  const { governor, preview, options, settings, limits, buffers } = setup({ transport: 'shared-d3d11' })
+  const { governor, preview, options, settings, limits, buffers } = setup({ delivery: 'shared-d3d11' })
   settings.preview_gpu_sessions = 1
   const pixi = preview.reserve('pixi', slot, 1)!
-  const ask = () => governor.capacity(one)
+  const ask = () => governor.capacity(hardware)
   expect(ask()).toMatchObject({ reason: 'sessions', detail: expect.stringContaining('asked=1 held=1 limit=1') })
   settings.preview_gpu_sessions = 2
   settings.preview_gpu_pixel_area = MIB / 4
@@ -141,22 +180,23 @@ test('shared Pixi and overlapping workers obey the same live limits in both dire
   expect(preview.reserve('pixi', slot, 1)).toBeNull()
   expect(buffers.reserve('motif', MIB)).toBeNull()
   limits.bytes = 4 * MIB
-  const [other] = accepted(createDesktopGovernor(options).capacity(one))
+  const [other] = accepted(createDesktopGovernor(options).capacity(hardware))
   expect(preview.reserve('pixi', slot, 1)).toBeNull()
   other.release()
   lease.release()
   expect(preview.reserve('pixi', slot, 1)).not.toBeNull()
 })
 
-test.each(transports)('%s ordered loans return exactly the rounded pool and decoder memory once', transport => {
-  const { governor, snapshot, settings, buffers } = setup({ transport })
-  const shared = transport === 'shared-d3d11'
+test.each(deliveries)('%s ordered loans return exactly the rounded pool and decoder memory once', delivery => {
+  const { governor, snapshot, settings, buffers } = setup({ delivery })
+  const shared = delivery === 'shared-d3d11'
   if (!shared) settings.preview_gpu_sessions = settings.preview_gpu_pixel_area = 0
   const before = snapshot()
-  const small = capacity.slots[1]
+  const sourceKind = shared ? 'd3d11' as const : 'planes' as const
+  const small = { ...capacity.slots[1], sourceKind }
   const memory = (area: bigint) => Math.ceil(previewDecoderMiB(Number(area), shared ? 'shared' : 'copy'))
   const release = vi.spyOn(buffers, 'release')
-  const [first, second] = accepted(governor.capacity({ ...capacity, slots: [slot, small] }))
+  const [first, second] = accepted(governor.capacity({ ...capacity, slots: [{ ...slot, sourceKind }, small] }))
   expect(snapshot()).toMatchObject({
     preview: shared ? { sessions: { used: 2 }, codedPixelArea: { used: Number(slot.codedPixels + small.codedPixels) } } : before.preview,
     buffers: { preview_bytes: 2 * MIB + 4 * Number(small.codedPixels) },
@@ -174,9 +214,9 @@ test.each(transports)('%s ordered loans return exactly the rounded pool and deco
   expect(snapshot()).toEqual(before)
 })
 
-test.each(transports)('%s reports decoder return only after both charges are gone', transport => {
+test.each(deliveries)('%s reports decoder return only after both charges are gone', delivery => {
   const returned = vi.fn(() => snapshot())
-  const { governor, snapshot } = setup({ transport, track: () => returned })
+  const { governor, snapshot } = setup({ delivery, track: () => returned })
   const before = snapshot()
   const [loan] = accepted(governor.capacity(one))
   expect(returned).not.toHaveBeenCalled()
@@ -190,7 +230,7 @@ test('planes refuse malformed slots and only the byte budget limits a valid pool
   const { governor, snapshot } = setup()
   const before = snapshot()
   for (const bad of [{ codedPixels: 1n }, { inputBytes: 0n }]) {
-    const detail = 'codedPixels' in bad ? `Invalid ${slot.width}x${slot.height} area` : `Empty input pool for slot ${slot.slot}`
+    const detail = 'codedPixels' in bad ? `slot 0 Invalid ${slot.width}x${slot.height} area` : 'slot 0 Empty input pool'
     expect(governor.capacity({ ...one, slots: [{ ...slot, ...bad }] })).toMatchObject({ reason: 'refused', detail })
     expect(snapshot()).toEqual(before)
   }
@@ -201,9 +241,9 @@ test('planes refuse malformed slots and only the byte budget limits a valid pool
   expect(snapshot()).toEqual(before)
 })
 
-test('spares use the configured transport charge and cannot bypass a changed policy', () => {
-  const { governor, policy, snapshot } = setup({ transport: 'shared-d3d11' })
-  const question = { ...one, spare: true }
+test('spares use the slot charge and cannot bypass a changed policy', () => {
+  const { governor, policy, snapshot } = setup({ delivery: 'shared-d3d11' })
+  const question = { ...hardware, spare: true }
   const before = snapshot()
   const [lease] = accepted(governor.capacity(question))
   expect(snapshot().held).toBe(2 + Math.ceil(previewDecoderMiB(Number(slot.codedPixels), 'shared')))
@@ -214,11 +254,11 @@ test('spares use the configured transport charge and cannot bypass a changed pol
 })
 
 test('unrepresentable shared pools and inconsistent area fail closed, even late in a batch', () => {
-  const { governor, snapshot } = setup({ transport: 'shared-d3d11' })
+  const { governor, snapshot } = setup({ delivery: 'shared-d3d11' })
   const before = snapshot()
   const max = BigInt(PERFORMANCE_FIELDS.preview_gpu_pool_slots.max * MIB)
   for (const inputBytes of [0n, max + 1n, (1n << 64n) - 1n]) {
-    const slots = [capacity.slots[0], { ...slot, slot: 1, inputBytes }]
+    const slots = [capacity.slots[0], { ...texture, slot: 1, inputBytes }]
     const rounded = (inputBytes + BigInt(MIB) - 1n) / BigInt(MIB) * BigInt(MIB)
     expect(governor.capacity({ ...capacity, slots })).toEqual({
       reason: 'bytes', detail: `slot 1 inputBytes=${inputBytes} bytes asked=${rounded} held=0 limit=${max}`,
@@ -226,20 +266,21 @@ test('unrepresentable shared pools and inconsistent area fail closed, even late 
     expect(snapshot()).toEqual(before)
   }
   const area = before.preview.codedPixelArea
-  expect(governor.capacity({ ...one, slots: [{ ...slot, codedPixels: 1n }] })).toEqual({
-    reason: 'area', detail: `Invalid ${slot.width}x${slot.height} area asked=1 held=${area.used} limit=${area.max}`,
+  expect(governor.capacity({ ...one, slots: [{ ...texture, codedPixels: 1n }] })).toEqual({
+    reason: 'area', detail: `slot 0 Invalid ${slot.width}x${slot.height} area asked=1 held=${area.used} limit=${area.max}`,
   })
-  const [full] = accepted(governor.capacity({ ...one, slots: [{ ...slot, inputBytes: max }] }))
+  const [full] = accepted(governor.capacity({ ...one, slots: [{ ...texture, inputBytes: max }] }))
   expect(snapshot().buffers.preview_bytes).toBe(Number(max))
   full.release()
   expect(snapshot()).toEqual(before)
 })
 
-test.each(transports)('%s late pool and ledger denials explain the shortfall and roll back without waking', async transport => {
+test.each(deliveries)('%s late pool and ledger denials explain the shortfall and roll back without waking', async delivery => {
   const track = vi.fn()
-  const { governor, limits, snapshot, buffers } = setup({ transport, track })
-  const slots = [slot, { ...slot, slot: 1 }]
-  const decoder = Math.ceil(previewDecoderMiB(Number(slot.codedPixels), transport === 'planes' ? 'copy' : 'shared'))
+  const { governor, limits, snapshot, buffers } = setup({ delivery, track })
+  const firstSlot = delivery === 'bytes' ? slot : texture
+  const slots = [firstSlot, { ...firstSlot, slot: 1 }]
+  const decoder = Math.ceil(previewDecoderMiB(Number(slot.codedPixels), delivery === 'bytes' ? 'copy' : 'shared'))
   const motif = buffers.reserve('motif', 1)
   const wake = vi.fn()
   const watch = governor.onRelease(wake)
@@ -265,8 +306,8 @@ test.each(transports)('%s late pool and ledger denials explain the shortfall and
   buffers.release(motif)
 })
 
-test.each(transports)('%s only live offered loans covering the whole destination transfer, including rounding headroom', transport => {
-  const { governor, snapshot } = setup({ transport })
+test.each(deliveries)('%s only live offered loans covering the whole destination transfer, including rounding headroom', delivery => {
+  const { governor, snapshot } = setup({ delivery })
   const before = snapshot()
   const loans = accepted(governor.capacity({ ...capacity, slots: [slot, { ...slot, slot: 1 }, { ...slot, slot: 2 }] }))
   const existing = new Map(loans.map((lease, i) => [BigInt(i + 1), lease]))
@@ -274,7 +315,7 @@ test.each(transports)('%s only live offered loans covering the whole destination
     { ...slot, slot: 2, width: 513, codedPixels: 513n * 512n }]
   const retained = slots.map(({ slot }) => ({ slot, owner: 1n, credit: BigInt(slot + 1) }))
   function check(ids: bigint[]) {
-    const grant = accepted(governor.plan({ ...plan, transport, slots, retained }, existing))
+    const grant = accepted(governor.plan({ ...plan, delivery, slots, retained }, existing))
     expect(grant.retainedCredits).toEqual(ids)
     grant.outputs.lease.release()
     grant.fixed.release()
@@ -293,12 +334,12 @@ test.each(transports)('%s only live offered loans covering the whole destination
   expect(snapshot()).toEqual(before)
 })
 
-test.each(transports)('%s a live storage change prevents transfer of an otherwise eligible decoder', transport => {
-  const { governor, policy, snapshot } = setup({ transport })
+test.each(deliveries)('%s a live storage change prevents transfer of an otherwise eligible decoder', delivery => {
+  const { governor, snapshot } = setup({ delivery })
   const before = snapshot()
   const [loan] = accepted(governor.capacity(one))
   const credit = 1n
-  const quote: typeof plan = { ...plan, transport, slots: one.slots, retained: [{ credit, slot: slot.slot, owner: 1n }] }
+  const quote: typeof plan = { ...plan, delivery, slots: one.slots, retained: [{ credit, slot: slot.slot, owner: 1n }] }
   function retained() {
     const grant = accepted(governor.plan(quote, new Map([[credit, loan]])))
     grant.fixed.release()
@@ -306,7 +347,7 @@ test.each(transports)('%s a live storage change prevents transfer of an otherwis
     return grant.retainedCredits
   }
   expect(retained()).toEqual([credit])
-  policy.storage = { ...policy.storage, [transport]: transport === 'planes' ? 'shared' : 'copy' }
+  quote.slots = [texture]
   expect(retained()).toEqual([])
   loan.release()
   expect(snapshot()).toEqual(before)
@@ -327,7 +368,7 @@ test('unsubscribe cancels an already queued release for that listener alone', as
 })
 
 test('subscribe before retry catches a concurrent retirement and the final import, without rollback or duplicate wakes', async () => {
-  const { governor, preview, buffers, settings, limits } = setup({ transport: 'shared-d3d11' })
+  const { governor, preview, buffers, settings, limits } = setup({ delivery: 'shared-d3d11' })
   settings.preview_gpu_sessions = 2
   limits.bytes = 3 * MIB
   const pixi = preview.reserve('pixi', slot, 2)!
@@ -335,7 +376,7 @@ test('subscribe before retry catches a concurrent retirement and the final impor
   const done = lifetime.reference()
   const wake = vi.fn()
   const unsubscribe = governor.onRelease(wake)
-  expect(governor.capacity(capacity)).toMatchObject({ reason: 'sessions' })
+  expect(governor.capacity({ ...capacity, slots: capacity.slots.map(s => ({ ...s, sourceKind: 'd3d11' })) })).toMatchObject({ reason: 'sessions' })
   await Promise.resolve()
   expect(wake).not.toHaveBeenCalled()
   preview.release(pixi, true)

@@ -4,7 +4,7 @@ import { createReceiver, installViewer } from './nativeViewer'
 
 function identity(id: number): PictureIdentity {
   return { id: String((1n << 63n) + BigInt(id)), view: '1', revision: '2', epoch: '3', positionUs: '0',
-    transport: 'planes', width: 1, height: 1 }
+    delivery: 'bytes', width: 1, height: 1 }
 }
 
 function install(args: string[]) {
@@ -245,7 +245,7 @@ test.each(['0', '1'])('E2E=%s times only viewer conversions, leaving both port a
   bridge.connect(vi.fn())
   const origin = performance.timeOrigin + performance.now()
   const first = identity(1)
-  const shared = { ...identity(3), transport: 'shared-d3d11' }
+  const shared = { ...identity(3), delivery: 'shared-d3d11' }
   const stale = { ...shared, id: identity(2).id }
   ipc.on.mock.calls[0][1]({}, { kind: 'picture', picture: first, bytes: new Uint8Array(4) })
   vi.advanceTimersByTime(1)

@@ -2,7 +2,7 @@ import { encode, version, WireError } from './codec'
 import type { Body, From, Header, Intent } from './model'
 import { Reader } from './reader'
 
-export type Launch = Pick<Header<'HelloAck'>, 'worker'> & Pick<Body<'HelloAck'>, 'mode' | 'transport' | 'limits'>
+export type Launch = Pick<Header<'HelloAck'>, 'worker'> & Pick<Body<'HelloAck'>, 'mode' | 'delivery' | 'limits'>
   & Pick<Reader<'worker'>, 'onPictureRead'>
 export type WorkerHeader = Header<From<'worker'>>
 export type End = 'bye' | 'boundary' | 'truncated'
@@ -18,17 +18,12 @@ export interface Consumer {
   fault(error: WireError, report: (() => boolean) | undefined): void
 }
 
-const pictureKind: Record<Launch['transport'], Body<'Picture'>['payloadKind']> = {
-  planes: 'bytes',
-  'shared-d3d11': 'shared',
-}
-
 function agreement(launch: Launch, ack: Body<'HelloAck'>) {
-  // Launch::offer and main use identical 1.0 ceilings, so negotiate's minima
-  // are the launch values. Hello offers only the launched transport.
+  // Launch::offer and main use identical 2.0 ceilings, so negotiate's minima
+  // are the launch values. Hello offers only the launched delivery.
   if (ack.mode !== launch.mode) return new WireError('mode', 'mode')
   if (ack.features.length) return new WireError('feature', 'features')
-  if (ack.transport !== launch.transport) return new WireError('transport', 'transport')
+  if (ack.delivery !== launch.delivery) return new WireError('delivery', 'delivery')
   for (const key of ['maxHeaderBytes', 'maxPayloadBytes'] as const) {
     if (ack.limits[key] !== launch.limits[key]) return new WireError('handshake', 'limits.' + key)
   }
@@ -52,9 +47,9 @@ export class Link {
 
   constructor(launch: Launch, private readonly consumer: Consumer, private readonly queued?: () => void) {
     this.launch = { ...launch, limits: { ...launch.limits } }
-    const { worker, limits, mode, transport } = this.launch
+    const { worker, limits, mode, delivery } = this.launch
     this.append(0n, encode('main', {
-      kind: 'Hello', worker, body: { ...version, limits, mode, transports: [transport], features: [] },
+      kind: 'Hello', worker, body: { ...version, limits, mode, deliveries: [delivery], features: [] },
     }, limits))
     this.reader = new Reader('worker', limits, {
       check: header => this.check(header),
@@ -90,11 +85,9 @@ export class Link {
     if (header.seen < this.acknowledged || header.seen > this.sent) return new WireError('seen', 'seen')
     if ((header.kind === 'Inspection' && this.launch.mode !== 'inspection')
       || (header.kind === 'Picture' && this.launch.mode !== 'viewer')) return new WireError('mode', 'kind')
-    if (header.kind === 'Picture' && header.body.payloadKind !== pictureKind[this.launch.transport]) {
-      return new WireError('transport', 'payloadKind')
-    }
-    if ((header.kind === 'Ready' || header.kind === 'Planned') && header.body.transport !== this.launch.transport) {
-      return new WireError('transport', 'transport')
+    if ((header.kind === 'Picture' || header.kind === 'Ready' || header.kind === 'Planned')
+      && header.body.delivery !== this.launch.delivery) {
+      return new WireError('delivery', 'delivery')
     }
     if (header.kind === 'Bye') {
       if (this.shutdown?.command !== header.body.command) return new WireError('graph', 'command')
@@ -120,7 +113,7 @@ export class Link {
     if (this.stopped) return undefined
     if (!this.live) throw new WireError('handshake', 'kind')
     if (this.shutdown && (intent.kind === 'Stage' || intent.kind === 'Shutdown')) throw new WireError('graph', 'kind')
-    if (intent.kind === 'Stage' && intent.body.transport !== this.launch.transport) throw new WireError('transport', 'transport')
+    if (intent.kind === 'Stage' && intent.body.delivery !== this.launch.delivery) throw new WireError('delivery', 'delivery')
     const serial = this.enqueue(intent)
     if (intent.kind === 'Shutdown') this.shutdown = { ...intent.body }
     this.queued?.()

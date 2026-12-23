@@ -7,7 +7,7 @@ use std::{
 use weftcut_engine::cursor::SeekPolicy;
 use weftcut_host::{
     transport::Allowance,
-    wire::{Limits, Mode, Transport, U},
+    wire::{Delivery, Limits, Mode, U},
     worker::{self, Ending, Launch},
     DecoderFactory,
 };
@@ -59,13 +59,13 @@ impl Arguments {
             "inspection" => Mode::Inspection,
             _ => return Err("invalid --mode".into()),
         };
-        let transport = match self.take("--transport")?.as_str() {
-            "planes" => Transport::Planes,
-            "shared-d3d11" => Transport::SharedD3d11,
-            _ => return Err("invalid --transport".into()),
+        let delivery = match self.take("--delivery")?.as_str() {
+            "bytes" => Delivery::Bytes,
+            "shared-d3d11" => Delivery::SharedD3d11,
+            _ => return Err("invalid --delivery".into()),
         };
         #[cfg(not(windows))]
-        if transport == Transport::SharedD3d11 {
+        if delivery == Delivery::SharedD3d11 {
             return Err("shared-d3d11 requires Windows".into());
         }
         let limits = Limits {
@@ -88,10 +88,10 @@ impl Arguments {
             return Err("viewer needs a nonzero picture allowance".into());
         }
         if mode == Mode::Viewer
-            && transport == Transport::Planes
+            && delivery == Delivery::Bytes
             && (limits.max_payload_bytes.0 == 0 || allowance.picture_bytes == 0)
         {
-            return Err("planes viewer needs nonzero payload allowances".into());
+            return Err("byte viewer needs nonzero payload allowances".into());
         }
         let progress_us = self.number("--progress-us")?;
         let retirement = Duration::from_millis(self.number::<u32>("--retirement-ms")?.into());
@@ -114,15 +114,15 @@ impl Arguments {
             Launch {
                 worker,
                 #[cfg(windows)]
-                owner: match transport {
-                    Transport::Planes => None,
-                    Transport::SharedD3d11 => Some(
+                owner: match delivery {
+                    Delivery::Bytes => None,
+                    Delivery::SharedD3d11 => Some(
                         weftcut_d3d::HandleOwner::parent()
                             .map_err(|e| format!("cannot pin shared texture parent: {e}"))?,
                     ),
                 },
                 mode,
-                transport,
+                delivery,
                 limits,
                 allowance,
                 progress_us,

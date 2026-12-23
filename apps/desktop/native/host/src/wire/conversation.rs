@@ -97,7 +97,7 @@ pub(crate) struct BindingQuote {
 }
 impl BindingQuote {
     pub(crate) fn shared_error(&self, outputs: &Outputs) -> Option<&'static str> {
-        let Outputs::Shared {
+        let Outputs::SharedD3d11 {
             adapter_luid,
             handles,
             ..
@@ -148,7 +148,7 @@ impl Binding {
                 && height != 0
                 && (u64::from(width) * u64::from(height)).checked_mul(4) == Some(p.output_bytes.0)
         };
-        let (count, payload) = match (&g.outputs, &ack.mode, ack.transport) {
+        let (count, payload) = match (&g.outputs, &ack.mode, ack.delivery) {
             (
                 Outputs::Inspection {
                     count: 1,
@@ -168,7 +168,7 @@ impl Binding {
                     ..
                 },
                 Mode::Viewer,
-                Transport::Planes,
+                Delivery::Bytes,
             ) if output_set.0 != 0
                 && viewer(*width, *height)
                 && *bytes_per_output == p.output_bytes
@@ -180,7 +180,7 @@ impl Binding {
                 (*count, Some(bytes_per_output.0))
             }
             (
-                Outputs::Shared {
+                Outputs::SharedD3d11 {
                     output_set,
                     width,
                     height,
@@ -189,7 +189,7 @@ impl Binding {
                     ..
                 },
                 Mode::Viewer,
-                Transport::SharedD3d11,
+                Delivery::SharedD3d11,
             ) if output_set.0 != 0
                 && viewer(*width, *height)
                 && p.shared_error(&g.outputs).is_none()
@@ -787,8 +787,8 @@ impl Conversation {
                 {
                     return Err(Violation::Graph);
                 }
-                if s.transport != ack.transport {
-                    return Err(Violation::Transport);
+                if s.delivery != ack.delivery {
+                    return Err(Violation::Delivery);
                 }
                 self.last_stage = s.command;
                 self.candidate = Some(Candidate {
@@ -805,7 +805,7 @@ impl Conversation {
                 });
             }
             Message::Planned(p) => {
-                if p.transport != ack.transport || p.plan.0 == 0 {
+                if p.delivery != ack.delivery || p.plan.0 == 0 {
                     return Err(Violation::Graph);
                 }
                 let c = self
@@ -923,7 +923,7 @@ impl Conversation {
             Message::Retired(t) => self.ledger.retire(t, serial)?,
             Message::Ready(r) => {
                 if self.active.is_some()
-                    || ack.transport != r.transport
+                    || ack.delivery != r.delivery
                     || r.output_set <= self.last_set
                 {
                     return Err(Violation::Binding);
@@ -976,6 +976,7 @@ impl Conversation {
             }
             Message::Picture(p) => self.publish(p.scope, p.publication, true)?,
             Message::Inspection(p) => self.publish(p.scope, p.publication, false)?,
+            Message::SourceFailed(p) => self.check_progress(p.scope)?,
             Message::Progress(p) => self.check_progress(p.scope)?,
             Message::Park(p) => return self.park(p),
             Message::Parked(p) => {

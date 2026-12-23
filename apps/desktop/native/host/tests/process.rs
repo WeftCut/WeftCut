@@ -28,10 +28,10 @@ fn arguments(config: &worker::Launch) -> Vec<String> {
             .into(),
         ),
         (
-            "--transport",
-            match config.transport {
-                Transport::Planes => "planes",
-                Transport::SharedD3d11 => "shared-d3d11",
+            "--delivery",
+            match config.delivery {
+                Delivery::Bytes => "bytes",
+                Delivery::SharedD3d11 => "shared-d3d11",
             }
             .into(),
         ),
@@ -302,7 +302,7 @@ fn malformed_and_truncated_input_have_distinct_statuses() {
 #[test]
 fn impossible_shared_launch_fails_before_output() {
     let mut config = launch(Mode::Viewer);
-    config.transport = Transport::SharedD3d11;
+    config.delivery = Delivery::SharedD3d11;
     // A Windows viewer still needs room for picture records even when the
     // payload budget is zero. Other platforms reject the route itself.
     #[cfg(windows)]

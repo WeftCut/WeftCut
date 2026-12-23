@@ -135,8 +135,8 @@ impl Synthetic {
     }
 }
 impl FrameSourceFactory for Mutex<Synthetic> {
-    fn supports(&self, s: &Source, t: Transport) -> Result<InputRequirements, Refusal> {
-        lock(self).for_source(s).supports(s, t)
+    fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
+        lock(self).for_source(s).supports(s)
     }
     fn open(
         &self,
@@ -1016,12 +1016,12 @@ fn first_decode(p: &Playback, adjust: impl FnOnce(&mut Plan)) -> FirstDecode {
     let producer = &p.d.p;
     let factory = &producer.factory;
     let Command {
-        stage,
+        mut stage,
         scope,
         input,
     } = lock(&producer.ingress.gate).pending.take().unwrap();
     let mut session = playback::Session::<()>::new(input);
-    let mut plan = plan::quote(&stage, &**factory, PlanId::new(1).unwrap(), 0).unwrap();
+    let mut plan = plan::quote(&mut stage, None, &**factory, PlanId::new(1).unwrap(), 0).unwrap();
     adjust(&mut plan);
     let mut video = Video::default();
     let bell = &producer.ingress.bell;
@@ -1268,10 +1268,11 @@ fn plane_successor_quote_covers_one_waiting_packed_frame_per_slot() {
             script: Default::default(),
             events: mpsc::channel().0,
         };
-        let quote = |s: &Stage| plan::quote(s, &provider, PlanId::new(1).unwrap(), 0).unwrap();
-        let base = quote(&s);
+        let quote =
+            |s: &mut Stage| plan::quote(s, None, &provider, PlanId::new(1).unwrap(), 0).unwrap();
+        let base = quote(&mut s);
         s.policy.decode_ahead = true;
-        let with = quote(&s);
+        let with = quote(&mut s);
         let packed = planes(codes(60, 0, d), d).len() as u64;
         assert_eq!(
             with.slots[0].input_bytes,

@@ -36,7 +36,7 @@ function fixture(overrides: Partial<Desktop> = {}) {
   const log = { line: vi.fn<(s: string) => void>(), diagnostic: vi.fn(), failure: vi.fn() }
   const process = { binary: 'worker', env: {}, guard: vi.fn(), release: vi.fn() }
   const app = createPlayback({
-    process, exists: () => true, project: () => project, log,
+    delivery: 'bytes', process, exists: () => true, project: () => project, log,
     control(message) {
       control(message)
       if (message.kind === 'open') {
@@ -134,7 +134,7 @@ test('only the loaded editor with an admitted project owns a view and a serving 
 
 test('losing the serving editor retires the worker and subscriptions without waking the departing page', async () => {
   const { app, workers, project, control, preview, buffers } = fixture({
-    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+    viewer: { gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
   })
   const releasePreview = vi.fn()
   const releaseBuffers = vi.fn()
@@ -346,7 +346,7 @@ test('a plan waits for a net release, rearms on another denial and serves withou
 
 test.each(['park', 'edit', 'detach', 'reset'] as const)('a %s cancels a resource wait and its queued wake', async path => {
   const { app, workers, launches, limits, background, listeners, project } = fixture({
-    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+    viewer: { gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
   })
   app.editorLoaded()
   await flush()
@@ -395,7 +395,7 @@ test('after a failed yield, jobs draining behind the reopened Pixi decoder bring
   const send = vi.fn()
   const skipped = vi.fn()
   const { app, workers, launches, limits, resources, background, control, listeners, epoch } = fixture({
-    viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() }, offerSkipped: skipped,
+    viewer: { gpu: null, luid: null, send, texture: vi.fn() }, offerSkipped: skipped,
   })
   const slot = { ...capacity.slots[0], inputBytes: capacity.slots[0].codedPixels * 4n }
   const decoder = Math.ceil(previewDecoderMiB(Number(slot.codedPixels), 'copy'))
@@ -465,16 +465,16 @@ test('after a failed yield, jobs draining behind the reopened Pixi decoder bring
 
 test.each([
   ['shared-d3d11', 'sessions'], ['shared-d3d11', 'area'], ['shared-d3d11', 'bytes'],
-  ['planes', 'bytes'], ['planes', 'resource'],
-] as const)('%s %s offers count only foreign claims and include an exact fit', async (transport, reason) => {
+  ['bytes', 'bytes'], ['bytes', 'resource'],
+] as const)('%s %s offers count only foreign claims and include an exact fit', async (delivery, reason) => {
   for (const fits of [false, true]) {
     const skipped = vi.fn()
-    const shared = transport === 'shared-d3d11'
+    const shared = delivery === 'shared-d3d11'
     const { app, workers, launches, limits, settings, preview, buffers, control, resources, background } = fixture({
-      viewer: { ...device(), shared, send: vi.fn(), texture: vi.fn() }, offerSkipped: skipped,
+      delivery, viewer: { ...device(), send: vi.fn(), texture: vi.fn() }, offerSkipped: skipped,
       resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
     })
-    const slot = { ...capacity.slots[0], width: 8, height: 8, codedPixels: 64n, inputBytes: 256n }
+    const slot = { ...capacity.slots[0], sourceKind: shared ? 'd3d11' as const : 'planes' as const, width: 8, height: 8, codedPixels: 64n, inputBytes: 256n }
     const decoder = Math.ceil(previewDecoderMiB(Number(slot.codedPixels), 'copy'))
     const pixiMiB = decoder - 1
     const pixi = reason === 'resource' ? null : preview.reserve('pixi', slot, 1)
@@ -486,8 +486,8 @@ test.each([
     const worker = workers[0]
     const { governor } = launches[0]
     const scope = worker.scope()
-    const grant = accepted(governor.plan({ ...plan, scope, transport, requireHardware: shared }, new Map()))
-    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    const grant = accepted(governor.plan({ ...plan, scope, delivery, requireHardware: shared }, new Map()))
+    worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
     const question = { ...capacity, scope, slots: [slot] }
     const [own] = accepted(governor.capacity(question))
     const [held, asked] = {
@@ -526,14 +526,14 @@ test.each(['sessions', 'area', 'bytes', 'resource', 'threads', 'refused'] as con
   'a %s denial without a matching budget decision cannot offer a yield', async admissionDenied => {
     const shared = admissionDenied === 'sessions' || admissionDenied === 'area'
     const { app, workers, control } = fixture({
-      viewer: { ...device(), shared, send: vi.fn(), texture: vi.fn() },
+      delivery: shared ? 'shared-d3d11' : 'bytes', viewer: { ...device(), send: vi.fn(), texture: vi.fn() },
       resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
     })
     app.editorLoaded()
     await flush()
     const worker = workers[0]
     const scope = worker.scope()
-    worker.send({ kind: 'Ready', body: { ...ready, scope, transport: worker.config.transport } })
+    worker.send({ kind: 'Ready', body: { ...ready, scope, delivery: worker.config.delivery } })
     const identity = { view: String(scope.view), revision: String(scope.revision) }
     worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied } } })
     expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'denied' })
@@ -546,7 +546,7 @@ test.each(['sessions', 'area', 'bytes', 'resource', 'threads', 'refused'] as con
 test.each(['release', 'report', 'detach'] as const)('a %s before a yield report consumes the denial once', async first => {
   const create = vi.spyOn(attachment, 'createDocument')
   const { app, workers, buffers, denyPlan } = fixture({
-    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+    viewer: { gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
   })
   const wake = vi.spyOn(create.mock.results[0].value, 'capacityChanged')
   app.editorLoaded()
@@ -683,7 +683,7 @@ test('a failure after negotiation leaves inspection available for the next edit'
   await flush()
   const { launch, event } = launches[0]
   event({ kind: 'HelloAck', body: {
-    major: 1, minor: 0, features: [], mode: launch.mode, transport: launch.transport, limits: launch,
+    major: 2, minor: 0, features: [], mode: launch.mode, delivery: launch.delivery, limits: launch,
   } })
   event({ kind: 'Failure', reason: { kind: 'boundary' } })
   expect(events.at(-1)?.kind).toBe('failed')
@@ -693,7 +693,7 @@ test('a failure after negotiation leaves inspection available for the next edit'
   expect(launches.at(-1)?.launch.worker).not.toBe(launch.worker)
 })
 
-test('the serving line identifies the worker transport and per-source lanes without exposing paths', async () => {
+test('the serving line identifies the worker delivery and per-source lanes without exposing paths', async () => {
   const { app, workers, log } = fixture()
   app.editorLoaded()
   await flush()
@@ -715,7 +715,7 @@ test('the serving line identifies the worker transport and per-source lanes with
   expect(log.line).toHaveBeenCalledOnce()
   const report = () => JSON.parse(log.line.mock.calls.at(-1)![0].slice('[native-video] '.length))
   expect(report()).toMatchObject({
-    kind: 'serving', revision: String(scope.revision), transport: 'planes',
+    kind: 'serving', revision: String(scope.revision), delivery: 'bytes',
     sources: [
       { mediaId: 'video', clipIndices: [0, 2], decodePath: { lane: 'vaapi', device: 'renderD9' } },
       { mediaId: 'overlay', clipIndices: [1], decodePath: { lane: 'sw' } },
@@ -729,12 +729,12 @@ test('the serving line identifies the worker transport and per-source lanes with
   app.filesChanged()
   await flush()
   const shared = workers[2]
-  const transport = 'shared-d3d11'
-  shared.send({ kind: 'Planned', body: { ...plan, scope: shared.scope(), transport,
+  const delivery = 'shared-d3d11'
+  shared.send({ kind: 'Planned', body: { ...plan, scope: shared.scope(), delivery,
     clips: [{ ...video, decodePath: { lane: 'd3d11va' } }] } })
-  shared.send({ kind: 'Ready', body: { ...ready, scope: shared.scope(), transport } })
+  shared.send({ kind: 'Ready', body: { ...ready, scope: shared.scope(), delivery } })
   expect(report()).toMatchObject({
-    kind: 'serving', transport, sources: [{ mediaId: 'video', decodePath: { lane: 'd3d11va' } }],
+    kind: 'serving', delivery, sources: [{ mediaId: 'video', decodePath: { lane: 'd3d11va' } }],
   })
 })
 
@@ -786,13 +786,13 @@ test('quit permanently closes admission to late workspace and editor notificatio
 
 function planesHost() {
   const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
-  const f = fixture({ viewer: { ...device(), shared: true, send, texture: vi.fn() } })
+  const f = fixture({ viewer: { ...device(), send, texture: vi.fn() } })
   async function load() {
     f.app.editorLoaded()
     await flush()
     const host = f.launches.at(-1)!
     const worker = f.workers.at(-1)!
-    expect(host.launch.transport).toBe('planes')
+    expect(host.launch.delivery).toBe('bytes')
     const scope = worker.scope()
     const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
     if (grant.outputs.kind !== 'bytes') throw Error('missing storage')
@@ -866,7 +866,22 @@ test('a duplicate load cannot reopen the receiver over a held picture', async ()
   unload()
 })
 
-test('GPU loss leaves a planes view and its outstanding loan intact', async () => {
+test('GPU loss before the first shared launch leaves the attachment intact', async () => {
+  const { app, project, workers } = fixture({
+    delivery: 'shared-d3d11', viewer: { ...device(), send: vi.fn(), texture: vi.fn() },
+  })
+  app.editorLoaded()
+  const [subscription] = project.listeners
+  expect(subscription).toBeDefined()
+  expect(workers).toHaveLength(0)
+  app.gpuLost()
+  expect([...project.listeners]).toEqual([subscription])
+  await flush()
+  expect(workers).toHaveLength(1)
+  app.quit()
+})
+
+test('GPU loss leaves a byte view and its outstanding loan intact', async () => {
   const { app, load, pictures, workers } = planesHost()
   const { worker, publish, unload } = await load()
   const release = publish()
@@ -883,7 +898,7 @@ test('GPU loss leaves a planes view and its outstanding loan intact', async () =
 test.each(['loss', 'send', 'reload', 'replacement', 'quit'])('planes release after their last reader on %s', async path => {
   const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
   const { app, launches, workers, project, tick } = fixture({
-    viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() },
+    viewer: { gpu: null, luid: null, send, texture: vi.fn() },
   })
   app.editorLoaded()
   await flush()
@@ -925,7 +940,7 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
   'a seek and edit keep the last delivery until the page clears on %s', async outcome => {
     const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
     const { app, workers, launches, control, tick, project, events, denyPlan } = fixture({
-      viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() },
+      viewer: { gpu: null, luid: null, send, texture: vi.fn() },
     })
     app.editorLoaded()
     await flush()
@@ -975,20 +990,20 @@ test('GPU loss replaces the shared view and its pools without reopening the proj
   const texture = vi.fn<NonNullable<Desktop['viewer']>['texture']>(async () => {})
   const { app, workers, project, launches, epoch } = fixture({
     resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
-    viewer: { shared: true, gpu, luid, send: vi.fn(), texture },
+    delivery: 'shared-d3d11', viewer: { gpu, luid, send: vi.fn(), texture },
   })
-  const transport = 'shared-d3d11'
+  const delivery = 'shared-d3d11'
   async function serve(index: number) {
     const worker = workers[index]
     const scope = worker.scope()
-    expect(launches[index].launch).toMatchObject({ mode: 'viewer', transport })
+    expect(launches[index].launch).toMatchObject({ mode: 'viewer', delivery })
     expect(worker.last.requireHardware).toBe(true)
-    const grant = accepted(launches[index].governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
-    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    const grant = accepted(launches[index].governor.plan({ ...plan, scope, delivery, requireHardware: true }, new Map()))
+    worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
     await flush()
     const release = vi.fn()
     worker.send({ kind: 'Picture', body: {
-      ...picture, scope, payloadKind: 'shared', publication: { ...picture.publication, epoch: epoch() },
+      ...picture, scope, delivery: 'shared-d3d11', publication: { ...picture.publication, epoch: epoch() },
     }, release })
     expect(texture).toHaveBeenLastCalledWith(expect.objectContaining({ view: String(scope.view) }),
       expect.anything(), expect.any(Function))
@@ -1024,7 +1039,7 @@ async function handoverFixture() {
   const offerSkipped = vi.fn()
   const f = fixture({
     offerSkipped,
-    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+    viewer: { gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
   })
   f.app.editorLoaded()
   await flush()

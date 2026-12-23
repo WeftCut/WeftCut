@@ -129,7 +129,7 @@ The ledger calls its original `release()` exactly once.
 - Fresh decoder credits arise only in `capacity(question)`. Supply one
   lease per slot in question order or deny the whole batch. The
   [desktop governor](../governor/README.md#decoder-credits) owns the
-  charges for each transport. The ledger issues increasing IDs across
+  charges for each source kind. The ledger issues increasing IDs across
   both lanes. Retired returns each credit at its final holder.
   A fixed reservation lasts until Ended, including when its retirement
   notice arrives earlier.
@@ -144,13 +144,15 @@ The ledger calls its original `release()` exactly once.
   writable views of exactly the quoted packed RGBA8 size. Keep each
   attached and writable. The delivered `bytes` is that same filled view.
   A truncated picture never reaches the sink.
-- For `shared`, launch directly from the Windows pool owner, require hardware
+- For `shared-d3d11`, launch directly from the Windows pool owner, require hardware
   and follow the [shared variant](../../../../native/host/README.md#windows-shared-variant).
   Use the quoted adapter LUID, numeric owner PID and distinct nonzero bigint
   handles in output order. A null adapter cannot authorize a viewer pool.
   Keep the handles unchanged for the lease lifetime. Bind each publication
   by actual generation and index. There are no picture bytes.
-- For either viewer transport call `event.release()` after the last reader
+- On `SourceFailed`, stage a replacement or park the suspended scope.
+  Its decoder credits remain live through the replacement decision.
+- For either viewer delivery call `event.release()` after the last reader
   or import reference ends, even for discarded frames. Repeated calls do
   nothing. While live, this sends the original scope, epoch, generation,
   index and ticket. After retirement it settles locally. The whole set

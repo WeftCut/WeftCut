@@ -287,12 +287,8 @@ fn a_decoder_ignoring_cancellation_triggers_the_retirement_watchdog() {
     struct Blocking(DecoderFactory, Probe);
     struct Blocked(Box<dyn e::FrameSource>, Probe);
     impl e::FrameSourceFactory for Blocking {
-        fn supports(
-            &self,
-            s: &e::Source,
-            t: e::Transport,
-        ) -> Result<e::InputRequirements, e::Refusal> {
-            self.0.supports(s, t)
+        fn supports(&self, s: &e::Source) -> Result<e::InputRequirements, e::Refusal> {
+            self.0.supports(s)
         }
         fn open(
             &self,

@@ -4,7 +4,7 @@ import type { Body, Launch as WireLaunch, Message, Scope, WireError } from '../w
 export interface Launch extends Pick<WireLaunch, 'onPictureRead'> {
   worker: bigint
   mode: Body<'HelloAck'>['mode']
-  transport: Body<'Stage'>['transport']
+  delivery: Body<'Stage'>['delivery']
   maxHeaderBytes: bigint
   maxPayloadBytes: bigint
   lifecycle: number
@@ -35,7 +35,7 @@ export interface Lease { release(): void }
 export type Outputs = { lease: Lease } & (
   | { kind: 'bytes', views: Uint8Array[] }
   | { kind: 'inspection' }
-  | { kind: 'shared', ownerPid: number, adapterLuid: string, handles: bigint[] }
+  | { kind: 'shared-d3d11', ownerPid: number, adapterLuid: string, handles: bigint[] }
 )
 export type Denial = Pick<Body<'DenyPlan'>, 'reason' | 'detail'>
 export type Grant = Pick<Body<'Grant'>, 'decoderThreads' | 'maxActiveDecoders' | 'allowSpare' | 'retainedCredits'> & {
@@ -47,7 +47,7 @@ export interface Governor {
   capacity(question: Body<'Capacity'>): Lease[] | Denial
 }
 
-export type Spec = Omit<Body<'Stage'>, 'command' | 'transport' | 'policy'> & {
+export type Spec = Omit<Body<'Stage'>, 'command' | 'delivery' | 'policy'> & {
   policy: Omit<Body<'Stage'>['policy'], 'gpuTimeoutMs'> & { gpuTimeoutMs: bigint }
 }
 export interface Worker {
@@ -93,7 +93,7 @@ export interface Archive {
 }
 export type Event =
   | { kind: 'HelloAck', body: Omit<Body<'HelloAck'>, 'limits'> & { limits: Pick<Launch, 'maxHeaderBytes' | 'maxPayloadBytes'> } }
-  | Message<'Planned' | 'Ready' | 'Invalid' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
+  | Message<'SourceFailed' | 'Planned' | 'Ready' | 'Invalid' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
   | (Message<'Refused' | 'Ended'> & { planDenial?: Denial })
   | { kind: 'Picture', body: Body<'Picture'>, release(): void, bytes?: Uint8Array }
   | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError }

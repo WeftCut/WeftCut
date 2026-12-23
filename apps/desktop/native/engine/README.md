@@ -56,15 +56,17 @@ The GPU and decoder quote is separate.
 
 For a presentation-ordered decoder, implement `weftcut_engine::cursor::Storage` and wrap it in `cursor::Cursor::new(storage, input, policy)` to get a `FrameSource`. The cursor handles at-or-before selection, repeated pictures, opening gaps, seek decisions and cancellation. Use `cursor::SeekPolicy::default()` for the desktop key-interval estimate or supply your own bounds and weights. Only the decoder needs to know how to retain frames, verify a landing and materialise the selected picture.
 
-Declare each source's exact input in `supports`. The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Keep the descriptor stable. For planes supply tightly packed NV12 or little-endian I420p10. Return `Decode::Frame` for the last picture at or before the requested time. For a target strictly before the first picture, return `Decode::Opening` with that picture’s true timestamp. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.
+Declare each source's exact `InputRequirements` in `FrameSourceFactory::supports`. A stage can mix planes and keyed textures. The engine assigns each slot a `SourceKind` and reuses it across cuts only for that kind. A shared input requires a hardware adapter with the Windows bridge. A planes-only stage can use a software adapter without opening the bridge. Choose how to publish the composite in your `Sink` independently of these declarations.
 
-With `decode_ahead`, a slot requests at most one successor after the current import. It uses the next grid position only if the same clip is still visible. The next demand can consume that job only with the same clip index, cursor incarnation and exact mapped source time under a live token. Otherwise the engine interrupts and drains it. A source error ends the scene even if no picture is due.
+The engine opens and drops each cursor on the same decoder thread, which can also serve other cursors. Keep the descriptor stable. For planes supply tightly packed NV12 or little-endian I420p10. Return `Decode::Frame` for the last picture at or before the requested time. For a target strictly before the first picture, return `Decode::Opening` with that picture’s true timestamp. Reuse a content ID only for the same materialized picture. Record seeks, vetoes and decoded frames in the per-call `DecodeWork`, including on interruption or error. Leave unknown quantities at zero.
+
+With `decode_ahead`, a slot requests at most one successor after the current import. It uses the next grid position only if the same clip is still visible. The next demand can consume that job only with the same clip index, cursor incarnation and exact mapped source time under a live token. Otherwise the engine interrupts and drains it. The engine reports a source failure even if no picture is due.
 
 The source can have one decoded selection beyond the imported picture. For planes the engine retains the provider's packed frame by reference. The slot quote includes its packed length (1.5 bytes per pixel for NV12 or 3 for I420p10) in addition to the GPU planes and converted texture. For shared input the decoder writes the same keyed surface after the current import copy has been issued. Both surfaces are already in the quote. Budget the decoder's private cursor, buffers and excess allocation capacity separately.
 
 ### Windows shared input
 
-For `SharedD3d11`, declare the exact source extent and
+For `InputRequirements::Shared`, declare the exact source extent and
 `ColorDesc { alpha: Alpha::Opaque, ..ColorDesc::RGBA8_PREMULTIPLIED }`.
 Supply full-range eight-bit RGB with BT.709 primaries, BT.1886 transfer
 and alpha 255 everywhere. The engine validates the declaration and checks
@@ -110,7 +112,7 @@ Submit a replacement with its own observations. The current scene can keep rende
 
 The engine considers every grid-reachable clip in a slot. It settles all matches at aligned slot indices before relocating any cursor. Each pass considers visible clips first, then other clips, in ascending slot order and timeline order. Each cursor and destination appears at most once. The final proposal order puts visible matches first and sorts each group by destination slot, including relocated matches. Visibility uses the grid position nearest the latest accepted candidate observation at planning time. If none has arrived, the engine uses the current scene’s latest accepted observation, falling back to zero only when neither exists.
 
-The full source and input requirements must match, including path, version, named decoder and colour. Plane and shared transports require different inputs. The device and output format must stay the same. Shared input stays on the same adapter LUID. A change in adapter policy permits reuse if the cached device satisfies the new policy. Preflight refuses an incompatible device.
+The full source and input requirements must match, including path, version, named decoder and colour. The device and output format must stay the same. Shared input stays on the same adapter LUID. A change in adapter policy permits reuse if the cached device satisfies the new policy. Preflight refuses an incompatible device.
 
 Acceptance permits a transfer. A cursor that changed or retired while the answer was pending cannot move. The engine takes the remaining approved proposals in plan order up to `max_active_decoders`. Each cursor keeps its thread. Once `decoder_threads` different workers have been selected, further cursors can join only on those workers. Unassigned slots go to the worker with the least assigned coded area. If retained cursors share a worker, a larger grant starts additional threads only for slots that can use them. A retained inactive cursor is subject to ordinary reclamation. Missing active slots ask for capacity in the usual batch.
 
@@ -151,6 +153,13 @@ of that file. `StillError::Io` carries the I/O error kind, including
 
 ## Decoder imports after replacement
 
+A source failure ends the scene by default. A lone credit retires before
+retry admission because there are no other decoders to preserve. With
+multiple live credits the engine calls `Reports::source_failed`. Return
+true to suspend rendering and keep healthy cursors eligible for transfer.
+Submit a replacement or park the scene. The original session still reports
+its ending.
+
 Every replacement rebuilds its compositor and imports. The first demand on a matching cursor calls `frame_at_or_before` with the new clip's mapped time. Even at an unchanged position this costs one selection call and a fresh upload or shared copy. A provider can reuse a materialized frame. An advanced or interrupted cursor may need to seek. The engine neither forces a reset nor caches a frame across revisions.
 
 ## Picture access
@@ -162,7 +171,7 @@ the On12 flush. Only a secured copy can be published.
 
 Choose `OutputFormat::Working` for premultiplied working-space RGBA half floats and call `Picture::read_working`. Choose `OutputFormat::Rgba8` for premultiplied RGBA bytes and call `Picture::read_rgba`. These methods return independent vectors. To reuse storage across pictures, pass a mutable vector to `Picture::read_working_into` (half-float bits in `Vec<u16>`) or `Picture::read_rgba_into` (`Vec<u8>`). Each method replaces the contents and grows the vector only when needed. The engine reuses an aligned staging buffer for the lifetime of the target. To keep a picture on the device, allocate a texture with `Target::allocate` at bind time and use `Picture::copy_to` in the copy callback.
 
-On Windows, shared transport uses keyed RGBA8 surfaces on the producer's DX12 adapter. Supply an owned NT handle and its adapter LUID. For shared output bind each destination using `SharedOutput::bind`, call `write` during copy, and drop the bindings in `unbind`. The shared input is already eight-bit opaque working RGB. Use the plane route to retain ten-bit input precision.
+On Windows, shared input and output use keyed RGBA8 surfaces on the producer's DX12 adapter. Supply an owned NT handle and its adapter LUID. For shared output bind each destination using `SharedOutput::bind`, call `write` during copy, and drop the bindings in `unbind`. The shared input is already eight-bit opaque working RGB. Use the plane route to retain ten-bit input precision.
 
 ## Asynchronous hosts
 

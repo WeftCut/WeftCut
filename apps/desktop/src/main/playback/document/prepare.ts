@@ -76,34 +76,37 @@ export class Preparation {
       return { id, path, item, video }
     })))
     signal.throwIfAborted()
-    const paths: Record<string, string> = {}
-    const pool: Record<string, object> = {}
-    const videos = new Map<string, Source>()
-    for (const { id, path, item, video } of entries) {
-      paths[id] = path
-      pool[id] = item
-      if (!video) continue
-      if (this.failed.has(key(video))) video.decodePath = software
-      videos.set(id, video)
+    const assemble = (): Prepared => {
+      const paths: Record<string, string> = {}
+      const pool: Record<string, object> = {}
+      const hardware = new Set<string>()
+      for (const { id, path, item, video } of entries) {
+        paths[id] = path
+        if (!video) {
+          pool[id] = item
+          continue
+        }
+        const unsupported = video.decodePath.lane === 'd3d11va' && this.host.delivery !== 'shared-d3d11'
+        const decodePath = unsupported || this.failed.has(key(video)) ? software : video.decodePath
+        if (decodePath.lane !== 'sw') hardware.add(key(video))
+        pool[id] = { ...item, decode_path: decodePath }
+      }
+      return {
+        project: { ...document, media_pool: pool } as unknown as Spec['project'], paths,
+        retry: (source: Source) => {
+          const id = key(source)
+          if (!hardware.has(id)) return
+          this.failed.add(id)
+          return assemble()
+        },
+      }
     }
-    const shared = this.host.shared && Array.from(videos.values()).every(v => v.decodePath.lane === 'd3d11va')
-    const hardware = new Set<string>()
-    for (const [id, v] of videos) {
-      if (!shared && v.decodePath.lane === 'd3d11va') v.decodePath = software
-      if (v.decodePath.lane !== 'sw') hardware.add(key(v))
-      pool[id] = { ...pool[id], decode_path: v.decodePath }
-    }
-    return {
-      project: { ...document, media_pool: pool } as unknown as Spec['project'], paths,
-      transport: shared ? 'shared-d3d11' as const : 'planes' as const,
-      ban: (source: Source) => {
-        const id = key(source)
-        if (!hardware.has(id) || this.failed.has(id)) return false
-        this.failed.add(id)
-        return true
-      },
-    }
+    return assemble()
   }
 }
 
-export type Prepared = Awaited<ReturnType<Preparation['prepare']>>
+export type Prepared = {
+  project: Spec['project']
+  paths: Record<string, string>
+  retry(source: Source): Prepared | undefined
+}

@@ -21,7 +21,7 @@ test('the E2E viewer lead sizes every destination, queue and launch', async () =
       expect(viewer.page.capacity).toBe(1 + outputs)
       const pictures = outputs * 2
       expect(viewer.queue.records).toBe(inspection.queue.records + pictures)
-      expect(viewer.launch('planes')).toMatchObject({ pictures, pictureBytes: viewer.maxPayloadBytes * BigInt(pictures) })
+      expect(viewer.launch('bytes')).toMatchObject({ pictures, pictureBytes: viewer.maxPayloadBytes * BigInt(pictures) })
       expect(viewer.launch('shared-d3d11')).toMatchObject({ pictures, pictureBytes: 0n })
     }
   }
@@ -35,7 +35,7 @@ test('invalid viewer leads fail at launch and only E2E viewer modes read the ove
   for (const other of [await policy('viewer', '3', '0'), await policy('1', '3'), await policy(undefined, '3')]) {
     expect(other.viewer.policy).toEqual(defaults.policy)
     expect(other.viewer.page).toEqual(defaults.page)
-    expect(other.viewer.launch('planes')).toEqual(defaults.launch('planes'))
+    expect(other.viewer.launch('bytes')).toEqual(defaults.launch('bytes'))
   }
 })
 
@@ -62,7 +62,7 @@ test('each E2E viewer thread override accepts its endpoints and rejects non-deci
     for (const mode of ['viewer', 'copy']) {
       for (const n of [1, max]) {
         const { viewer, inspection } = await load(mode, String(n))
-        expect(software ? viewer.launch('planes').softwareThreads : inspection.governor.decoderThreads).toBe(n)
+        expect(software ? viewer.launch('bytes').softwareThreads : inspection.governor.decoderThreads).toBe(n)
       }
       for (const value of ['', '-1', '0', String(max + 1), '1.5', '1.0', '1e1', '0x2', ' 3', 'x'])
         await expect(load(mode, value)).rejects.toThrow(`${variable} must be an integer from 1 to ${max}`)
@@ -75,7 +75,7 @@ test('outside E2E viewer modes even malformed thread overrides are ignored', asy
   for (const [mode, build] of [['viewer', '0'], ['copy', '0'], ['1', '1'], [undefined, '1'], ['other', '1']]) {
     for (const raw of ['4', 'bad']) {
       const other = await policy(mode, undefined, build, raw, raw)
-      expect(other.viewer.launch('planes')).toEqual(defaults.viewer.launch('planes'))
+      expect(other.viewer.launch('bytes')).toEqual(defaults.viewer.launch('bytes'))
       expect(other.inspection.governor).toEqual(defaults.inspection.governor)
     }
   }

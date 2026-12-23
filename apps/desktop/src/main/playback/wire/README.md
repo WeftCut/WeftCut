@@ -2,7 +2,7 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 1.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 2.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
@@ -21,9 +21,9 @@ in both directions for scripted peers. Only the link speaks for main.
 ## Connecting
 
 Import from this directory. Pass binary streams to
-`connect(stdout, stdin, { worker, mode, transport, limits }, consumer)`.
+`connect(stdout, stdin, { worker, mode, delivery, limits }, consumer)`.
 Use the launch ceilings verbatim. Hello immediately offers the single
-launched transport, either `planes` or `shared-d3d11`. Respond to
+launched delivery, either `bytes` or `shared-d3d11`. Respond to
 HelloAck inside `record(header, payload, link)`. Switch on `header.kind`
 and read `header.body`. The body is separate because some messages carry
 their own member named kind. A `Body<'Planned'>` is the quote without
@@ -40,9 +40,9 @@ Shutdown is single-use and bars Stage. The link checks the Bye echo.
   storage. This callback sees the header **before** delivery. Never detach
   or mutate the loan or change the header here. If input stops mid-picture,
   reclaim the loan without publishing.
-- For a Picture, `record` distinguishes the cases by `header.body.payloadKind`
+- For a Picture, `record` distinguishes the cases by `header.body.delivery`
   and `payload`. With `bytes`, payload is the original filled view or `null`
-  if you declined storage. With `shared`, payload is an empty Uint8Array
+  if you declined storage. With `shared-d3d11`, payload is an empty Uint8Array
   and the link never calls `picture`. The publication identifies a texture
   whose pixels are ready. Both kinds still require ownership bookkeeping.
 - `checkBye(header)` may return a WireError for outstanding controller obligations.
@@ -100,12 +100,18 @@ All protocol option fields require explicit nulls. U and I are bigint in memory.
 
 ## Controller ledger
 
-For desktop capacity decisions see the [governor’s decoder credits by transport](../governor/README.md#decoder-credits).
+Planned and Capacity carry `sourceKind` (`planes` or `d3d11`) on each
+slot. Check `delivery` against the launch through HelloAck, Stage, Planned,
+Ready and Picture. A viewer grant names it in `outputs.kind`. SourceFailed
+suspends the serving scope until replacement or park. It does not settle
+credits or end the session.
+
+For desktop capacity decisions see the [governor’s decoder credits by source kind](../governor/README.md#decoder-credits).
 
 - **Graph.** Use separate increasing positive Stage and Park commands. Track
   one candidate and one serving scope. Block Stage until Ready or finalization
   and all Park receipts. Match command, view, revision, output, hardware
-  policy, transport and scope. Require increasing positive sessions and one
+  policy, delivery and scope. Require increasing positive sessions and one
   quote with a positive plan. Keep serving the old scene through adaptation.
   Refused or Invalid with session zero settles immediately. Otherwise require
   one Ended per attempt, including rejected or unquoted attempts. Previous
@@ -120,9 +126,9 @@ For desktop capacity decisions see the [governor’s decoder credits by transpor
   At Ended require waiting questions withdrawn and settle remaining answers.
 - **Resources.** Validate thread and active decoder counts against slots,
   spare eligibility, fixed charges, mode, format, dimensions, packed size,
-  planes payload ceiling, generation, count, distinct positive reservations and
+  byte payload ceiling, generation, count, distinct positive reservations and
   handles. Inspection has one synchronous destination. Match Ready to a valid
-  grant by scope, plan, command, count, threads and transport. Use its increasing
+  grant by scope, plan, command, count, threads and delivery. Use its increasing
   positive outputSet, independent of the proposed ID. Grant one distinct new
   credit per slot in order, all above every prior batch in both lanes. Retain
   only a distinct subset of quoted credits covering the new demand. Transfer
@@ -156,8 +162,9 @@ for texture descriptors and failure timing.
 - **Owner and route.** Launch directly from the pool owner. The worker pins
   its launch parent. Supply that process's numeric PID as `ownerPid` in the
   shared grant. There is no PID launch argument. Keep a picture count
-  allowance even when both byte ceilings for pixels are zero. Require hardware,
-  select D3D11VA with eight-bit NV12 input and request RGBA8 for viewing.
+  allowance even when both byte ceilings for pixels are zero. Require hardware
+  and request RGBA8 for viewing. D3D11VA requires eight-bit NV12 input.
+  Software and copy-back sources may share the same stage.
   Shared inspection uses the same decoder and adapter selection with an
   ordinary inspection grant and no textures.
 - **Adapter and handles.** Wait for Planned. Create the device on its exact

@@ -15,7 +15,7 @@ const rules: [string, Violation, keyof Pick<Rig, 'hello' | 'stage' | 'quote' | '
   ['stage revision', 'graph', 'stage', r => r.child.send('Planned', { ...plan, scope: next })],
   ['stage output', 'graph', 'stage', r => r.child.send('Planned', { ...plan, output: 'working' })],
   ['hardware', 'graph', 'stage', r => r.child.send('Planned', { ...plan, requireHardware: true })],
-  ['transport', 'transport', 'stage', r => r.child.send('Planned', { ...plan, transport: 'shared-d3d11' })],
+  ['delivery', 'delivery', 'stage', r => r.child.send('Planned', { ...plan, delivery: 'shared-d3d11' })],
   ['positive plan', 'graph', 'stage', r => r.child.send('Planned', { ...plan, plan: 0n })],
   ['positive session', 'graph', 'stage', r => r.child.send('Planned', { ...plan, scope: zero })],
   ['session reuse', 'graph', 'serve', r => {
@@ -34,6 +34,9 @@ const rules: [string, Violation, keyof Pick<Rig, 'hello' | 'stage' | 'quote' | '
   ['zero end', 'graph', 'stage', r => r.child.send('Ended', { ...ended, scope: zero })],
   ['end command', 'graph', 'serve', r => r.child.send('Ended', { ...ended, command: 2n })],
   ['second end', 'graph', 'serve', r => { r.child.send('Ended', ended); r.child.send('Ended', ended) }],
+  ['source failure scope', 'graph', 'serve', r => r.child.send('SourceFailed', { scope: next, source: {
+    path: 'clip', version: null, decodePath: { lane: 'd3d11va' }, phase: 'open', kind: 'decode', message: 'failed',
+  } })],
   ['progress scope', 'graph', 'serve', r => r.child.send('Progress', { ...progress, scope: next })],
   ['request zero', 'answer', 'stage', r => r.child.send('Planned', { ...plan, request: 0n })],
   ['request reuse', 'answer', 'serve', r => r.child.send('Capacity', { ...capacity, request: plan.request })],
@@ -42,6 +45,9 @@ const rules: [string, Violation, keyof Pick<Rig, 'hello' | 'stage' | 'quote' | '
   ['capacity plan', 'answer', 'serve', r => r.child.send('Capacity', { ...capacity, plan: 1n })],
   ['empty slots', 'answer', 'serve', r => r.child.send('Capacity', { ...capacity, slots: [] })],
   ['duplicate slots', 'answer', 'serve', r => r.child.send('Capacity', { ...capacity, slots: Array(2).fill(plan.slots[0]) })],
+  ['altered source kind', 'answer', 'serve', r => r.child.send('Capacity', {
+    ...capacity, slots: [{ ...plan.slots[0], sourceKind: 'd3d11' }],
+  })],
   ['altered slot', 'answer', 'serve', r => r.child.send('Capacity', { ...capacity, slots: [{ ...plan.slots[0], inputBytes: 0n }] })],
   ['multiple spare', 'answer', 'serve', r => r.child.send('Capacity', { ...capacity, spare: true })],
   ['unauthorized spare', 'answer', 'stage', r => {
@@ -83,7 +89,7 @@ const rules: [string, Violation, keyof Pick<Rig, 'hello' | 'stage' | 'quote' | '
   ['ready plan', 'binding', 'quote', r => r.child.send('Ready', { ...ready, plan: 1n })],
   ['ready count', 'binding', 'quote', r => r.child.send('Ready', { ...ready, outputCount: 1 })],
   ['ready threads', 'binding', 'quote', r => r.child.send('Ready', { ...ready, decoderThreads: 1 })],
-  ['ready transport', 'transport', 'quote', r => r.child.send('Ready', { ...ready, transport: 'shared-d3d11' })],
+  ['ready delivery', 'delivery', 'quote', r => r.child.send('Ready', { ...ready, delivery: 'shared-d3d11' })],
   ['ready generation', 'binding', 'serve', r => {
     r.app.stage({ ...spec, revision: next.revision })
     r.child.send('Planned', replacement)
@@ -109,7 +115,7 @@ const rules: [string, Violation, keyof Pick<Rig, 'hello' | 'stage' | 'quote' | '
     r.child.send('Picture', { ...picture, publication: { ...publication, ticket: 3n } }, r.child.sent, Buffer.alloc(8, 2))
   }],
   ['payload size', 'payload', 'serve', r => r.child.send('Picture', picture, r.child.sent, Buffer.alloc(4, 1))],
-  ['picture transport', 'transport', 'serve', r => r.child.send('Picture', { ...picture, payloadKind: 'shared' })],
+  ['picture delivery', 'delivery', 'serve', r => r.child.send('Picture', { ...picture, delivery: 'shared-d3d11' })],
   ['publication mode', 'mode', 'serve', r => r.child.send('Inspection', inspection)],
   ['inspection index', 'binding', 'serve', r => r.child.send('Inspection', { ...inspection, publication: { ...publication, output: 1 } })],
   ['early receipt', 'graph', 'serve', r => { r.app.park(); r.child.send('Parked', park) }],

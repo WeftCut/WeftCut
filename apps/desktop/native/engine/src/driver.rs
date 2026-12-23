@@ -93,6 +93,7 @@ struct Scene<R, B> {
     stage: Stage,
     session: Session<Completed>,
     phase: Phase,
+    suspended: Option<SourceFailure>,
     plan: Option<Plan>,
     question: Cell<Grant<B>>,
     grant: Option<Grant<B>>,
@@ -225,8 +226,20 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
             }
         }
         if let Some(a) = &mut self.current {
+            if a.suspended.is_some() {
+                return Next::Wait(None);
+            }
             let result = guarded(|| a.serve(ingress, &mut self.serial, g, s)).and_then(|v| v);
             match result {
+                Err(EndReason::Source(failure)) if a.credits.len() > 1 => {
+                    match guarded(|| h.source_failed(a.scope.id, &failure)) {
+                        Ok(true) => a.suspended = Some(failure),
+                        result => {
+                            self.exit.reporting_failed |= result.is_err();
+                            self.finish(false, Some(EndReason::Source(failure)), g, s, h);
+                        }
+                    }
+                }
                 Err(e) => self.finish(false, Some(e), g, s, h),
                 Ok(next) => {
                     let report = SessionReport {
@@ -317,6 +330,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             stage: command.stage,
             session: Session::new(command.input),
             phase: Phase::Planning,
+            suspended: None,
             plan: None,
             question: Cell::default(),
             grant: None,
@@ -360,12 +374,10 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         g: &mut impl Governor<Binding = B>,
         make: &dyn Fn() -> R,
     ) -> Result<Next, EndReason> {
-        if let Some(old) = current {
-            self.stage.snapshot.align_slots(&old.stage.snapshot)
-        }
         let address = serial.admission()?;
         let mut quote = plan::quote(
-            &self.stage,
+            &mut self.stage,
+            current.map(|a| &a.stage.snapshot),
             &*p.factory,
             PlanId(address.0),
             current.map_or(0, |a| a.footprint),
@@ -971,6 +983,9 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         s: &mut impl Sink<Binding = B>,
         destination: Option<&mut Self>,
     ) -> FinalReport {
+        if let Some(failure) = self.suspended.take() {
+            secondary.push(EndReason::Source(failure));
+        }
         let mut record = |result: Result<(), EndReason>| {
             if let Err(e) = result {
                 secondary.push(e)

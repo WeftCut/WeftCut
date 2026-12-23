@@ -121,7 +121,7 @@ fn every_fixture_matches_a_sequential_read_in_three_orders() {
             shuffle.swap(i, seed as usize % (i + 1));
         }
         let mut src = factory().open(&s, &OpenContext::default(), &token).unwrap();
-        let declared = factory().supports(&s, Transport::Planes).unwrap();
+        let declared = factory().supports(&s).unwrap();
         assert!(
             matches!(src.input(), Input::Planes(d) if declared == InputRequirements::Planes(*d))
         );
@@ -242,7 +242,7 @@ fn preflight_uses_only_the_declaration_and_names_the_exact_path() {
     ] {
         s.decode_path = path;
         assert_eq!(
-            factory().supports(&s, Transport::Planes),
+            factory().supports(&s),
             Ok(InputRequirements::Planes(expected))
         );
         assert_eq!(accelerator(&s.decode_path), Some(accel));
@@ -251,7 +251,7 @@ fn preflight_uses_only_the_declaration_and_names_the_exact_path() {
     let mut limited = expected;
     limited.color.full_range = false;
     assert_eq!(
-        factory().supports(&s, Transport::Planes),
+        factory().supports(&s),
         Ok(InputRequirements::Planes(limited))
     );
     // 37838 squared times 3/2 is the first even square past FFmpeg's signed length.
@@ -264,23 +264,16 @@ fn preflight_uses_only_the_declaration_and_names_the_exact_path() {
         (u32::MAX - 1, u32::MAX - 1),
     ] {
         assert_eq!(
-            factory().supports(&source("", (w, h)), Transport::Planes),
+            factory().supports(&source("", (w, h))),
             Err(Refusal::Descriptor)
         );
     }
-    assert!(factory()
-        .supports(&source("", (37_836, 37_836)), Transport::Planes)
-        .is_ok());
-    #[cfg(windows)]
-    assert_eq!(
-        factory().supports(&s, Transport::SharedD3d11),
-        Err(Refusal::Transport)
-    );
-    s.decode_path = DecodePath::D3d11va;
-    assert_eq!(
-        factory().supports(&s, Transport::Planes),
-        Err(Refusal::Transport)
-    );
+    assert!(factory().supports(&source("", (37_836, 37_836))).is_ok());
+    #[cfg(not(windows))]
+    {
+        s.decode_path = DecodePath::D3d11va;
+        assert_eq!(factory().supports(&s), Err(Refusal::Transport));
+    }
 }
 
 #[test]

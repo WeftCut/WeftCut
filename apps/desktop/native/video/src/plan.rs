@@ -658,7 +658,45 @@ impl<'a> Builder<'a> {
     }
 }
 
+fn decoder_layout<K: Eq>(
+    clips: &mut [Clip],
+    group: impl Fn(usize) -> K,
+) -> Result<(Option<usize>, Vec<Size>)> {
+    let inputs: Vec<_> = clips
+        .iter()
+        .map(|c| {
+            (
+                c.interval.clone(),
+                &c.source,
+                u64::from(c.source.width) * u64::from(c.source.height),
+            )
+        })
+        .collect();
+    let mut decoder_sizes = vec![];
+    let first = if clips.is_empty() {
+        None
+    } else {
+        let layout = schedule::grouped(&inputs, group).ok_or("invalid video intervals")?;
+        for (clip, slot) in clips.iter_mut().zip(layout.slots) {
+            clip.slot = slot
+        }
+        for i in layout.largest {
+            let s = &clips[i].source;
+            decoder_sizes.push((s.width, s.height));
+        }
+        Some(layout.first)
+    };
+    Ok((first, decoder_sizes))
+}
+
 impl Snapshot {
+    /// Reschedule cuts so only clips with equal input classes can share a
+    /// decoder reservation. The key receives the placement index in clips().
+    pub fn group_slots<K: Eq>(&mut self, group: impl Fn(usize) -> K) -> Result<()> {
+        (self.first, self.demand.decoder_sizes) = decoder_layout(&mut self.clips, group)?;
+        Ok(())
+    }
+
     /// Compile and validate a scene before requesting any device resources.
     pub fn new(description: &SceneDescription) -> Result<Self> {
         let grid = description.validate()?;
@@ -680,31 +718,7 @@ impl Snapshot {
         } = builder;
         let size = scene.size;
         let area = |(w, h): Size| u64::from(w).checked_mul(u64::from(h));
-        let inputs: Vec<_> = clips
-            .iter()
-            .map(|c| {
-                Some((
-                    c.interval.clone(),
-                    &c.source,
-                    area((c.source.width, c.source.height))?,
-                ))
-            })
-            .collect::<Option<_>>()
-            .ok_or("coded area overflow")?;
-        let mut decoder_sizes = vec![];
-        let first = if clips.is_empty() {
-            None
-        } else {
-            let layout = schedule::layout(&inputs).ok_or("invalid video intervals")?;
-            for (clip, slot) in clips.iter_mut().zip(layout.slots) {
-                clip.slot = slot
-            }
-            for i in layout.largest {
-                let s = &clips[i].source;
-                decoder_sizes.push((s.width, s.height));
-            }
-            Some(layout.first)
-        };
+        let (first, decoder_sizes) = decoder_layout(&mut clips, |_| ())?;
         let scene_bytes = resources
             .iter()
             .try_fold(0u64, |total, resource| {

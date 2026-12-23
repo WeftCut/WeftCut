@@ -25,7 +25,11 @@ event or preparation completion that beats the scheduled turn checks
 the latest snapshot before acting. An immaterial edit or coalesced undo
 can keep the serving scope.
 
-Set `requireHardware` for a hardware compositor on planes. Shared D3D11
+Choose `delivery` once for the launch. Resolve each source independently.
+A D3D11VA choice becomes software under `bytes`. All other lanes keep
+their resolved inputs under either delivery.
+
+Set `requireHardware` for a hardware compositor with byte delivery. Shared D3D11
 always requires one. This is independent of decoder selection. Both
 modes request RGBA8. The viewer requires it, and inspection needs only
 selection metadata, so working-format output adds no information.
@@ -50,7 +54,7 @@ The launch function fills in the rest of the supervisor host and returns
 the worker unchanged. Pass every event to the supplied callback, even
 during launch and shutdown. A replacement can overlap a retiring process.
 Keep each launch's reservations until the supervisor releases them.
-See the [governor's decoder credits by transport](../governor/README.md#decoder-credits).
+See the [governor's decoder credits by source kind](../governor/README.md#decoder-credits).
 
 ## Delivery
 
@@ -61,9 +65,17 @@ of a forwarded Picture, even across detach. The attachment releases
 discarded pictures. Handle events synchronously without throwing.
 
 Project refusals, denials and source failures leave the process available for
-the next stage on the same transport. A hardware source failure retries
-the revision with that file, version and accelerator excluded for the
-session. A denied plan carries the governor's original `planDenial`
+the next stage on the same delivery. A hardware source failure retries
+the revision once with that file, version and accelerator excluded for the
+session. Preparation reuses the other selections.
+
+SourceFailed suspends the serving scene so its healthy decoders can transfer.
+The engine waits for main. Granting the replacement ends the old scene.
+Main parks it if the replacement is refused, denied or invalid, or if the
+failed source has no retry. An explicit park also ends the suspension.
+A page change retires the worker, and process loss discards the scene.
+
+A denied plan carries the governor's original `planDenial`
 alongside the worker's category. Signal `capacityChanged()` when a denied
 request can try again. Other terminal outcomes wait for a different
 picture, reset or attach.

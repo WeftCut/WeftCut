@@ -9,7 +9,7 @@ import { alive } from './helpers/standIn'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
-const transport = mode === 'viewer' && process.platform === 'win32' ? 'shared-d3d11' : 'planes'
+const delivery = mode === 'viewer' && process.platform === 'win32' ? 'shared-d3d11' : 'bytes'
 const timeout = 90_000
 const start = 500_000
 const first = 1_000_000
@@ -76,7 +76,7 @@ async function held(app: ElectronApplication, page: Page, position: number, afte
     const at = (frame.width * y + x) * 4
     expect([...frame.data.subarray(at, at + 4)]).toEqual(picture.pixels[i])
   }
-  expect(picture.transport).toBe(transport)
+  expect(picture.delivery).toBe(delivery)
   expect(BigInt(picture.epoch)).toBeGreaterThan(BigInt(Number.MAX_SAFE_INTEGER))
   const { events } = await snapshot(app)
   expect(events).toContainEqual(expect.objectContaining({
@@ -227,7 +227,7 @@ test('the canvas follows selection through seeks, edits, undo, capture, reload a
     expect(pids.some(alive)).toBe(true)
     await app.close()
     await expect.poll(() => pids.filter(alive), { timeout }).toEqual([])
-    console.log(`Native viewer ${transport} passed pixels, identity, edit, play, Pixi, reload, replacement, budgets and quit`)
+    console.log(`Native viewer ${delivery} passed pixels, identity, edit, play, Pixi, reload, replacement, budgets and quit`)
   } finally { await app.close() }
 })
 
@@ -246,7 +246,7 @@ test('killing main with a held picture leaves no viewer worker', async () => {
     const deadline = Date.now() + timeout
     while (pids.some(alive) && Date.now() < deadline) Atomics.wait(pause, 0, 0, 100)
     expect(pids.filter(alive)).toEqual([])
-    console.log(`Native viewer ${transport} passed main-process kill`)
+    console.log(`Native viewer ${delivery} passed main-process kill`)
   } finally {
     forceCloseApp(app)
     await app.close().catch(() => {})
@@ -270,7 +270,7 @@ test('each transport break advances once and every playing tick borrows only a d
         && tick.tickUs === '4000000' && tick.pixels[0][3] === 128
     }, undefined, { timeout })
     const pixel = await page.evaluate(() => window.__weftcutTest!.nativeVideoPicture!([[70, 50]]))
-    expect(pixel?.picture?.transport).toBe(transport)
+    expect(pixel?.picture?.delivery).toBe(delivery)
     expect(pixel?.pixels).toEqual([[255, 0, 255, 128]])
 
     const shown = await capturedPixel(page, 70, 50)

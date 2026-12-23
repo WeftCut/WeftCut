@@ -12,7 +12,7 @@ import { viewer } from './policy'
 function fixture() {
   const { options, buffers, limits } = setup()
   const notify = vi.fn()
-  const host = admission(options, plan.transport, notify)
+  const host = admission(options, plan.delivery, notify)
   function deny(session: bigint) {
     const quote = { ...plan, scope: { ...next, session } }
     const limit = limits.bytes
@@ -36,7 +36,7 @@ test('each plan follows processing effort with a two-owner floor and unchanged d
     if (!managed) hydrateResourceAllocation()
   })
   const { options, snapshot } = setup()
-  const host = admission(options, plan.transport, vi.fn())
+  const host = admission(options, plan.delivery, vi.fn())
   const slots = Array.from({ length: 5 }, (_, slot) => ({ ...plan.slots[0], slot }))
   // Whole MiB keep a per-owner charge visible after ledger rounding.
   const quote = { ...plan, slots, readbackBytes: BigInt(MIB) }
@@ -115,8 +115,8 @@ test('a viewer denied at the set limit can retry when a predecessor returns its 
   const { options, snapshot } = setup()
   const before = snapshot()
   const notify = vi.fn()
-  const { provider } = outputProvider('planes', { gpu: null, luid: null }, new Set())
-  const host = admission(options, 'planes', notify, provider)
+  const { provider } = outputProvider('bytes', { gpu: null, luid: null }, new Set())
+  const host = admission(options, 'bytes', notify, provider)
   let session = 0n
   const request = () => host.plan({ ...plan, scope: { ...scope, session: ++session } }, new Map())
   const held = Array.from({ length: viewer.sets }, () => {
@@ -139,14 +139,14 @@ test('a viewer denied at the set limit can retry when a predecessor returns its 
   expect(snapshot()).toEqual(before)
 })
 
-test.each(['planes', 'shared-d3d11'] as const)('%s ignores its own late decoder but wakes on a retiring worker with the same session', async transport => {
+test.each(['bytes', 'shared-d3d11'] as const)('%s ignores its own late decoder but wakes on a retiring worker with the same session', async delivery => {
   const { options, limits, buffers, snapshot } = setup()
   const before = snapshot()
   const notify = vi.fn()
   function open(wake: typeof notify) {
-    const host = admission(options, transport, wake)
-    const grant = accepted(host.plan({ ...plan, transport }, new Map()))
-    const [loan] = accepted(host.capacity({ ...capacity, slots: [capacity.slots[0]] }))
+    const host = admission(options, delivery, wake)
+    const grant = accepted(host.plan({ ...plan, delivery }, new Map()))
+    const [loan] = accepted(host.capacity({ ...capacity, slots: [{ ...capacity.slots[0], sourceKind: delivery === 'bytes' ? 'planes' : 'd3d11' }] }))
     grant.fixed.release()
     grant.outputs.lease.release()
     return { host, loan }
@@ -163,18 +163,18 @@ test.each(['planes', 'shared-d3d11'] as const)('%s ignores its own late decoder 
   expect(notify).not.toHaveBeenCalled()
   retiring.loan.release()
   await Promise.resolve()
-  expect(notify.mock.calls).toEqual([[transport === 'planes' ? 'buffers' : 'preview']])
+  expect(notify.mock.calls).toEqual([[delivery === 'bytes' ? 'buffers' : 'preview']])
   expect(buffers.snapshot()).toEqual(before.buffers)
   host.unsubscribe()
 })
 
 test('a retiring worker wakes a replacement using the same session number', async () => {
   const { options, limits } = setup()
-  const previous = admission(options, plan.transport, vi.fn())
+  const previous = admission(options, plan.delivery, vi.fn())
   const held = accepted(previous.plan(plan, new Map()))
   previous.unsubscribe()
   const notify = vi.fn()
-  const replacement = admission(options, plan.transport, notify)
+  const replacement = admission(options, plan.delivery, notify)
   limits.bytes = 0
   expect(replacement.plan(plan, new Map())).toMatchObject({ reason: 'bytes' })
   replacement.finished(plan.scope.session)

@@ -51,6 +51,11 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
     }?;
     for (id, source) in &scene.media {
         if let MediaSource::Video(v) = source {
+            if v.decode_path == e::DecodePath::D3d11va && s.delivery != w::Delivery::SharedD3d11 {
+                return Err(Rejection::Refused(w::Reason::Refused(
+                    w::Refusal::Transport,
+                )));
+            }
             if matches!(&v.decode_path,e::DecodePath::Vaapi{device} if device.contains('\0')) {
                 return Err(invalid("NUL in device"));
             }
@@ -79,20 +84,8 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
         w::Format::Working => e::OutputFormat::Working,
         w::Format::Rgba8 => e::OutputFormat::Rgba8,
     };
-    let transport = match s.transport {
-        w::Transport::Planes => e::Transport::Planes,
-        #[cfg(windows)]
-        w::Transport::SharedD3d11 => e::Transport::SharedD3d11,
-        #[cfg(not(windows))]
-        w::Transport::SharedD3d11 => {
-            return Err(Rejection::Refused(w::Reason::Refused(
-                w::Refusal::Transport,
-            )))
-        }
-    };
     let stage = e::Stage {
         policy: convert::policy(&s.policy).map_err(Rejection::Invalid)?,
-        transport,
         output,
         adapter: if s.require_hardware {
             e::AdapterPolicy::RequireHardware
@@ -104,7 +97,7 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
     let dictionary = convert::Dictionary {
         media,
         require_hardware: s.require_hardware,
-        transport: s.transport,
+        delivery: s.delivery,
     };
     Ok((stage, dictionary))
 }
@@ -222,4 +215,58 @@ fn stage_passes_the_required_adapter_class_to_the_engine() {
         let (stage, _) = compile(packet, &w::Mode::Inspection).ok().unwrap();
         assert_eq!(stage.adapter, expected);
     }
+}
+
+#[test]
+fn suspension_requires_a_live_attempt_and_a_sent_notification() {
+    use super::tests::support;
+    use e::Reports as _;
+
+    let config = support::launch(w::Mode::Viewer);
+    let (_reader, writer) = transport::connect(
+        io::sink(),
+        w::Endpoint::Worker,
+        w::conversation_tests::serving(),
+        config.allowance,
+    )
+    .unwrap();
+    let (_producer, control, clock) =
+        e::create(Arc::new(crate::DecoderFactory::new(1).unwrap())).unwrap();
+    let desk = Desk {
+        config,
+        control,
+        clock,
+        sender: writer.sender(),
+        probe: Arc::new(|_| {}),
+        book: Mutex::default(),
+        changed: Condvar::new(),
+    };
+    let (stage, dictionary) = compile(support::stage(1, 1), &desk.config.mode)
+        .ok()
+        .unwrap();
+    let scope = w::tests::S;
+    desk.submit(U(2), scope, stage, dictionary).ok().unwrap();
+    let session = {
+        let mut book = desk.lock();
+        let mut attempt = book.candidate.take().unwrap();
+        attempt.scope = scope;
+        attempt.stopping = true;
+        let session = attempt.handle.id;
+        book.active = Some(attempt);
+        session
+    };
+    let failure = e::SourceFailure {
+        path: "clip".into(),
+        version: None,
+        decode_path: e::DecodePath::D3d11va,
+        phase: e::SourcePhase::Open,
+        kind: e::SourceFailureKind::Decode,
+        message: "open failed".into(),
+    };
+    let mut reports = callbacks::Reports::new(&desk);
+    assert!(!reports.source_failed(session, &failure));
+    desk.lock().active.as_mut().unwrap().stopping = false;
+    assert!(reports.source_failed(session, &failure));
+    desk.stop(Ending::Transport);
+    assert!(!reports.source_failed(session, &failure));
 }

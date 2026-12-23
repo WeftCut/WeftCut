@@ -26,7 +26,7 @@ function inspectionHost(context: TestContext) {
   const reports: Promise<Archive>[] = []
   const failures: unknown[] = []
   const host: Omit<DocumentHost, 'event'> = {
-    mode: 'inspection', shared: false, requireHardware: false, policy: spec.policy,
+    mode: 'inspection', delivery: 'bytes', requireHardware: false, policy: spec.policy,
     defer(run) { queueMicrotask(run) },
     stat: async () => null, probe: async () => { throw Error('unexpected proxy') },
     resolve: async () => ({ ok: true, lane: null, reason: null, device: null }),

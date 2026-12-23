@@ -12,12 +12,12 @@ import { createViewer, type ViewerPage } from './viewer'
 import { readerSchedule, seeds } from './testing/readerSchedule'
 
 beforeEach(() => vi.useFakeTimers())
-const transport = 'shared-d3d11'
-const quote = { ...plan, transport, requireHardware: true } as const
-const config = { ...launch, ...viewer.launch(transport), transport } as const
+const delivery = 'shared-d3d11'
+const quote = { ...plan, delivery, requireHardware: true } as const
+const config = { ...launch, ...viewer.launch(delivery), delivery } as const
 
-test('planes use entire separate packed buffers and refuse a frame above the launch ceiling', () => {
-  const { provider } = outputProvider('planes', device(), new Set())
+test('byte outputs use entire separate packed buffers and refuse a frame above the launch ceiling', () => {
+  const { provider } = outputProvider('bytes', device(), new Set())
   const result = provider.acquire(plan, viewer.outputCount)
   if (!('views' in result)) throw Error('expected planes')
   expect(new Set(result.views.map(v => v.buffer)).size).toBe(viewer.outputCount)
@@ -25,7 +25,7 @@ test('planes use entire separate packed buffers and refuse a frame above the lau
     expect(BigInt(view.buffer.byteLength)).toBe(plan.outputBytes)
     expect(view.byteLength).toBe(view.buffer.byteLength)
   }
-  const limits = viewer.launch('planes')
+  const limits = viewer.launch('bytes')
   expect(viewer.outputCount).toBe(viewer.policy.leadFrames + 1)
   expect(viewer.page.capacity).toBeGreaterThanOrEqual(1 + viewer.outputCount)
   expect(limits.pictures).toBe(2 * viewer.outputCount)
@@ -41,7 +41,7 @@ test.each([null, '12345678:87654321'])('adapter %s refuses once with both identi
   const before = snapshot()
   const d = device()
   const notify = vi.fn()
-  const host = admission(options, transport, notify, outputProvider(transport, d, new Set()).provider, d.luid)
+  const host = admission(options, delivery, notify, outputProvider(delivery, d, new Set()).provider, d.luid)
   const answer = host.plan({ ...quote, adapterLuid }, new Map())
   expect(answer).toMatchObject({
     reason: 'refused', detail: expect.stringContaining(`workerLuid=${adapterLuid} poolLuid=${d.luid}`),
@@ -66,7 +66,7 @@ test.each(['duplicate', 1, 2, 3] as const)('a duplicate or tagged handle (%s) un
     return pool
   })
   const live = new Set<never>()
-  const { provider } = outputProvider(transport, d, live)
+  const { provider } = outputProvider(delivery, d, live)
   expect(provider.acquire(quote, viewer.outputCount)).toMatchObject({ reason: 'refused' })
   expect(live.size).toBe(0)
   expect(d.pools.length).toBeGreaterThan(1)
@@ -83,7 +83,7 @@ function fixture() {
   const imports: { handle: Buffer, release: ReturnType<typeof vi.fn>, final(): void }[] = []
   const tags: PictureIdentity[] = []
   const page: ViewerPage = {
-    ...d, shared: true, send: vi.fn(),
+    ...d, send: vi.fn(),
     texture(tag, texture, released) {
       return sendSharedPicture(info => {
         const ref = { handle: info.textureInfo.handle.ntHandle!, release: vi.fn(), final: info.allReferencesReleased! }
@@ -94,13 +94,13 @@ function fixture() {
   }
   const view = createViewer(page, log)
   function start() {
-    const delivery = view.launch(transport)
-    const governor = admission(options, transport, vi.fn(), delivery.provider, d.luid)
+    const outputs = view.launch(delivery)
+    const governor = admission(options, delivery, vi.fn(), outputs.provider, d.luid)
     const releases: ReturnType<typeof vi.fn>[] = []
     const r = rig({
       launch: config, governor,
       event(e) {
-        delivery.event(e)
+        outputs.event(e)
         if (e.kind === 'Ready') {
           view.serve(e.body.scope)
           view.observe(picture.publication.epoch)
@@ -114,9 +114,9 @@ function fixture() {
     })
     r.quote()
     const grant = r.child.of('Grant')[0]?.body
-    if (grant) r.child.send('Ready', { ...ready, transport, outputCount: viewer.outputCount })
+    if (grant) r.child.send('Ready', { ...ready, delivery, outputCount: viewer.outputCount })
     function publish(output: number) {
-      r.child.send('Picture', { ...picture, payloadKind: 'shared',
+      r.child.send('Picture', { ...picture, delivery: 'shared-d3d11',
         publication: { ...picture.publication, ticket: BigInt(releases.length + 1), output } })
     }
     return { ...r, publish, grant, releases }
@@ -128,16 +128,16 @@ test('a shared set stays open for independent imports after the ledger returns i
   const d = device()
   const { options, snapshot } = setup()
   const before = snapshot()
-  const { provider, sessions } = outputProvider(transport, d, new Set())
-  const governor = admission(options, transport, vi.fn(), provider, d.luid)
+  const { provider, sessions } = outputProvider(delivery, d, new Set())
+  const governor = admission(options, delivery, vi.fn(), provider, d.luid)
   const r = rig({ launch: config, governor })
   r.quote()
-  r.child.send('Ready', { ...ready, transport, outputCount: viewer.outputCount })
+  r.child.send('Ready', { ...ready, delivery, outputCount: viewer.outputCount })
   const set = sessions.get(ready.scope.session)!
   // A publication loan normally pins the ledger itself. Hold a separate
   // import so the ledger can return its lease while the pool still has a reader.
   const last = set.imports!.retain(vi.fn())
-  r.child.send('Picture', { ...picture, payloadKind: 'shared' })
+  r.child.send('Picture', { ...picture, delivery: 'shared-d3d11' })
   const first = set.imports!.retain(r.pictures()[0].release)
   r.child.send('Ended', ended)
   first()
@@ -156,7 +156,7 @@ test.for(seeds)('shared imports survive view end, worker exit and late callbacks
   const old = start()
   const pools = d.pools.slice()
   expect(old.grant.outputs).toMatchObject({
-    kind: 'shared', adapterLuid: d.luid, ownerPid: process.pid, alpha: 'premultiplied',
+    kind: 'shared-d3d11', adapterLuid: d.luid, ownerPid: process.pid, alpha: 'premultiplied',
     handles: pools.map(p => p.handle.readBigUInt64LE()),
   })
   expect(d.gpu.openPool).toHaveBeenCalledWith({ use: 'copy', format: 'rgba', width: quote.width, height: quote.height })
@@ -165,7 +165,7 @@ test.for(seeds)('shared imports survive view end, worker exit and late callbacks
   expect(old.failures()).toEqual([])
   expect(imports.map(i => i.handle)).toEqual(pools.map(p => p.handle))
   for (const ref of imports) expect(ref.release).toHaveBeenCalledOnce()
-  expect(tags[first]).toMatchObject({ positionUs: String(picture.publication.positionUs), transport })
+  expect(tags[first]).toMatchObject({ positionUs: String(picture.publication.positionUs), delivery })
   expect(old.child.of('Release')).toEqual([])
   imports[first].final()
   imports[first].final()
@@ -236,7 +236,7 @@ test('missing callbacks quarantine whole sets up to the desktop limit, including
   expect(snapshot()).toEqual(before)
 })
 
-test('sampled viewer lines include page lifetime and transport without logging payloads', async () => {
+test('sampled viewer lines include page lifetime and delivery without logging payloads', async () => {
   const { start, imports, sink, log } = fixture()
   log.serving()
   const worker = start()
@@ -246,7 +246,7 @@ test('sampled viewer lines include page lifetime and transport without logging p
   await vi.advanceTimersByTimeAsync(inspection.summaryMs - inspection.cadenceMs)
   expect(sink.line).toHaveBeenCalledOnce()
   expect(sink.line.mock.calls[0][0]).toContain(`"heldMs":${inspection.cadenceMs}`)
-  expect(sink.line.mock.calls[0][0]).toContain(transport)
+  expect(sink.line.mock.calls[0][0]).toContain(delivery)
   log.cancel()
   expect(sink.line.mock.calls.at(-1)![0]).toContain(`"id":"${imports.length}"`)
 })
@@ -254,16 +254,16 @@ test('sampled viewer lines include page lifetime and transport without logging p
 function planesPage() {
   const ids: string[] = []
   const page: ViewerPage = {
-    ...device(), shared: false, texture: vi.fn(),
+    ...device(), texture: vi.fn(),
     send(message) { if (message.kind === 'picture') ids.push(message.picture.id) },
   }
   const view = createViewer(page, playbackLog({ line: vi.fn(), diagnostic: vi.fn(), failure: vi.fn() }))
   function start() {
-    const delivery = view.launch('planes')
-    const grant = delivery.provider.acquire(plan, viewer.outputCount)
+    const outputs = view.launch('bytes')
+    const grant = outputs.provider.acquire(plan, viewer.outputCount)
     if (!('views' in grant)) throw Error('missing planes')
     const { views } = grant
-    delivery.event({ kind: 'Ready', body: ready })
+    outputs.event({ kind: 'Ready', body: ready })
     view.serve(ready.scope)
     view.observe(picture.publication.epoch)
     function publish(output = 0, outputSet = ready.outputSet) {
@@ -272,7 +272,7 @@ function planesPage() {
       view.publish({ kind: 'Picture', body, bytes: views[output], release })
       return release
     }
-    return { publish, event: delivery.event, lease: grant.lease }
+    return { publish, event: outputs.event, lease: grant.lease }
   }
   const limit = viewer.sets * viewer.outputCount
   function fill() {

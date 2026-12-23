@@ -31,7 +31,7 @@ export function frame(name: string) {
 }
 
 export const limits = { maxHeaderBytes: 65536, maxPayloadBytes: 4096n }
-export const launch = { worker: 29n, mode: 'viewer', transport: 'planes', limits } as const
+export const launch = { worker: 29n, mode: 'viewer', delivery: 'bytes', limits } as const
 
 export function json(bytes: Buffer) {
   return bytes.toString('utf8', 24, 24 + bytes.readUInt32LE(12))

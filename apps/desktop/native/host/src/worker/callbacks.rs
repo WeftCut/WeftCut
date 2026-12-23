@@ -166,7 +166,7 @@ impl e::Reports for Reports<'_> {
                         output_set: U(r.set.get()),
                         output_count: g.count,
                         decoder_threads: g.threads,
-                        transport: self.desk.config.transport,
+                        delivery: self.desk.config.delivery,
                     })
                 })
         };
@@ -174,6 +174,23 @@ impl e::Reports for Reports<'_> {
             return self.broken();
         };
         let _ = self.desk.send(ready);
+    }
+
+    fn source_failed(&mut self, session: e::SessionId, failure: &e::SourceFailure) -> bool {
+        if failure.decode_path != e::DecodePath::D3d11va {
+            return false;
+        }
+        let scope = self
+            .desk
+            .lock()
+            .active
+            .as_ref()
+            .filter(|a| a.handle.id == session && !a.stopping)
+            .map(|a| a.scope);
+        let (Some(scope), Ok(source)) = (scope, convert::source_failure(failure)) else {
+            return false;
+        };
+        self.desk.send(w::SourceFailed { scope, source }).is_ok()
     }
 
     fn progress(&mut self, r: &e::SessionReport) {

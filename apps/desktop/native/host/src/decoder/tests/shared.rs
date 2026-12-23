@@ -32,18 +32,14 @@ fn only_d3d11va_declares_opaque_shared_rgb_without_opening_media() {
         DecodePath::VideoToolbox,
     ] {
         s.decode_path = path;
-        assert_eq!(
-            factory().supports(&s, Transport::SharedD3d11),
-            Err(Refusal::Transport)
-        );
+        assert!(matches!(
+            factory().supports(&s),
+            Ok(InputRequirements::Planes(_))
+        ));
     }
     s.decode_path = DecodePath::D3d11va;
     assert_eq!(
-        factory().supports(&s, Transport::Planes),
-        Err(Refusal::Transport)
-    );
-    assert_eq!(
-        factory().supports(&s, Transport::SharedD3d11),
+        factory().supports(&s),
         Ok(InputRequirements::Shared {
             size: (80, 42),
             color: ColorDesc {
@@ -54,10 +50,7 @@ fn only_d3d11va_declares_opaque_shared_rgb_without_opening_media() {
     );
     for size in [(0, 2), (2, 0), (3, 4), (4, 3)] {
         (s.width, s.height) = size;
-        assert_eq!(
-            factory().supports(&s, Transport::SharedD3d11),
-            Err(Refusal::Descriptor)
-        );
+        assert_eq!(factory().supports(&s), Err(Refusal::Descriptor));
     }
 }
 
@@ -100,7 +93,7 @@ fn shared_open_requires_the_named_adapter_and_the_declared_nv12_extent() {
     };
     assert_eq!(Some(adapter_luid), context.adapter_luid.as_ref());
     assert_eq!(
-        factory().supports(&s, Transport::SharedD3d11),
+        factory().supports(&s),
         Ok(InputRequirements::Shared {
             size: *size,
             color: *color

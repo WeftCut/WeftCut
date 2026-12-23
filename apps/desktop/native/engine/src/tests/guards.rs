@@ -265,17 +265,17 @@ fn abandoned_capacity_replies_end_the_scene_on_either_path() {
 
 #[test]
 fn grant_peak_includes_overlap_output_and_permitted_spare() {
-    let stage = preparation_stage();
+    let mut stage = preparation_stage();
     let id = PlanId::new(1).unwrap();
-    let p = plan::quote(&stage, &Factory(false), id, 0).unwrap();
+    let p = plan::quote(&mut stage, None, &Factory(false), id, 0).unwrap();
     let overlap = u64::MAX - p.candidate_peak_bytes - p.output_bytes;
     let mut g = grant(id, 1, p.output_bytes);
-    let p = plan::quote(&stage, &Factory(false), id, overlap).unwrap();
+    let p = plan::quote(&mut stage, None, &Factory(false), id, overlap).unwrap();
     assert!(g.validate(&p).is_ok());
     g.allow_spare = true;
     assert_eq!(g.validate(&p), Err(StageError::Overflow));
     g.allow_spare = false;
-    let p = plan::quote(&stage, &Factory(false), id, overlap + 1).unwrap();
+    let p = plan::quote(&mut stage, None, &Factory(false), id, overlap + 1).unwrap();
     assert_eq!(g.validate(&p), Err(StageError::Overflow));
 }
 
@@ -313,7 +313,14 @@ fn graphics_only_plans_require_zero_decoder_limits() {
     };
     let mut stage = stage();
     stage.snapshot = Snapshot::new(&scene).unwrap();
-    let p = plan::quote(&stage, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    let p = plan::quote(
+        &mut stage,
+        None,
+        &Factory(false),
+        PlanId::new(1).unwrap(),
+        0,
+    )
+    .unwrap();
     assert!(p.slots.is_empty());
     let mut g = grant(p.id, 1, p.output_bytes);
     g.decoder_threads = 0;

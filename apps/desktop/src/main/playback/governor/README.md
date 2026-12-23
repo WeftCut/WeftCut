@@ -30,9 +30,9 @@ Pass one `GovernorOptions` object.
   [resource policy](../../../shared/resource-policy.ts). The ledger makes
   the admission decision. The snapshot and limit explain a refusal.
   Supply `resources.onRelease` for decreases in reserved MiB.
-- Set `transport` to the launch transport, `planes` or `shared-d3d11`.
-  A quote for another transport is refused. Capacity omits this field.
-- Supply an `outputs` provider matching the launch mode and transport.
+- Set `delivery` to the launch delivery, `bytes` or `shared-d3d11`.
+  A quote for another delivery is refused. Capacity omits this field.
+- Supply an `outputs` provider matching the launch mode and delivery.
 - Return current settings from `policy()` on every question. Keep the
   budget settings getters live too. A lower limit leaves existing loans
   intact and applies to new admissions.
@@ -46,7 +46,6 @@ Pass one `GovernorOptions` object.
 | `maxActiveDecoders` | Positive safe integer maximum for foreground decoders, including inactive bindings. |
 | `allowSpare` | Boolean. Allow one extra owner thread and a separate spare loan only when the quote permits preparation. Turning this off also refuses new spare questions. |
 | `outputCount` | Integer from 1 through 65535 for viewers. Exactly 1 for inspection. |
-| `storage` | Map both transports to `copy` or `shared`. Use `copy` for software and copy-back decoding and `shared` for shared surfaces. |
 
 Both foreground maxima are capped at the quoted slot count. With no slots
 the grant sets both to zero and disables the spare. A transfer keeps an
@@ -55,19 +54,19 @@ reserved area and rounded buffer bytes cover the entire destination slot.
 
 ## Output providers
 
-Use `inspectionOutputs` for inspection on either transport. Its single
+Use `inspectionOutputs` for inspection on either delivery. Its single
 synchronous destination needs no host storage.
 
 A viewer provider declares `kind` and implements `acquire(quote, count)`.
 The governor charges the set before calling it. Use the quoted dimensions,
-format, transport and adapter. Return fresh `Outputs` with the declared
+format, delivery and adapter. Return fresh `Outputs` with the declared
 kind, exactly the requested count and one lease for the whole set. On
 refusal, clean up any partial allocation and return a `Denial` with detail.
 Keep acquisition and release synchronous and avoid reentering the worker.
 
-Both viewer routes require packed RGBA8. For `planes`, supply `bytes` with
+Both viewer routes require packed RGBA8. For `bytes`, supply `bytes` with
 nonoverlapping writable views of exactly `outputBytes` each, within the
-launch payload limit. For `shared-d3d11`, supply `shared` with the quoted
+launch payload limit. For `shared-d3d11`, supply `shared-d3d11` with the quoted
 adapter LUID, the owner PID and distinct live handles in output order.
 Require hardware and refuse a null adapter. Follow the
 [worker's storage rules](../worker/README.md#governor-and-lifetime).
@@ -99,15 +98,18 @@ Each slot holds a pool of `4A × ceil(inputBytes / (4A))` bytes, where
 The buffer budget also reserves the pool's memory on the ledger. The
 separate decoder estimate comes from [`previewDecoderMiB`](../../previewGpuBudget.ts).
 
-| Transport | Input pool | Preview sessions and coded area | Decoder memory on the ledger |
+Charge each slot by its `sourceKind`. Sum these charges across both kinds
+and add the fixed and output charges above. Delivery only affects outputs.
+
+| Source kind | Input pool | Preview sessions and coded area | Decoder memory on the ledger |
 | --- | --- | --- | --- |
 | `planes` | GPU buffers, kind `preview` | Neither. The user's decoder limit does not apply. | `previewDecoderMiB(A, 'copy')` |
-| `shared-d3d11` | Same GPU buffers through the preview budget | One session and `A` pixels, subject to both live limits | `previewDecoderMiB(A, 'shared')` |
+| `d3d11` | Same GPU buffers through the preview budget | One session and `A` pixels, subject to both live limits | `previewDecoderMiB(A, 'shared')` (24 bytes per pixel) |
 
 Only the shared preview authority limits the pool to 1 through 16
-surfaces. Planes require a nonempty pool. Both routes keep the area
+surfaces. Planes require a nonempty pool. Both kinds keep the area
 and actual pool size for retained credits. The engine's foreground
-ceiling applies on both routes.
+ceiling applies for both kinds.
 
 Fixed charges last through Ended. Decoder credits return at final
 retirement. Withdrawal unwinds a provisional answer. On process loss
@@ -121,8 +123,8 @@ The wire reasons are `sessions`, `area`, `bytes`, `resource`, `threads` and
 `limit` in the relevant units. Only shared textures can be denied `sessions`
 or `area`. Preview budget denials identify the slot and input bytes.
 Planes refuse inconsistent dimensions or an empty pool.
-Ledger failures include the error. A transport mismatch names both
-transports. Provider denials preserve the provider's detail.
+Ledger failures include the error. A delivery mismatch names both
+deliveries. Provider denials preserve the provider's detail.
 
 Subscribe with `const watch = governor.onRelease(recheck)` **before** trying
 admission. Check availability immediately and recheck on notification.

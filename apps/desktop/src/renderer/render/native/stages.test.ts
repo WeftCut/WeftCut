@@ -11,7 +11,7 @@ import { createPageStages } from './stages'
 
 function picture(id: number): PictureIdentity {
   return { view: '1', revision: '2', epoch: '3', id: String(id), positionUs: String(id),
-    transport: 'shared-d3d11', width: 1, height: 1 }
+    delivery: 'shared-d3d11', width: 1, height: 1 }
 }
 
 test('wrap keeps the newest pictures in order and a reused slot forgets the old render and identity', () => {

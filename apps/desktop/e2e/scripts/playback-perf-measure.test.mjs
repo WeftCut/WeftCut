@@ -437,13 +437,13 @@ test("missing canvas or failed screen capture invalidates the cell alongside rou
 
 const scope = { view: "5", revision: "4", session: "3" };
 const attempt = { worker: "2", scope };
-const plan = { kind: "Planned", ...attempt, atMs: 10, transport: "planes",
+const plan = { kind: "Planned", ...attempt, atMs: 10, delivery: "bytes",
   clips: [{ layerId: "b", clipIndex: 9, lane: "sw" }, { layerId: "a", clipIndex: 6, lane: "sw" }] };
 const layers = ["a", "b"];
 
 function screenAt(frame = 0) {
   const picture = { view: scope.view, revision: scope.revision, epoch: "9223372036854775808",
-    positionUs: String(Math.round(frame * frameMs * 1000)), id: String(frame), transport: "planes" };
+    positionUs: String(Math.round(frame * frameMs * 1000)), id: String(frame), delivery: "bytes" };
   return { owner: "engine", reason: null, picture, submitted: picture, renderFailures: 0,
     tick: { epoch: picture.epoch, picture, outcome: "exact" },
     ticks: { exact: 4, late: 3, hold: 2, none: 1 }, ownerCompositeCount: 7,
@@ -509,7 +509,7 @@ test("settling requires the complete serving plan and a current submission", () 
   assert.equal(enginePlan(events, s.picture, layers), plan);
   assert.equal(enginePlan(events, s.picture, layers, 14), null);
   assert.equal(enginePlan(events, { ...s.picture, revision: "1" }, layers), null);
-  assert.equal(enginePlan(events, { ...s.picture, transport: "shared-d3d11" }, layers), null);
+  assert.equal(enginePlan(events, { ...s.picture, delivery: "shared-d3d11" }, layers), null);
   assert.equal(enginePlan(events, s.picture, ["a", "c"]), null);
   assert.equal(enginePlan(events, s.picture, ["a"]), null);
   events.push({ kind: "failed", cause: "previous" }, { kind: "denied", reason: { admissionDenied: "sessions" } });
@@ -543,7 +543,7 @@ test("each owner sample and every handover counter can invalidate an otherwise r
   capture.endScreen.submitted.revision = "9";
   assert.match(run().error, /changed route/);
   capture.endScreen = screenAt(4);
-  capture.endScreen.submitted.transport = "shared-d3d11";
+  capture.endScreen.submitted.delivery = "shared-d3d11";
   assert.match(run().error, /changed route/);
   capture.endScreen = screenAt(4);
   assert.equal(engineDrift(capture, journal.events, plan), null);
@@ -658,11 +658,33 @@ test("viewer delivery is Windows-only, copy can be pinned, and lead zero survive
   const sw = engineRoute("engine", "linux", undefined, "software");
   assert.equal(enginePinError(plan, sw), null);
   assert.match(enginePinError(plan, engineRoute("engine", "linux", undefined, "nvdec")), /nvdec unavailable.*sw/);
-  assert.match(enginePinError({ ...plan, transport: "shared-d3d11" }, sw), /expected planes/);
+  assert.match(enginePinError({ ...plan, delivery: "shared-d3d11" }, sw), /expected bytes/);
   assert.deepEqual(engineRoute("engine", "win32").env, { WEFTCUT_NATIVE_VIDEO: "viewer" });
   for (const platform of ["linux", "darwin"]) assert.equal(engineRoute("engine", platform).nativeMode, "copy");
   assert.deepEqual(engineRoute("engine-copy", "win32", "0").env,
-    { WEFTCUT_NATIVE_VIDEO: "copy", WEFTCUT_E2E_VIDEO_LEAD: "0" });
+    { WEFTCUT_NATIVE_VIDEO: "copy", WEFTCUT_FORCE_HW_LANE: "software", WEFTCUT_E2E_VIDEO_LEAD: "0" });
+});
+
+test("Windows proves the published delivery independently of every planned lane", () => {
+  const viewer = engineRoute("engine", "win32", undefined, "software");
+  const copy = engineRoute("engine-copy", "win32");
+  const shared = { ...plan, delivery: "shared-d3d11" };
+  const mixed = { ...shared, clips: [plan.clips[0], { ...plan.clips[1], lane: "d3d11va" }] };
+  assert.equal(enginePinError(shared, viewer), null);
+  assert.match(enginePinError(plan, viewer), /expected shared-d3d11/);
+  assert.match(enginePinError(mixed, viewer), /sw unavailable/);
+  assert.equal(enginePinError(mixed, engineRoute("engine", "win32")), null);
+  assert.equal(enginePinError(plan, copy), null);
+  assert.match(enginePinError(shared, copy), /expected bytes/);
+  assert.match(enginePinError({ ...plan, clips: mixed.clips }, copy), /sw unavailable/);
+  const { journal, capture } = engineFixture();
+  const events = journal.events.map(e => e === plan ? mixed : e);
+  const picture = { ...capture.startScreen.submitted, delivery: "shared-d3d11" };
+  const serving = enginePlan(events, picture, layers);
+  assert.equal(serving, mixed);
+  const { routeProof } = pinEngine({ ...journal, events }, serving, {});
+  assert.equal(routeProof.delivery, picture.delivery);
+  assert.deepEqual(routeProof.clips.map(c => c.lane), ["sw", "d3d11va"]);
 });
 
 test("copy replay is refused in preflight", async (t) => {
@@ -687,8 +709,8 @@ test("the sweep prints the observed delivery, lead and thread counts even for a 
   assert.match(table, /lead \| software threads \| decoder threads \| error/);
   const rows = table.split("\n").filter((line) => line.startsWith("|")).slice(0, 4);
   for (const row of rows) assert.equal(row.split("|").length, rows[0].split("|").length);
-  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| planes \| sw, sw \| 0 \| 4 \| 1/);
-  assert.match(table, /invalid .*planes \| sw, sw \| 0 \| 4 \| 1 \| route drift: waits moved/);
+  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| bytes \| sw, sw \| 0 \| 4 \| 1/);
+  assert.match(table, /invalid .*bytes \| sw, sw \| 0 \| 4 \| 1 \| route drift: waits moved/);
   assert.doesNotMatch(table, /ring fate absent/);
 });
 
@@ -1064,7 +1086,7 @@ test("shared conversion has its own input, and mismatched page or preload epochs
   }
   stages.page.rows[1].picture = { ...stages.page.rows[1].picture, epoch: "2" };
   stages.preload.rows[2].picture = { ...stages.preload.rows[2].picture, revision: "7" };
-  const result = copyPathStages(capture, journal, stages, { ...plan, transport: "shared-d3d11" }, timingUs);
+  const result = copyPathStages(capture, journal, stages, { ...plan, delivery: "shared-d3d11" }, timingUs);
   assert.equal(result.payloadMiB, 0);
   assert.equal(result.pathP50Ms, 1.25 + 4 + 5 + 6 + 7 + 8 + 10 + 11 + 12 + 13 + 11);
   for (const key of ["pipe", "main", "send", "transit", "imageData", "return"]) assert.equal(result.byStage[key], null);
@@ -1075,7 +1097,7 @@ test("shared conversion has its own input, and mismatched page or preload epochs
 });
 
 test("the stage table skips cells without evidence and leaves missing stages blank", async (t) => {
-  const cell = { kind: "ok", tracks: 2, routeProof: { transport: "planes" }, verdict: { pass: true },
+  const cell = { kind: "ok", tracks: 2, routeProof: { delivery: "bytes" }, verdict: { pass: true },
     metrics: { cpu: {} }, gpu: {}, perClip: [], engineStats: { copyPath: stageFixture().summary() } };
   const legs = [
     { route: "engine-copy", label: "copy", cells: [cell, { kind: "unavailable", tracks: 3, error: "unavailable" }] },
@@ -1092,7 +1114,7 @@ test("the stage table skips cells without evidence and leaves missing stages bla
   assert.equal(rows.length, 3);
   assert.match(rows[0], /MiB\/picture .*path p50 ms \| slack p50 ms \| frame ms \| readback \| pipe \| main \| send \| transit \| queue \| imageData \| getVideoFrame/);
   assert.equal(rows[1], "|" + "---|".repeat(rows[0].split("|").length - 2));
-  assert.match(rows[2], /^\| copy \| 2 \| planes \| 1\.50 \| 20 \| 1 \| 105\.25 \| 9\.00 \| 40\.00 \|/);
+  assert.match(rows[2], /^\| copy \| 2 \| bytes \| 1\.50 \| 20 \| 1 \| 105\.25 \| 9\.00 \| 40\.00 \|/);
   assert.match(rows[2], /1\.25 \/ 2\.50 \/ 8\.75 \| 11\.00 \/ 20\.00 \/ 21\.00 \| 3\.00/);
   assert.match(rows[2], /5\.00 \/ 5\.00 \/ 5\.00 \|  \| 6\.00 \/ 6\.00 \/ 6\.00/);
   assert.match(rows[2], /11\.00 \/ 20\.00 \/ 21\.00/);
@@ -1154,7 +1176,7 @@ test("stage totals exclude send, return and slack while preserving real zeros an
 test("the stage table reuses worker timing when reprinting a report without pipe data", async (t) => {
   const { readback, pipe, ...byStage } = stageFixture().summary().byStage;
   const copyPath = { frameMs: 40, shown: 20, notShown: 1, sumP50Ms: 159, byStage };
-  const cell = { kind: "ok", tracks: 1, routeProof: { transport: "planes" }, verdict: { pass: true },
+  const cell = { kind: "ok", tracks: 1, routeProof: { delivery: "bytes" }, verdict: { pass: true },
     metrics: { cpu: {} }, gpu: {}, perClip: [], engineStats: { copyPath, timingUs } };
   const legs = [{ route: "engine", label: "old", cells: [cell] }];
   const read = fs.readFileSync;
@@ -1162,7 +1184,7 @@ test("the stage table reuses worker timing when reprinting a report without pipe
   const output = await runCli(t, ["--report", "report.json"], 0);
   const table = output.split("### Copy path stages")[1].split("###")[0];
   assert.match(table, /readback \| pipe \| main/);
-  assert.match(table, /planes \| — \| 20 \| 1 \| 94\.25 \| 9\.00 \| 40\.00 \| 1\.25 \/ 2\.50 \/ 8\.75 \|  \| 3\.00/);
+  assert.match(table, /bytes \| — \| 20 \| 1 \| 94\.25 \| 9\.00 \| 40\.00 \| 1\.25 \/ 2\.50 \/ 8\.75 \|  \| 3\.00/);
 });
 
 for (const [flag, max] of [["--software-threads", 16], ["--decoder-threads", 32]]) {
@@ -1198,6 +1220,7 @@ test("thread flags set independent engine launch variables and keep the numeric 
   for (const [route, mode] of [["engine", "viewer"], ["engine-copy", "copy"]]) {
     assert.deepEqual(engineRoute(route, "win32", "0", undefined, both).env, {
       WEFTCUT_NATIVE_VIDEO: mode, WEFTCUT_E2E_VIDEO_LEAD: "0",
+      ...(mode === "copy" && { WEFTCUT_FORCE_HW_LANE: "software" }),
       WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS: "16", WEFTCUT_E2E_VIDEO_DECODER_THREADS: "32",
     });
   }

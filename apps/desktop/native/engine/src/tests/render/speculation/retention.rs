@@ -659,6 +659,23 @@ fn another_device_even_on_the_same_adapter_requires_a_fresh_open() {
 }
 
 #[test]
+fn a_healthy_open_finishing_during_replacement_keeps_its_credit() {
+    let (open, go) = block(Call::Open, None);
+    let mut p = Playback::new(layers(&[60, 90]), vec![action(Call::Open, None), open]);
+    p.g.workers = Some(1);
+    p.drive(|p| p.counters().credits_granted == 2);
+    p.call(Call::Open);
+    let (_, token) = p.call(Call::Open);
+    let release = p.release_on_drain(token, go);
+    let old = p.replace(layers(&[90]), 0);
+    release();
+    assert_eq!(old.counters.credits_transferred, 1);
+    assert_eq!(p.g.retired, credits(&[1]).credits);
+    assert_picture(&p.picture(1), 90, 0, nv12());
+    p.park();
+}
+
+#[test]
 fn a_racing_open_on_a_surviving_worker_is_closed_only_if_it_succeeded() {
     for fault in [None, Some(Fault::Cancel)] {
         let (open, go) = block(Call::Open, fault);

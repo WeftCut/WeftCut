@@ -32,11 +32,12 @@
 //! | Governor::capacity | Register the independent foreground or spare Reply and queue Capacity for the serving scene. |
 //! | Governor::withdrawn | Remove that question and send Withdrawn, even if an answer crossed it. |
 //! | Governor::retired | Send Retired under the final holder, including a successor stopped before Ready. |
-//! | Sink::bind | Validate and import shared textures in output order, closing duplicates and rolling back partial imports on failure. Otherwise accept the planes or inspection count. No record. |
+//! | Sink::bind | Validate and import shared textures in output order, closing duplicates and rolling back partial imports on failure. Otherwise accept the byte or inspection count. No record. |
 //! | Sink::copy | Secure straight RGBA8 bytes, fence a shared output, or record inspection timing. No record. |
 //! | Sink::publish | Queue Picture and retain Release, or queue Inspection and release synchronously. On picture pressure return the unpublished lease and fail delivery. |
 //! | Sink::unbind | Drop imports and pending copy and close the generation. No Parked. |
 //! | Reports::ready | Send Ready after any prior Ended. |
+//! | Reports::source_failed | Send SourceFailed for a D3D11VA failure with other credits still live. |
 //! | Reports::progress | Send Progress at the launch cadence. Skip a full snapshot queue. |
 //! | Reports::refused | Send Invalid for an invalid stage or grant, otherwise Refused. |
 //! | Reports::ended | Return any fixed reservation with Retired, then send Ended with the frozen first cause and secondary diagnoses. |
@@ -73,8 +74,8 @@ pub struct Launch {
     /// A viewer consumes bytes asynchronously. Inspection consumes metadata synchronously.
     pub mode: w::Mode,
     /// The only route allowed for this launch.
-    pub transport: w::Transport,
-    /// Pinned consumer process for shared transport. Use the launch parent
+    pub delivery: w::Delivery,
+    /// Pinned consumer process for shared delivery. Use the launch parent
     /// in the worker binary or the current process for an embedded consumer.
     #[cfg(windows)]
     pub owner: Option<weftcut_d3d::HandleOwner>,
@@ -95,16 +96,16 @@ impl Launch {
     /// The application's conversation must use this same worker offer.
     pub fn offer(&self) -> w::Hello {
         w::Hello {
-            major: w::Version::V1.major,
-            minor: w::Version::V1.minor,
+            major: w::Version::V2.major,
+            minor: w::Version::V2.minor,
             mode: self.mode.clone(),
-            transports: match self.transport {
-                w::Transport::Planes => vec![w::Transport::Planes],
+            deliveries: match self.delivery {
+                w::Delivery::Bytes => vec![w::Delivery::Bytes],
                 #[cfg(windows)]
-                w::Transport::SharedD3d11 if self.owner.is_some() => {
-                    vec![w::Transport::SharedD3d11]
+                w::Delivery::SharedD3d11 if self.owner.is_some() => {
+                    vec![w::Delivery::SharedD3d11]
                 }
-                w::Transport::SharedD3d11 => vec![],
+                w::Delivery::SharedD3d11 => vec![],
             },
             features: vec![],
             limits: self.limits,

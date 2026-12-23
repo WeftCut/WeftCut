@@ -197,12 +197,7 @@ fn preflight_checks_each_source_colour_field_independently() {
         let frame = FrameDesc { color, ..d };
         assert_eq!(frame.validate(), Ok(()));
         assert_eq!(
-            plan::input(
-                source,
-                Transport::Planes,
-                InputRequirements::Planes(frame),
-                false
-            ),
+            plan::input(source, InputRequirements::Planes(frame), false),
             Err(EndReason::Refused(Refusal::Descriptor)),
             "{color:?}"
         );

@@ -20,7 +20,6 @@ type Attempt = {
 }
 
 type Process = {
-  transport: Prepared['transport']
   worker?: Worker
   owner: Attempt
 }
@@ -98,7 +97,7 @@ class View {
     this.begin(projection, ++this.revision)
   }
 
-  private begin(projection: Projection, revision: bigint) {
+  private begin(projection: Projection, revision: bigint, retry?: Prepared) {
     this.desired?.abort.abort()
     const attempt: Attempt = { projection, revision, abort: new AbortController() }
     this.desired = attempt
@@ -108,7 +107,8 @@ class View {
     }
     this.host.event({ kind: 'preparing', view: this.view, revision })
     if (attempt.abort.signal.aborted) return
-    void this.preparation.prepare(projection, attempt.abort.signal).then(prepared => {
+    const pending = retry ? Promise.resolve(retry) : this.preparation.prepare(projection, attempt.abort.signal)
+    void pending.then(prepared => {
       this.reconcile()
       if (!this.current(attempt)) return
       attempt.prepared = prepared
@@ -124,13 +124,13 @@ class View {
   }
 
   private stage(attempt: Attempt, prepared: Prepared) {
-    const { transport, project, paths } = prepared
-    if (this.process?.transport !== transport) this.retire()
+    const { project, paths } = prepared
+    const { delivery } = this.host
     if (!this.current(attempt)) return
     if (!this.process) {
-      const process: Process = { transport, owner: attempt }
+      const process: Process = { owner: attempt }
       this.process = process
-      const worker = this.host.launch({ mode: this.host.mode, transport }, e => this.receive(process, e))
+      const worker = this.host.launch({ mode: this.host.mode, delivery }, e => this.receive(process, e))
       if (this.process !== process) {
         worker.shutdown('retired')
         return
@@ -143,7 +143,7 @@ class View {
     const { view } = this
     const { revision } = attempt
     const accepted = process.worker!.stage({
-      view, revision, project, paths, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || transport === 'shared-d3d11',
+      view, revision, project, paths, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || delivery === 'shared-d3d11',
     }, () => {
       process.owner = attempt
       if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision })
@@ -215,15 +215,21 @@ class View {
       case 'Invalid':
         this.fail(attempt, e)
         break
-      case 'Refused': case 'Ended': {
+      case 'SourceFailed': case 'Refused': case 'Ended': {
+        const sourceFailed = (source: Body<'SourceFailed'>['source']) => {
+          const retry = prepared.retry(source)
+          if (retry) this.begin(attempt.projection, revision, retry)
+          else this.fail(attempt, e.kind === 'SourceFailed' ? Error(source.message) : e)
+        }
+        if (e.kind === 'SourceFailed') return sourceFailed(e.body.source)
+        if (e.kind === 'Ended' && e.body.reason === 'replaced') return
         const { reason } = e.body
         attempt.abort.abort()
         if (e.kind === 'Refused' && e.body.previousSceneUsable) process.worker?.park()
+        if (typeof reason === 'object' && 'source' in reason) return sourceFailed(reason.source)
         if (typeof reason === 'object' && 'admissionDenied' in reason) {
           attempt.denied = true
           this.host.event({ kind: 'denied', view, revision, reason, planDenial: e.planDenial })
-        } else if (typeof reason === 'object' && 'source' in reason && prepared.ban(reason.source)) {
-          this.begin(attempt.projection, revision)
         } else if (e.kind === 'Refused' || (typeof reason === 'object' && 'refused' in reason)) {
           this.host.event({ kind: 'refused', view, revision, reason })
         } else this.fail(attempt, e)

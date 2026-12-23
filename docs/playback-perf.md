@@ -91,9 +91,10 @@ a requested count invalidates the cell.
 Run a separate software engine cell with `WEFTCUT_FORCE_HW_LANE=software`
 and its own tag. Unset that variable for automatic hardware resolution.
 If a forced lane differs from any planned lane the cell is unavailable.
-Compare rows by actual transport and planned lanes. In particular Windows
-copy currently stages `sw` because D3D11VA requires shared delivery. A
-shared versus copy comparison there also changes decode.
+Compare rows by delivery and planned lanes. On Windows, use `--route engine`
+with `WEFTCUT_FORCE_HW_LANE=software` and compare with `--route engine-copy`
+to measure shared textures against bytes with the same software lanes.
+The copy route always forces software.
 
 ## What a cell is
 
@@ -109,7 +110,7 @@ codec-confounded:
 | ffmpeg software | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=software` | `sourceKind` `sw` |
 | WebCodecs | `webcodecs` | — | `sourceKind` `webcodecs` |
 | engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows, `copy` elsewhere | submitted picture, serving plan and ownership checks below |
-| engine-copy | `auto` | `WEFTCUT_NATIVE_VIDEO=copy` on all platforms | same checks, planes delivery |
+| engine-copy | `auto` | `WEFTCUT_NATIVE_VIDEO=copy` and `WEFTCUT_FORCE_HW_LANE=software` | byte delivery and every lane `sw` |
 
 The hardware lane is `d3d11va` on Windows, `videotoolbox` on macOS, and on
 Linux `nvdec` when an NVIDIA device exists, else `vaapi`. Main keeps `software`
@@ -119,8 +120,8 @@ each staged source. The engine waits up to 120 s for ownership with a
 current, submitted picture and a serving plan covering every placed layer.
 Failure to settle is `unavailable`. The sweep shows the last attempt's
 reason and denial detail, or the observed screen when the attempt has
-no terminal event. `routeProof` records the worker, scope, actual transport
-(`shared-d3d11` or `planes`), and each planned clip's layer, index and lane
+no terminal event. `routeProof` records the worker, scope, `delivery`
+(`shared-d3d11` or `bytes`), and each planned clip's layer, index and lane
 (`sw`, `d3d11va`, `videotoolbox`, `nvdec` or `vaapi`). A plan describes
 the worker's choice even if a decoder never opens.
 
@@ -365,7 +366,7 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
 
 An E2E Viewer cell reads main's playback journal and
 `__weftcutTest.nativeVideoStages()` after the window. The table compares
-planes and shared delivery. `engineStats.copyPath.byStage` gives sample
+byte and shared delivery. `engineStats.copyPath.byStage` gives sample
 count and nearest-rank p50, p95 and maximum in milliseconds. A blank
 column (`null` in JSON) has no complete interval. A measured zero counts.
 These diagnostics have no thresholds and do not affect the verdict.
@@ -400,13 +401,13 @@ pipe time and payload size unavailable.
 
 | Stage | Interval |
 |---|---|
-| readback | Worker `Sink::copy` from start to completion, converted from microseconds. Includes straight-alpha conversion on planes or the slot write on shared delivery. |
+| readback | Worker `Sink::copy` from start to completion, converted from microseconds. Includes straight-alpha conversion on byte delivery or the slot write on shared delivery. |
 | pipe | Planes only. Entry to [Reader.push](../apps/desktop/src/main/playback/wire/reader.ts) for the chunk containing the first prefix byte through the final write into the loan. Includes framing, any intervening callbacks and waits between chunks. |
 | main | Main receives the complete worker publication through return from WebContents.send. Includes the document checks and any wait for an IPC place. |
 | send | Synchronous part of main spent in page.send, including structured cloning. |
 | transit | Send return to entry in the preload receiver. |
 | queue | Receipt to the start of input preparation. Previous conversions and the wait for a page port receipt can hold up this queue. |
-| imageData / getVideoFrame | Form the clamped view and ImageData on planes, or obtain the temporary VideoFrame on shared delivery. |
+| imageData / getVideoFrame | Form the clamped view and ImageData on byte delivery, or obtain the temporary VideoFrame on shared delivery. |
 | bitmap | Call createImageBitmap through resolution, including the continuation delay. |
 | release | Conversion completion to the port send, including sending the byte acknowledgement or closing the frame and releasing the import. |
 | handoff | Port postMessage to page arrival, before selection. |
@@ -504,7 +505,7 @@ selects a stale frame and so reads as zero drops.
   E2E driver's `WEFTCUT_E2E_GL` switches and raise `--quiet-cpu`. The report
   records both, and its numbers describe the software rasteriser.
 - For engine admission compare the denial and budget snapshots with the
-  [governor's decoder credits by transport](../apps/desktop/src/main/playback/governor/README.md#decoder-credits).
+  [governor's decoder credits by source kind](../apps/desktop/src/main/playback/governor/README.md#decoder-credits).
   For Pixi shared textures read `window.api.previewGpu.budget()`.
   Main's reservation stays authoritative.
 

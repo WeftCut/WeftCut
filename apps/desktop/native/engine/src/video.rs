@@ -41,6 +41,20 @@ fn hardware(kind: DeviceType) -> bool {
     )
 }
 
+#[cfg(windows)]
+pub(crate) fn preflight_inputs(
+    slots: &[SlotDemand],
+    device: DeviceType,
+    bridge: impl FnOnce() -> Result<()>,
+) -> std::result::Result<(), EndReason> {
+    if slots.iter().any(|s| s.source_kind == SourceKind::D3d11)
+        && (!hardware(device) || bridge().is_err())
+    {
+        return Err(EndReason::Refused(Refusal::Transport));
+    }
+    Ok(())
+}
+
 // Every scene on this device can switch between both outputs and all plane
 // layouts. Require the kept compositor's complete texture contract once.
 fn supports_compositor(adapter: &wgpu::Adapter) -> bool {
@@ -180,7 +194,7 @@ impl Graphics {
             },
         )
     }
-    pub fn preflight(&self, stage: &Stage) -> std::result::Result<(), EndReason> {
+    pub fn preflight(&self, stage: &Stage, plan: &Plan) -> std::result::Result<(), EndReason> {
         self.check()?;
         if stage.adapter == AdapterPolicy::RequireHardware
             && !hardware(self.device.adapter_info().device_type)
@@ -219,14 +233,12 @@ impl Graphics {
         if bytes > limits.max_buffer_size || isize::try_from(bytes).is_err() {
             return Err(StageError::Extent.into());
         }
+        #[cfg(not(windows))]
+        let _ = plan;
         #[cfg(windows)]
-        if stage.transport == Transport::SharedD3d11 {
-            if !hardware(self.device.adapter_info().device_type) {
-                return Err(EndReason::Refused(Refusal::Transport));
-            }
-            self.shared_bridge()
-                .map_err(|_| EndReason::Refused(Refusal::Transport))?;
-        }
+        preflight_inputs(&plan.slots, self.device.adapter_info().device_type, || {
+            self.shared_bridge().map(|_| ())
+        })?;
         Ok(())
     }
     #[cfg(windows)]

@@ -110,7 +110,7 @@ function convert(field: Field, value: unknown, path: string, writing: boolean): 
 }
 
 export const prefixSize = 24
-export const version = { major: 1, minor: 0 } as const
+export const version = { major: 2, minor: 0 } as const
 
 export interface Prefix<K extends Kind = Kind> {
   kind: K
@@ -152,7 +152,7 @@ function envelope(kind: Kind): Record<string, Field> {
 }
 
 function validate(kind: Kind, body: Record<string, unknown>, bytes: bigint) {
-  if (kind === 'Picture' && (body.payloadKind === 'bytes') !== (bytes > 0n)) throw new WireError('payload', 'payloadKind')
+  if (kind === 'Picture' && (body.delivery === 'bytes') !== (bytes > 0n)) throw new WireError('payload', 'delivery')
   if (kind === 'Hello' || kind === 'HelloAck') {
     if (body.major !== version.major) throw new WireError('version', 'major')
     if (body.minor !== version.minor) throw new WireError('version', 'minor')

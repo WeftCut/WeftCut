@@ -7,7 +7,7 @@ use weftcut_d3d::{
 
 pub fn config(mode: Mode) -> worker::Launch {
     let mut config = launch(mode);
-    config.transport = Transport::SharedD3d11;
+    config.delivery = Delivery::SharedD3d11;
     config.owner = Some(HandleOwner::current().unwrap());
     config.limits.max_payload_bytes = U(0);
     config.allowance.picture_bytes = 0;
@@ -18,7 +18,7 @@ pub fn config(mode: Mode) -> worker::Launch {
 // leave identity geometry and opaque coverage for the SDR comparison.
 pub fn video(command: u64) -> Stage {
     let mut s = Stage {
-        transport: Transport::SharedD3d11,
+        delivery: Delivery::SharedD3d11,
         require_hardware: true,
         ..stage(command, 1)
     };
@@ -37,7 +37,7 @@ impl App {
         self.send(s);
         match self.next_of(&[Kind::Planned, Kind::Refused]).message {
             Message::Planned(p) => {
-                assert_eq!(p.transport, Transport::SharedD3d11);
+                assert_eq!(p.delivery, Delivery::SharedD3d11);
                 assert!(p.adapter_luid.is_some());
                 Some(p)
             }
@@ -54,7 +54,7 @@ impl App {
         let mut grant = self.grant(p);
         let luid = p.adapter_luid.clone().unwrap();
         let pool = Pool::new(&luid, (p.width, p.height), count);
-        grant.outputs = Outputs::Shared {
+        grant.outputs = Outputs::SharedD3d11 {
             output_set: U(p.command.0 + 100),
             width: p.width,
             height: p.height,
@@ -73,8 +73,8 @@ impl App {
             unreachable!()
         };
         assert_eq!(
-            (r.transport, r.scope, r.plan),
-            (Transport::SharedD3d11, p.scope, p.plan)
+            (r.delivery, r.scope, r.plan),
+            (Delivery::SharedD3d11, p.scope, p.plan)
         );
         *r
     }
@@ -97,7 +97,7 @@ impl App {
         let Message::Picture(p) = r.message else {
             unreachable!()
         };
-        assert_eq!(p.payload_kind, Payload::Shared);
+        assert_eq!(p.delivery, Delivery::SharedD3d11);
         p
     }
 }

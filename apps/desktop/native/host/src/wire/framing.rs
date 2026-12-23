@@ -22,8 +22,8 @@ pub struct Version {
     pub minor: u16,
 }
 impl Version {
-    /// Initial private wire.
-    pub const V1: Self = Self { major: 1, minor: 0 };
+    /// Current private wire.
+    pub const V2: Self = Self { major: 2, minor: 0 };
 }
 
 /// Record failure. A clean boundary EOF is returned separately.
@@ -93,7 +93,7 @@ impl Prefix {
         limits: Limits,
         admitted: Option<u64>,
     ) -> Result<Self, Violation> {
-        if version.major != Version::V1.major {
+        if version.major != Version::V2.major {
             return Err(Violation::Version);
         }
         let header = u32::try_from(header_len).map_err(|_| Violation::Limit)?;

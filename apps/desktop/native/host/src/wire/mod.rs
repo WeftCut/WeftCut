@@ -4,10 +4,10 @@
 macro_rules! table {
     ($emit:ident) => {
         $emit! {
-            1 Main Hello "First. major,minor:u16 offered version, mode:Mode, transports:Transport[] in preference order, features:string[] mandatory names, limits:Limits are launch policy."
-                { major: u16, minor: u16, mode: Mode, transports: Vec<Transport>, features: Vec<String>, limits: Limits };
-            3 Main Stage "Parked or serving without a pending graph change. command:U host intent, view,revision:U host scope, project:object and paths:string map feed project::describe and its resolver. Stage supplies transport:Transport, output:Format, requireHardware:bool (AdapterPolicy), policy:Policy."
-                { command: U, view: U, revision: U, project: serde_json::Map<String, serde_json::Value>, paths: std::collections::BTreeMap<String, String>, transport: Transport, output: Format, require_hardware: bool, policy: Policy };
+            1 Main Hello "First. major,minor:u16 offered version, mode:Mode, deliveries:Delivery[] in preference order, features:string[] mandatory names, limits:Limits are launch policy."
+                { major: u16, minor: u16, mode: Mode, deliveries: Vec<Delivery>, features: Vec<String>, limits: Limits };
+            3 Main Stage "Parked or serving without a pending graph change. command:U host intent, view,revision:U host scope, project:object and paths:string map feed project::describe and its resolver. Stage supplies delivery:Delivery, output:Format, requireHardware:bool (AdapterPolicy), policy:Policy."
+                { command: U, view: U, revision: U, project: serde_json::Map<String, serde_json::Value>, paths: std::collections::BTreeMap<String, String>, delivery: Delivery, output: Format, require_hardware: bool, policy: Policy };
             4 Main Grant "Once per live Planned. scope:S, command:U and request:U echo Planned. Grant supplies plan:U, decoderThreads,maxActiveDecoders:u32, allowSpare:bool, retainedCredits:U[] (retained), outputs:Outputs (binding). Shared outputs require the non-null adapterLuid from Planned. fixedReservation:U is the host charge ID."
                 { scope: Scope, command: U, request: U, plan: U, decoder_threads: u32, max_active_decoders: u32, allow_spare: bool, retained_credits: Vec<U>, fixed_reservation: U, outputs: Outputs };
             5 Main DenyPlan "Instead of Grant. scope:S, command,plan,request:U echo Planned. reason:Denial for Reply::deny, detail:string from main."
@@ -25,20 +25,20 @@ macro_rules! table {
             11 Main Shutdown "Any negotiated state. command:U and reason:string from main accompany Control::shutdown."
                 { command: U, reason: String };
 
-            101 Worker HelloAck "Only after Hello. major,minor:u16, mode:Mode, transport:Transport, features:string[], limits:Limits are negotiation results."
-                { major: u16, minor: u16, mode: Mode, transport: Transport, features: Vec<String>, limits: Limits };
-            103 Worker Planned "One quote per Stage. scope:S, command:U from Stage, request:U from Reply::id. Plan supplies plan:U (id), width,height:u32 (size), output:Format, slots:Slot[], retained:Retained[], sceneBytes,targetBytes,candidatePeakBytes,outputBytes,readbackBytes,spareBytes,codedPixels:U, preparationPossible:bool. Plan also supplies rate:Rate and durationUs:I (grid), clips:Clip[], adapterLuid:string? (eight lowercase hex digits per half, high:low, null if unavailable). transport:Transport and requireHardware:bool echo Stage."
-                { scope: Scope, command: U, request: U, plan: U, width: u32, height: u32, rate: Rate, duration_us: I, adapter_luid: Option<String>, output: Format, transport: Transport, slots: Vec<Slot>, clips: Vec<Clip>, retained: Vec<Retained>, scene_bytes: U, target_bytes: U, candidate_peak_bytes: U, output_bytes: U, readback_bytes: U, spare_bytes: U, coded_pixels: U, preparation_possible: bool, require_hardware: bool };
+            101 Worker HelloAck "Only after Hello. major,minor:u16, mode:Mode, delivery:Delivery, features:string[], limits:Limits are negotiation results."
+                { major: u16, minor: u16, mode: Mode, delivery: Delivery, features: Vec<String>, limits: Limits };
+            103 Worker Planned "One quote per Stage. scope:S, command:U from Stage, request:U from Reply::id. Plan supplies plan:U (id), width,height:u32 (size), output:Format, slots:Slot[], retained:Retained[], sceneBytes,targetBytes,candidatePeakBytes,outputBytes,readbackBytes,spareBytes,codedPixels:U, preparationPossible:bool. Plan also supplies rate:Rate and durationUs:I (grid), clips:Clip[], adapterLuid:string? (eight lowercase hex digits per half, high:low, null if unavailable). delivery:Delivery and requireHardware:bool echo Stage."
+                { scope: Scope, command: U, request: U, plan: U, width: u32, height: u32, rate: Rate, duration_us: I, adapter_luid: Option<String>, output: Format, delivery: Delivery, slots: Vec<Slot>, clips: Vec<Clip>, retained: Vec<Retained>, scene_bytes: U, target_bytes: U, candidate_peak_bytes: U, output_bytes: U, readback_bytes: U, spare_bytes: U, coded_pixels: U, preparation_possible: bool, require_hardware: bool };
             104 Worker Capacity "While serving. scope:S, request:U (CapacityDemand::id), plan:U, spare:bool and slots:Slot[] from CapacityDemand."
                 { scope: Scope, request: U, plan: U, spare: bool, slots: Vec<Slot> };
             105 Worker Withdrawn "Before settlement, even after acknowledging the answer. Voids any provisional grant. scope:S, request:U from Governor::withdrawn, kind:Question from the reply owner."
                 { scope: Scope, request: U, kind: Question };
             106 Worker Retired "After destruction. scope:S, credits:U[] from Governor::retired, fixedReservations:U[] from binding retirement. One retirement per credit by its final holder."
                 { scope: Scope, credits: Vec<U>, fixed_reservations: Vec<U> };
-            107 Worker Ready "After grant, bind and previous retirement. scope:S and outputSet:U from ReadyInfo. command,plan:U, outputCount:u16, decoderThreads:u32 and transport:Transport from stage and grant."
-                { scope: Scope, command: U, plan: U, output_set: U, output_count: u16, decoder_threads: u32, transport: Transport };
-            108 Worker Picture "Serving viewer only. scope:S, publication:Publication and selections:Selection[] from PublicationInfo. timing:Timing from sink clock, observation:Sample? from ingress, payloadKind:Payload from binding. Bytes carries exactly one admitted straight RGBA8 buffer. Shared carries no bytes."
-                { scope: Scope, publication: Publication, selections: Vec<Selection>, timing: Timing, observation: Option<Sample>, payload_kind: Payload };
+            107 Worker Ready "After grant, bind and previous retirement. scope:S and outputSet:U from ReadyInfo. command,plan:U, outputCount:u16, decoderThreads:u32 and delivery:Delivery from stage and grant."
+                { scope: Scope, command: U, plan: U, output_set: U, output_count: u16, decoder_threads: u32, delivery: Delivery };
+            108 Worker Picture "Serving viewer only. scope:S, publication:Publication and selections:Selection[] from PublicationInfo. timing:Timing from sink clock, observation:Sample? from ingress, delivery:Delivery from binding. Bytes carries exactly one admitted straight RGBA8 buffer. Shared carries no bytes."
+                { scope: Scope, publication: Publication, selections: Vec<Selection>, timing: Timing, observation: Option<Sample>, delivery: Delivery };
             109 Worker Inspection "Serving inspection only. scope:S, publication:Publication and selections:Selection[] from PublicationInfo, timing:Timing from sink clock, observation:Sample? from ingress."
                 { scope: Scope, publication: Publication, selections: Vec<Selection>, timing: Timing, observation: Option<Sample> };
             110 Worker Progress "While serving. scope:S and counters:Counters from SessionReport. reportSequence,atUs:U from reporter and engine clock, lastObservation:Sample? from ingress, lastPublication:Publication? from sink."
@@ -53,6 +53,8 @@ macro_rules! table {
                 { command: U, scope: Scope, retired_output_set: Option<U> };
             115 Either ProtocolError "One terminal diagnosis by the detecting endpoint after negotiation. offendingSerial:U?, kind:Violation, message:string and scope:S? from protocol diagnostics."
                 { offending_serial: Option<U>, kind: Violation, message: String, scope: Option<Scope> };
+            117 Worker SourceFailed "Serving scope:S suspended for replacement or park. source:SourceFailure identifies the failed input."
+                { scope: Scope, source: SourceFailure };
             116 Worker Bye "After shutdown, retirement and automatic Parked receipts. command:U, reason:string echo Shutdown. lastSession:U?, fatal:Reason?, reportingFailed:bool from LoopExit."
                 { command: U, reason: String, last_session: Option<U>, fatal: Option<Reason>, reporting_failed: bool };
         }
@@ -70,7 +72,7 @@ macro_rules! endpoint {
 
 macro_rules! kinds {
     ($($number:literal $from:ident $kind:ident $doc:literal $fields:tt;)*) => {
-        /// Protocol 1.0 message table. Numbers 2 and 102 are unassigned.
+        /// Protocol 2.0 message table. Numbers 2 and 102 are unassigned.
         /// Either permits Main (application) or Worker. Only Picture can carry bytes.
         /// Header members are required, including nullable (?) members. U and I
         /// denote unsigned and signed 64-bit decimal strings. S means Scope.
@@ -186,7 +188,7 @@ pub enum Violation {
     /// Different sink modes.
     Mode,
     /// Incompatible routes.
-    Transport,
+    Delivery,
     /// Unexpected or incorrect handshake.
     Handshake,
     /// Wrong process identity.
@@ -220,9 +222,9 @@ impl Serial {
 
 /// Choose the first main preference supported by the worker. Main's
 /// features are mandatory, the worker lists all supported names. For
-/// unextended 1.0 both lists are empty. Version and limits use minima.
+/// unextended 2.0 both lists are empty. Version and limits use minima.
 pub fn negotiate(main: &Hello, worker: &Hello) -> Result<HelloAck, Violation> {
-    if main.major != worker.major || main.major != Version::V1.major {
+    if main.major != worker.major || main.major != Version::V2.major {
         return Err(Violation::Version);
     }
     if main.mode != worker.mode {
@@ -231,17 +233,17 @@ pub fn negotiate(main: &Hello, worker: &Hello) -> Result<HelloAck, Violation> {
     if main.features.iter().any(|f| !worker.features.contains(f)) {
         return Err(Violation::Feature);
     }
-    let transport = main
-        .transports
+    let delivery = main
+        .deliveries
         .iter()
-        .find(|t| worker.transports.contains(t))
+        .find(|t| worker.deliveries.contains(t))
         .copied()
-        .ok_or(Violation::Transport)?;
+        .ok_or(Violation::Delivery)?;
     Ok(HelloAck {
         major: main.major,
         minor: main.minor.min(worker.minor),
         mode: main.mode.clone(),
-        transport,
+        delivery,
         features: main.features.clone(),
         limits: Limits {
             max_header_bytes: main

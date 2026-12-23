@@ -112,7 +112,7 @@ impl e::Sink for Sink<'_> {
             return Err(unbound());
         }
         #[cfg(windows)]
-        if self.desk.config.transport == w::Transport::SharedD3d11
+        if self.desk.config.delivery == w::Delivery::SharedD3d11
             && self.desk.config.mode == w::Mode::Viewer
         {
             use std::os::windows::io::AsHandle;
@@ -158,7 +158,7 @@ impl e::Sink for Sink<'_> {
         }
         let bytes = match self.desk.config.mode {
             #[cfg(windows)]
-            w::Mode::Viewer if self.desk.config.transport == w::Transport::SharedD3d11 => {
+            w::Mode::Viewer if self.desk.config.delivery == w::Delivery::SharedD3d11 => {
                 let slot = self
                     .shared
                     .get(usize::from(output.index))
@@ -239,10 +239,7 @@ impl e::Sink for Sink<'_> {
                         selections,
                         timing,
                         observation,
-                        payload_kind: match self.desk.config.transport {
-                            w::Transport::Planes => w::Payload::Bytes,
-                            w::Transport::SharedD3d11 => w::Payload::Shared,
-                        },
+                        delivery: self.desk.config.delivery,
                     }
                     .into(),
                     copy.bytes,

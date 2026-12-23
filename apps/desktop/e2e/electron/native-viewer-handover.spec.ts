@@ -147,7 +147,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     await waitForProject(page, projectId, timeout)
     await waitForEngine(page, timeout)
     const engine = await engineBudget(app)
-    expect((await screen()).picture?.transport).toBe(shared ? 'shared-d3d11' : 'planes')
+    expect((await screen()).picture?.delivery).toBe(shared ? 'shared-d3d11' : 'bytes')
     const decoder = Math.ceil(pixiShared ? previewDecoderMiB(width * height, 'shared')
       : await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
     const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: 'brightness' })

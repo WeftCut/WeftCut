@@ -18,6 +18,18 @@ test('Rust frames round trip byte for byte outside the opaque project', () => {
   }
 })
 
+test('obsolete transport fields and the old protocol major are rejected in both directions', () => {
+  for (const row of corpus) {
+    const fields = JSON.parse(json(row.frame))
+    if (!('delivery' in fields || 'deliveries' in fields)) continue
+    const old = 'delivery' in fields ? 'transport' : 'transports'
+    reject(row, JSON.stringify({ ...fields, [old]: 'planes' }), old)
+    const obsolete = Buffer.from(row.frame)
+    obsolete.writeUInt16LE(1, 4)
+    expect(() => decode(row.from, obsolete, limits)).toThrowError(expect.objectContaining({ violation: 'version' }))
+  }
+})
+
 test('project order and number spellings belong to the application', () => {
   const bytes = frame('stage.empty')
   const stage = decode('main', withJson(bytes, json(bytes).replace('"project":{}', '"project":{"z":1.0,"a":1e0}')), limits)
@@ -100,7 +112,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":1', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":2', '"major":' + raw), 'major')
   }
 })
 
@@ -127,7 +139,7 @@ test('both sides enforce the picture payload kind and exact frame extent', () =>
     () => encode('worker', shared.header, limits, payload),
     () => decode('worker', bytes.subarray(0, -1), limits),
     () => decode('worker', Buffer.concat([bytes, bytes]), limits),
-    () => decode('worker', withJson(bytes, json(bytes).replace('"bytes"', '"shared"')), limits),
+    () => decode('worker', withJson(bytes, json(bytes).replace('"bytes"', '"shared-d3d11"')), limits),
   ]) expect(invalid).toThrowError(expect.objectContaining({ violation: 'payload' }))
 })
 
@@ -142,10 +154,10 @@ test.each(['major', 'minor'] as const)('handshake body %s must match the valid p
   for (const { from, frame } of corpus) {
     const { header } = decode(from, frame, limits)
     if (header.kind !== 'Hello' && header.kind !== 'HelloAck') continue
-    const body = json(frame).replace(`"${key}":${header.body[key]}`, `"${key}":2`)
+    const body = json(frame).replace(`"${key}":${header.body[key]}`, `"${key}":1`)
     const mismatch = expect.objectContaining({ violation: 'version', path: key })
     expect(() => decode(from, withJson(frame, body), limits)).toThrowError(mismatch)
-    header.body[key] = 2
+    header.body[key] = 1
     expect(() => encode(from, header, limits)).toThrowError(mismatch)
   }
 })

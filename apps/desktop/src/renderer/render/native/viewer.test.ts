@@ -4,7 +4,7 @@ import { createViewer, receivePictures } from './viewer'
 
 const scope = { view: '1', revision: '1', epoch: '1' }
 function picture(position: number): PictureIdentity {
-  return { ...scope, positionUs: String(position), id: String(position), transport: 'planes', width: 1, height: 1 }
+  return { ...scope, positionUs: String(position), id: String(position), delivery: 'bytes', width: 1, height: 1 }
 }
 
 test('the summary uses composition frame distances and counts only never-selected discards', () => {

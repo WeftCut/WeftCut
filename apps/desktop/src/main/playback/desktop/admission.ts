@@ -13,7 +13,7 @@ const owners = new WeakMap<object, Owner>()
 // returns by identity before coalescing, so an unrelated return in the
 // same turn still wakes the view. A new plan can use the old scene's loans.
 export function admission(
-  { preview, buffers, resources }: Desktop['budgets'], transport: Launch['transport'], notify: (cause: Wake) => void,
+  { preview, buffers, resources }: Desktop['budgets'], delivery: Launch['delivery'], notify: (cause: Wake) => void,
   outputs: OutputProvider = inspectionOutputs, luid?: string | null,
   credits?: DecoderCredits,
 ) {
@@ -31,7 +31,7 @@ export function admission(
   }
 
   const governor = createDesktopGovernor({
-    resources, transport, outputs, preview, buffers, wakes,
+    resources, delivery, outputs, preview, buffers, wakes,
     policy: () => outputs.kind === 'inspection' ? inspection.governor
       : { ...inspection.governor, outputCount: viewer.outputCount },
     track(held) {
@@ -67,7 +67,7 @@ export function admission(
       if (!('reason' in answer)) return answer
       denial = answer
       awaiting = true
-      if (outputs.kind === 'shared') {
+      if (outputs.kind === 'shared-d3d11') {
         return { ...answer, detail: `${answer.detail} workerLuid=${quote.adapterLuid} poolLuid=${luid ?? null}` }
       }
       return answer

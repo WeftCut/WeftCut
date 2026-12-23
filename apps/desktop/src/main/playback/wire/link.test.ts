@@ -4,7 +4,7 @@ import { conversation, frame, launch, limits, outsideProject } from './testing/c
 import { Link, type Launch } from './link'
 import { kinds, type Body, type Intent, type Message, type Violation } from './model'
 
-const ack = frame('helloAck.planes')
+const ack = frame('helloAck.bytes')
 const shutdown = { kind: 'Shutdown', body: { command: 81n, reason: 'complete' } } as const
 const fault = { kind: 'Fault', body: { kind: 'host', origin: 'main', message: 'test', scope: null } } as const
 
@@ -290,40 +290,40 @@ test.each(['record', 'picture'])('link contains a thrown %s callback and closes 
   }
 })
 
-const transports = kinds.HelloAck[2].transport.units
+const deliveries = kinds.HelloAck[2].delivery.units
 const examples = {
-  planes: { stage: 'stage.first', planned: 'planned.first', grant: 'grant.bytes.full', picture: 'picture.bytes' },
+  bytes: { stage: 'stage.first', planned: 'planned.first', grant: 'grant.bytes.full', picture: 'picture.bytes' },
   'shared-d3d11': { stage: 'stage.nested', planned: 'planned.full', grant: 'grant.shared.full', picture: 'picture.shared' },
-} satisfies Record<Launch['transport'], Record<'stage' | 'planned' | 'grant' | 'picture', string>>
+} satisfies Record<Launch['delivery'], Record<'stage' | 'planned' | 'grant' | 'picture', string>>
 
 function agreement(settings: Launch, changes: Partial<Body<'HelloAck'>> = {}) {
   const { header } = decode('worker', ack, limits)
   if (header.kind !== 'HelloAck') throw new Error('Missing agreement')
-  const { mode, transport, limits: ceilings } = settings
-  return encode('worker', { ...header, body: { ...header.body, mode, transport, limits: ceilings, ...changes } }, ceilings)
+  const { mode, delivery, limits: ceilings } = settings
+  return encode('worker', { ...header, body: { ...header.body, mode, delivery, limits: ceilings, ...changes } }, ceilings)
 }
 
-describe.each(transports)('%s launch', transport => {
-  const settings = { ...launch, transport }
-  const example = examples[transport]
-  const others = transports.filter(t => t !== transport)
+describe.each(deliveries)('%s launch', delivery => {
+  const settings = { ...launch, delivery }
+  const example = examples[delivery]
+  const others = deliveries.filter(t => t !== delivery)
 
   test('only the exact launch agreement opens the link', () => {
     const mismatches: Partial<Body<'HelloAck'>>[] = [
       { features: ['x'] }, { mode: 'inspection' }, { limits: { ...limits, maxPayloadBytes: 1n } },
       { limits: { ...limits, maxHeaderBytes: limits.maxHeaderBytes - 1 } },
-      ...others.map(transport => ({ transport })),
+      ...others.map(delivery => ({ delivery })),
     ]
     for (const mismatch of mismatches) {
       const { link, record, fault } = session(settings)
       link.push(agreement(settings, mismatch))
       expect(record).not.toHaveBeenCalled()
       expect(fault).toHaveBeenCalledWith(expect.any(WireError), undefined)
-      if (mismatch.transport) expect(link.error).toMatchObject({ violation: 'transport', path: 'transport' })
+      if (mismatch.delivery) expect(link.error).toMatchObject({ violation: 'delivery', path: 'delivery' })
     }
   })
 
-  test('inspection accepts the launched transport', () => {
+  test('inspection accepts the launched delivery', () => {
     const inspection: Launch = { ...settings, mode: 'inspection' }
     const { link, record, fault } = session(inspection)
     link.push(agreement(inspection))
@@ -334,7 +334,7 @@ describe.each(transports)('%s launch', transport => {
 
   test('the scripted worker preserves serials, seen and picture ownership', () => {
     expect(example).toBeDefined()
-    const ceilings = transport === 'planes' ? limits : { ...limits, maxPayloadBytes: 0n }
+    const ceilings = delivery === 'bytes' ? limits : { ...limits, maxPayloadBytes: 0n }
     const picture = vi.fn(() => null)
     const received: unknown[] = []
     const link = new Link({ ...settings, limits: ceilings }, {
@@ -349,10 +349,10 @@ describe.each(transports)('%s launch', transport => {
       fault: vi.fn(),
     })
     expect(decode('main', take(link), ceilings).header).toMatchObject({
-      kind: 'Hello', body: { transports: [transport], limits: ceilings, features: [] },
+      kind: 'Hello', body: { deliveries: [delivery], limits: ceilings, features: [] },
     })
     link.push(agreement({ ...settings, limits: ceilings }))
-    expect(received.splice(0)).toMatchObject([{ header: { kind: 'HelloAck', body: { transport } } }])
+    expect(received.splice(0)).toMatchObject([{ header: { kind: 'HelloAck', body: { delivery } } }])
 
     function send(name: string, serial: bigint, seen: bigint) {
       const { header } = decode('main', frame(name), limits)
@@ -365,10 +365,10 @@ describe.each(transports)('%s launch', transport => {
     function deliver(name: string, serial: bigint, seen: bigint) {
       const { header, payload } = decode('worker', frame(name), limits)
       if (header.kind === 'HelloAck') throw new Error(name)
-      if (header.kind === 'Ready') header.body.transport = transport
+      if (header.kind === 'Ready') header.body.delivery = delivery
       const expected = { ...header, serial, seen }
       link.push(encode('worker', expected, ceilings, payload))
-      const declined = header.kind === 'Picture' && header.body.payloadKind === 'bytes'
+      const declined = header.kind === 'Picture' && header.body.delivery === 'bytes'
       expect(received.splice(0)).toEqual([{ header: expected, payload: declined ? null : Buffer.alloc(0) }])
     }
 
@@ -378,7 +378,7 @@ describe.each(transports)('%s launch', transport => {
     deliver('ready.bytes', 2n, 2n)
     send('observe.max', 3n, 2n)
     deliver(example.picture, 3n, 3n)
-    expect(picture).toHaveBeenCalledTimes(transport === 'planes' ? 1 : 0)
+    expect(picture).toHaveBeenCalledTimes(delivery === 'bytes' ? 1 : 0)
     expect(stamp(link)).toMatchObject({ kind: 'Release', serial: 4n, seen: 3n })
   })
 
@@ -389,10 +389,10 @@ describe.each(transports)('%s launch', transport => {
       expect(link.terminal).toBeUndefined()
       record.mockClear()
       const intent = stage()
-      intent.body.transport = other
-      expect(() => link.send(intent)).toThrowError(new WireError('transport', 'transport'))
+      intent.body.delivery = other
+      expect(() => link.send(intent)).toThrowError(new WireError('delivery', 'delivery'))
       expect([link.queuedRecords, link.queuedBytes, link.terminal, link.error]).toEqual([0, 0n, undefined, undefined])
-      intent.body.transport = transport
+      intent.body.delivery = delivery
       expect(link.send(intent)).toBe(1n)
       expect(stamp(link)).toMatchObject({ ...intent, serial: 1n, seen: 0n })
       link.push(worker(example.planned, 1n, 1n))
@@ -405,12 +405,12 @@ describe.each(transports)('%s launch', transport => {
       const { link, record } = session(settings)
       const { header, payload } = decode('worker', frame(name), limits)
       if (header.kind === 'HelloAck') throw new Error(name)
-      if (header.kind === 'Ready') header.body.transport = other
+      if (header.kind === 'Ready') header.body.delivery = other
       link.push(agreement(settings))
       expect(link.terminal).toBeUndefined()
       record.mockClear()
       link.push(encode('worker', { ...header, serial: 1n, seen: 0n }, limits, payload))
-      expect(link.error).toMatchObject({ violation: 'transport', path: header.kind === 'Picture' ? 'payloadKind' : 'transport' })
+      expect(link.error).toMatchObject({ violation: 'delivery', path: 'delivery' })
       expect(record).not.toHaveBeenCalled()
     })
   }

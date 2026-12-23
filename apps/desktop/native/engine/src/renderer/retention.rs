@@ -55,6 +55,7 @@ fn stop(workers: &mut Vec<Worker>, c: &mut DecoderCounters, failures: &mut Vec<E
 impl Slot {
     fn cursor(&self) -> Option<&CursorBinding> {
         match &self.state {
+            State::Opening(cursor) | State::Opened(cursor, _) => Some(cursor),
             State::Bound(b) | State::Decoding(b) => Some(&b.cursor),
             _ => None,
         }
@@ -176,37 +177,38 @@ impl Video {
                 }
                 workers.push(slot.worker);
             }
-            let (State::Bound(b) | State::Decoding(b)) =
-                std::mem::replace(&mut slot.state, State::Vacant)
-            else {
-                return Err(INVALID);
+            let (cursor, input) = match std::mem::replace(&mut slot.state, State::Vacant) {
+                State::Bound(b) | State::Decoding(b) => (b.cursor, b.input),
+                State::Opened(cursor, input) => (cursor, input),
+                _ => return Err(INVALID),
             };
             keep.bindings.push(Retained {
                 slot: usize::try_from(proposal.slot).map_err(|_| StageError::Overflow)?,
                 worker: slot.worker,
-                cursor: b.cursor,
-                input: b.input,
+                cursor,
+                input,
             });
         }
         if workers.is_empty() {
             return Ok(keep);
         }
 
-        // A successful Open racing cancellation also left a cursor in the
-        // thread's table, even though it never became eligible for transfer.
+        // A successful Open racing cancellation left a cursor in the
+        // thread's table even if the replacement declined it.
         let mut closing = false;
         for slot in &mut self.slots {
             if !workers.contains(&slot.worker) {
                 continue;
             }
-            let cursor = match std::mem::replace(&mut slot.state, State::Vacant) {
-                State::Opening(cursor) => cursor,
-                State::Bound(b) | State::Decoding(b) => b.cursor,
+            let owner = match std::mem::replace(&mut slot.state, State::Vacant) {
+                State::Opened(cursor, _) => cursor.owner,
+                State::Bound(b) | State::Decoding(b) => b.cursor.owner,
+                State::Discard(owner) => owner,
                 _ => continue,
             };
             slot.job.send(
                 self.workers.get(slot.worker).ok_or(INVALID)?,
-                cursor.owner,
+                owner,
                 Operation::Close,
                 &Dispatch {
                     state: &self.state,

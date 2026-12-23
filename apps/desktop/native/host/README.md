@@ -23,7 +23,7 @@ or configuration files. The arguments below form one example, with an
 allowance for two overlapping two-output HD grants.
 
 ```text
-weftcut-video-host --worker 29 --mode viewer --transport planes
+weftcut-video-host --worker 29 --mode viewer --delivery bytes
   --max-header-bytes 4194304 --max-payload-bytes 8294400
   --lifecycle 64 --progress 2 --pictures 4 --picture-bytes 33177600
   --progress-us 100000 --retirement-ms 30000 --software-threads 2
@@ -35,13 +35,13 @@ weftcut-video-host --worker 29 --mode viewer --transport planes
 | --- | --- |
 | `--worker` | Positive u64 process identity, also on handshake records |
 | `--mode` | `viewer` or `inspection` for the process lifetime |
-| `--transport` | `planes` or `shared-d3d11`. Shared requires Windows and an accessible launch parent |
+| `--delivery` | `bytes` or `shared-d3d11`. Shared requires Windows and an accessible launch parent |
 | `--max-header-bytes` | Positive u32 bootstrap and offered JSON ceiling. Include the largest project, expanded quote and reports |
-| `--max-payload-bytes` | 0 through platform isize maximum per record, positive for a planes viewer |
+| `--max-payload-bytes` | 0 through platform isize maximum per record, positive for a viewer using bytes |
 | `--lifecycle` | 2 through 65535 FIFO records including inspection and automatic park receipts |
 | `--progress` | u16 snapshot slots including the in-flight write. Zero skips all snapshots |
 | `--pictures` | u16 queued and in-flight pictures, positive for every viewer |
-| `--picture-bytes` | u64 total queued and in-flight payload bytes, positive for a planes viewer |
+| `--picture-bytes` | u64 total queued and in-flight payload bytes, positive for a viewer using bytes |
 | `--progress-us` | u64 minimum interval between forwarded serving callbacks per session. Zero allows every callback |
 | `--retirement-ms` | Positive u32 deadline for interruption, retirement and final delivery together |
 | `--software-threads` | 1 through 16 FFmpeg threads per software decoder, independent of the grant's decoder owners |
@@ -85,8 +85,8 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 1.0 with the launched mode and limits, no features
-and only the launched supported transport. Wait for HelloAck before sending
+The worker offer is version 2.0 with the launched mode and limits, no features
+and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
 explicitly for every used viewer video. A layer's media ID is independent
@@ -100,13 +100,13 @@ software video at position zero. The following IDs are illustrative. Echo
 the IDs actually received. The arrows give the order for this example.
 Progress may interleave.
 
-1. Main sends Hello with worker `"29"`, mode `viewer`, transports
-   `["planes"]`, the launch ceilings and no features. The worker sends HelloAck.
+1. Main sends Hello with worker `"29"`, mode `viewer`, deliveries
+   `["bytes"]`, the launch ceilings and no features. The worker sends HelloAck.
 2. Main sends Stage command `"1"`, view `"8"`, revision `"9"`, the document
-   and paths, `planes`, `rgba8`, requireHardware false and policy
+   and paths, `bytes`, `rgba8`, requireHardware false and policy
    `{"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
-   plan and request `"1"`, one slot and the resource quote. Main reserves
+   plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves
    the approved resources, then sends Grant echoing scope, command, plan and
    request with decoderThreads and maxActiveDecoders 1, allowSpare false,
    retainedCredits empty, fixedReservation `"11"` and outputs
@@ -135,15 +135,15 @@ so main sends no Release. Inspection also accepts working-format output.
 ### Windows shared variant
 
 Start the worker directly from the process that owns the pool. Use
-`--transport shared-d3d11` and offer only that transport in Hello. The
+`--delivery shared-d3d11` and offer only that delivery in Hello. The
 worker pins its parent process once at launch. A missing or inaccessible
 parent, an ambiguous parent creation time or an unsupported platform
 fails launch with status 2 before any output. There is no PID argument.
 The picture count allowance still applies. Both `--picture-bytes` and
 `--max-payload-bytes` may be zero.
 
-For the same example, change the Stage transport to `shared-d3d11`, require
-hardware and select `{"lane":"d3d11va"}` on the video. For a viewer request
+For the same example, change the Stage delivery to `shared-d3d11`, require
+hardware and keep software decoding or select `{"lane":"d3d11va"}`. For a viewer request
 `rgba8`. Wait for Planned before allocating the pool. Use its **exact**
 `adapterLuid` for the D3D11 device. A null identity cannot authorize a
 shared grant. Deny the plan if the device or budget is unavailable.
@@ -166,7 +166,7 @@ a JavaScript Number.
 
 ```json
 {
-  "kind": "shared", "outputSet": "90", "width": 320, "height": 240,
+  "kind": "shared-d3d11", "outputSet": "90", "width": 320, "height": 240,
   "format": "rgba8", "alpha": "premultiplied",
   "adapterLuid": "00000000:00000001", "ownerPid": 4200,
   "handles": ["420", "424"], "reservationIds": ["12", "13"]
@@ -182,7 +182,7 @@ the duplicates. Ready identifies the actual generation and reports two
 outputs. Withdrawn voids the provisional grant. Never reuse a provisional
 handle value merely because the worker acknowledged the grant's serial.
 
-In step 6 a Picture has `"payloadKind":"shared"` and zero payload bytes.
+In step 6 a Picture has `"delivery":"shared-d3d11"` and zero payload bytes.
 For `publication.outputSet: "1"` and `publication.output: 0`, select the
 first texture of the generation installed as `"1"` by Ready. Its
 premultiplied RGBA8 pixels are complete when the record arrives. Keep the
@@ -233,7 +233,7 @@ Call `worker::run(input, output, launch, factory)` once with owned streams
 and an `Arc` factory. Use `Launch::offer` for the application's Conversation.
 On Windows set `Launch::owner` to `Some(HandleOwner::current()?)` for an
 in-process shared consumer, or `Some(HandleOwner::parent()?)` for the
-launch parent. Use `None` for planes. An ownerless launch offers no shared
+launch parent. Use `None` for byte delivery. An ownerless launch offers no shared
 route. The caller runs the producer, governor, sink and reports. A reader
 dispatches input and duplicates shared handles, an adapter thread compiles
 stages and watches producer retirement, and the transport thread writes
@@ -241,8 +241,13 @@ records. Decoder threads belong to the engine. Supply an `on_stuck` function
 that terminates the isolated process if the producer cannot return. A
 blocked stream can outlive the library call. Close the peer pipes to release it.
 
-Planes supports software and named copy-back decoders available on the host.
-Shared input supports D3D11VA with eight-bit NV12 source surfaces only.
-A software source on this route is refused with `Transport`. Ten-bit shared
-input, HDR, D3D11VA over planes and cross-process clock calibration are
-unsupported. The application decides whether to try another route.
+Software and named copy-back decoders supply `planes` under either delivery.
+D3D11VA supplies `d3d11` from eight-bit NV12 surfaces and requires
+`shared-d3d11` delivery. A viewer can mix both source kinds. Planned and
+Capacity include `sourceKind` on every slot. Grant selects the viewer's
+delivery in `outputs.kind`. Inspection always uses an inspection grant.
+
+When a D3D11VA source fails with other credits live, SourceFailed suspends
+the scene in either inspection or viewer mode. Stage a replacement or
+park it. The old session still owes Ended and can transfer healthy
+decoders to the new session.

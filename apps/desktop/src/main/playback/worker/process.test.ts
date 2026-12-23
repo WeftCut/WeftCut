@@ -44,6 +44,19 @@ test.each([
   expect(r.archive()).toMatchObject({ exit: { kind, code }, diagnosis: { kind: 'boundary' } })
 })
 
+test.each(['bytes', 'shared-d3d11'] as const)('the launch and offer agree on %s', delivery => {
+  const child = new Child()
+  let args: readonly string[] = []
+  const r = rig({ launch: { ...launch, delivery }, spawn: (_, argv) => { args = argv; return child } }, new Bank(), child)
+  expect(args.filter(a => a === '--delivery')).toHaveLength(1)
+  expect(args[args.indexOf('--delivery') + 1]).toBe(delivery)
+  expect(args).not.toContain('--transport')
+  r.hello()
+  expect(child.of('Hello')[0].body.deliveries).toEqual([delivery])
+  expect(r.failures()).toEqual([])
+  child.exit(0)
+})
+
 test('signal, guard and release are tied to actual process lifetime', () => {
   const child = new Child()
   const guard = vi.fn()

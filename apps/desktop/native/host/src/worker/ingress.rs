@@ -34,7 +34,7 @@ impl Desk {
         let invalid = match &g.outputs {
             _ if grant.outputs.count == 0 => quote.shared_error(&g.outputs).map(str::to_owned),
             #[cfg(windows)]
-            w::Outputs::Shared {
+            w::Outputs::SharedD3d11 {
                 owner_pid, handles, ..
             } => match self.duplicates(*owner_pid, handles) {
                 Ok(copies) => {

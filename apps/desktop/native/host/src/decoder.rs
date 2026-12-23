@@ -6,7 +6,7 @@ use weftcut_engine::{
     cursor::{Cursor, Landing, Picture, SeekPolicy, Storage, StorageError},
     Cancel, DecodePath, DecodeWork, FrameDesc, FrameSource, FrameSourceFactory, Input,
     InputRequirements, OpenContext, OpenError, Pixels, PlaneLayout, Refusal, Source, SourceError,
-    SourceFailureKind, SourcePhase, Transport,
+    SourceFailureKind, SourcePhase,
 };
 use weftcut_media::{
     software::{DecodeAccel, PlaneColor, SwFrame, SwOutFormat},
@@ -17,7 +17,7 @@ use weftcut_media::{
 mod tests;
 
 /// Opens the named decoder on its owner thread. Software and copy-back
-/// paths supply packed NV12. On Windows D3D11VA requires SharedD3d11 and
+/// paths supply packed NV12. On Windows D3D11VA requires a keyed texture and
 /// the compositor's adapter LUID. Shared open rejects non-NV12 surfaces.
 /// Preflight uses only the source declaration.
 #[derive(Clone, Copy, Debug)]
@@ -119,19 +119,16 @@ fn failed(kind: SourceFailureKind, detail: &str) -> OpenError {
 }
 
 impl FrameSourceFactory for DecoderFactory {
-    fn supports(&self, s: &Source, transport: Transport) -> Result<InputRequirements, Refusal> {
-        match transport {
-            Transport::Planes if accelerator(&s.decode_path).is_some() => {
-                declaration(s).map(InputRequirements::Planes)
-            }
+    fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
+        match s.decode_path {
             #[cfg(windows)]
-            Transport::SharedD3d11 if s.decode_path == DecodePath::D3d11va => {
-                declaration(s).map(|d| InputRequirements::Shared {
-                    size: d.size,
-                    color: SHARED_COLOR,
-                })
-            }
-            _ => Err(Refusal::Transport),
+            DecodePath::D3d11va => declaration(s).map(|d| InputRequirements::Shared {
+                size: d.size,
+                color: SHARED_COLOR,
+            }),
+            #[cfg(not(windows))]
+            DecodePath::D3d11va => Err(Refusal::Transport),
+            _ => declaration(s).map(InputRequirements::Planes),
         }
     }
 
@@ -157,7 +154,7 @@ impl DecoderFactory {
         let accel = accelerator(&s.decode_path).ok_or_else(|| {
             failed(
                 SourceFailureKind::Negotiation,
-                "decoder requires shared transport",
+                "decoder requires shared input",
             )
         })?;
         let (desc, path, color) = opening(s)?;

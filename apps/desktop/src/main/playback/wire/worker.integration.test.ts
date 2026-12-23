@@ -10,9 +10,9 @@ import { connect } from './streams'
 const binary = process.env.WEFTCUT_VIDEO_HOST_BIN ?? resolve('native/target/release/weftcut-video-host')
 const clip = resolve('native/media/tests/fixtures/tiny_h264_25.ts')
 
-function args({ worker, mode, transport, limits }: Launch) {
+function args({ worker, mode, delivery, limits }: Launch) {
   return [
-    '--worker', String(worker), '--mode', mode, '--transport', transport,
+    '--worker', String(worker), '--mode', mode, '--delivery', delivery,
     '--max-header-bytes', String(limits.maxHeaderBytes), '--max-payload-bytes', String(limits.maxPayloadBytes),
     '--lifecycle', '64', '--progress', '2', '--pictures', '4', '--picture-bytes', '33177600',
     '--progress-us', '100000', '--retirement-ms', '30000', '--software-threads', '1',
@@ -28,7 +28,7 @@ function stage(command: bigint): Message<'Stage'> {
   } }
   return { kind: 'Stage', body: {
     command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
-    transport: 'planes', output: 'rgba8', requireHardware: false,
+    delivery: 'bytes', output: 'rgba8', requireHardware: false,
     policy: {
       leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
       decodeAhead: false, prepareNext: false, gpuTimeoutMs: 10000,
@@ -58,7 +58,7 @@ function nestedStage(depth: number) {
 }
 
 for (const scenario of ['inspection', 'viewer', 'replacement', 'duplicate grant', 'project nesting'] as const) {
-  test(`real worker over planes with ${scenario}`, { timeout: 100000 }, async context => {
+  test(`real worker over bytes with ${scenario}`, { timeout: 100000 }, async context => {
     if (!isAbsolute(binary)) throw new Error('WEFTCUT_VIDEO_HOST_BIN must be absolute')
     if (!existsSync(binary)) {
       const reason = 'weftcut-video-host missing at the default or WEFTCUT_VIDEO_HOST_BIN path'
@@ -67,7 +67,7 @@ for (const scenario of ['inspection', 'viewer', 'replacement', 'duplicate grant'
     }
     const mode = scenario === 'viewer' ? 'viewer' : 'inspection'
     const launch: Launch = {
-      worker: 29n, mode, transport: 'planes', limits: { maxHeaderBytes: 4194304, maxPayloadBytes: 8294400n },
+      worker: 29n, mode, delivery: 'bytes', limits: { maxHeaderBytes: 4194304, maxPayloadBytes: 8294400n },
     }
     const child = spawn(binary, args(launch), { env: {
       ...process.env, LD_LIBRARY_PATH: [resolve('resources/ffmpeg-lgpl/linux/lib'), process.env.LD_LIBRARY_PATH]

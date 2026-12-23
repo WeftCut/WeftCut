@@ -64,7 +64,7 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
       const close = vi.fn()
       const data: BitmapDelivery = {
         picture: { id: positionUs, positionUs, view: open.view, revision: open.revision, epoch,
-          transport: 'planes', width: 1, height: 1 },
+          delivery: 'bytes', width: 1, height: 1 },
         bitmap: { width: 1, height: 1, close } as unknown as ImageBitmap,
       }
       port.onmessage({ data })

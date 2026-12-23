@@ -29,9 +29,8 @@ export type DocumentEvent =
 
 export interface DocumentHost {
   mode: Launch['mode']
-  /** Planes are always available. */
-  shared: boolean
-  /** Require a hardware compositor on planes. Shared always requires one. */
+  delivery: Launch['delivery']
+  /** Shared delivery always requires hardware. */
   requireHardware: boolean
   policy: Spec['policy']
   /** Run after the synchronous project commit, even at zero delay. */
@@ -41,7 +40,7 @@ export interface DocumentHost {
   probe(path: string, signal: AbortSignal): Promise<FileFacts>
   resolve(request: { path: string, classKey: string }, signal: AbortSignal): Promise<HwLaneResolution>
   /** Supply a fresh process identity and forward all supervisor events, including synchronous launch failures. */
-  launch(options: Pick<Launch, 'mode' | 'transport'>, send: (event: Event) => void): Worker
+  launch(options: Pick<Launch, 'mode' | 'delivery'>, send: (event: Event) => void): Worker
   /** Synchronous, nonthrowing. The recipient owns each forwarded Picture until release(). */
   event(event: DocumentEvent): void
 }

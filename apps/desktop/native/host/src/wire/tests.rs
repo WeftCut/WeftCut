@@ -13,10 +13,10 @@ pub(crate) const S: Scope = Scope {
 
 pub(crate) fn offer() -> Hello {
     Hello {
-        major: 1,
+        major: 2,
         minor: 0,
         mode: Mode::Viewer,
-        transports: vec![Transport::Planes],
+        deliveries: vec![Delivery::Bytes],
         features: vec![],
         limits: LIMITS,
     }
@@ -29,7 +29,7 @@ pub(crate) fn stage() -> Stage {
         revision: S.revision,
         project: serde_json::Map::new(),
         paths: Default::default(),
-        transport: Transport::Planes,
+        delivery: Delivery::Bytes,
         output: Format::Rgba8,
         require_hardware: false,
         policy: Policy {
@@ -55,8 +55,9 @@ pub(crate) fn planned() -> Planned {
         duration_us: I(i64::MAX),
         adapter_luid: None,
         output: Format::Rgba8,
-        transport: Transport::Planes,
+        delivery: Delivery::Bytes,
         slots: vec![Slot {
+            source_kind: SourceKind::Planes,
             slot: 0,
             width: 2,
             height: 2,
@@ -119,7 +120,7 @@ pub(crate) fn ready() -> Ready {
         output_set: U(11),
         output_count: 1,
         decoder_threads: 1,
-        transport: Transport::Planes,
+        delivery: Delivery::Bytes,
     }
 }
 
@@ -148,7 +149,7 @@ pub(crate) fn picture() -> Picture {
             published_us: U(3),
         },
         observation: Some(sample()),
-        payload_kind: Payload::Bytes,
+        delivery: Delivery::Bytes,
     }
 }
 fn sample() -> Sample {
@@ -239,11 +240,11 @@ pub(crate) fn answer() -> CapacityAnswer {
 pub(crate) fn record(message: impl Into<Message>, serial: u64) -> Record {
     let message = message.into();
     let payload = match &message {
-        Message::Picture(p) if p.payload_kind == Payload::Bytes => b"WCVP\n\0\xff\t".to_vec(),
+        Message::Picture(p) if p.delivery == Delivery::Bytes => b"WCVP\n\0\xff\t".to_vec(),
         _ => vec![],
     };
     Record {
-        version: Version::V1,
+        version: Version::V2,
         worker: U(1),
         serial: (serial != 0).then_some(U(serial)),
         seen: (serial != 0).then_some(U(0)),
@@ -289,7 +290,7 @@ fn every_kind_has_one_round_trip_schema() {
     roundtrip(planned());
     roundtrip(grant());
     let mut shared = grant();
-    shared.outputs = Outputs::Shared {
+    shared.outputs = Outputs::SharedD3d11 {
         output_set: U(3),
         width: 2,
         height: 1,
@@ -325,7 +326,7 @@ fn every_kind_has_one_round_trip_schema() {
     roundtrip(observe());
     roundtrip(picture());
     let mut p = picture();
-    p.payload_kind = Payload::Shared;
+    p.delivery = Delivery::SharedD3d11;
     roundtrip(p.clone());
     roundtrip(Inspection {
         scope: S,
@@ -417,7 +418,7 @@ fn first_source_failure_and_ordered_secondary_diagnoses_survive() {
 fn negotiation_intersects_offers_and_requires_all_features() {
     let mut a = offer();
     a.minor = 2;
-    a.transports.insert(0, Transport::SharedD3d11);
+    a.deliveries.insert(0, Delivery::SharedD3d11);
     a.limits.max_header_bytes -= 1;
     let mut b = offer();
     b.minor = 1;
@@ -427,11 +428,11 @@ fn negotiation_intersects_offers_and_requires_all_features() {
     assert_eq!(
         (
             ack.minor,
-            ack.transport,
+            ack.delivery,
             ack.limits.max_header_bytes,
             ack.limits.max_payload_bytes
         ),
-        (1, Transport::Planes, a.limits.max_header_bytes, U(4))
+        (1, Delivery::Bytes, a.limits.max_header_bytes, U(4))
     );
     assert!(ack.features.is_empty());
     a.features.push("unknown".into());
@@ -441,10 +442,30 @@ fn negotiation_intersects_offers_and_requires_all_features() {
     a.mode = Mode::Inspection;
     assert_eq!(negotiate(&a, &b), Err(Violation::Mode));
     a.mode = b.mode.clone();
-    a.transports.remove(1);
-    assert_eq!(negotiate(&a, &b), Err(Violation::Transport));
+    a.deliveries.remove(1);
+    assert_eq!(negotiate(&a, &b), Err(Violation::Delivery));
     a.major += 1;
     assert_eq!(negotiate(&a, &b), Err(Violation::Version));
+}
+
+#[test]
+fn shared_picture_cannot_carry_pixel_bytes() {
+    let mut r = record(
+        Picture {
+            delivery: Delivery::SharedD3d11,
+            ..picture()
+        },
+        1,
+    );
+    let mut frame = bytes(&r);
+    frame[16..24].copy_from_slice(&8u64.to_le_bytes());
+    frame.extend_from_slice(&[0; 8]);
+    assert!(matches!(
+        Record::read(&mut frame.as_slice(), &mut vec![], LIMITS, Some(8)),
+        Err(ReadError::Protocol(Violation::Payload))
+    ));
+    r.payload = vec![0; 8];
+    assert!(r.write(&mut vec![], LIMITS, Some(8)).is_err());
 }
 
 #[test]
@@ -527,6 +548,24 @@ fn seen_is_required_only_on_numbered_records() {
 }
 
 #[test]
+fn legacy_transport_fields_and_major_are_rejected() {
+    for (message, obsolete) in [
+        (Message::from(stage()), "transport"),
+        (Message::from(offer()), "transports"),
+    ] {
+        let mut json = message.encode().unwrap();
+        json[obsolete] = "planes".into();
+        assert_eq!(Message::decode(message.kind(), json), Err(Violation::Json));
+    }
+    let old = Hello {
+        major: 1,
+        ..offer()
+    };
+    assert_eq!(negotiate(&old, &offer()), Err(Violation::Version));
+    assert_eq!(negotiate(&offer(), &old), Err(Violation::Version));
+}
+
+#[test]
 fn stage_input_keeps_the_applications_binary64_value() {
     // Rounding the significand before scaling changes this opacity by one ULP.
     let mut s = stage();
@@ -538,7 +577,7 @@ fn stage_input_keeps_the_applications_binary64_value() {
     object["seen"] = "0".into();
     let header = serde_json::to_vec(&object).unwrap();
     let mut frame = vec![0; Prefix::LEN];
-    Prefix::checked(Version::V1, Kind::Stage, header.len(), 0, LIMITS, None)
+    Prefix::checked(Version::V2, Kind::Stage, header.len(), 0, LIMITS, None)
         .unwrap()
         .encode(&mut frame)
         .unwrap();

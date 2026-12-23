@@ -96,10 +96,7 @@ pub(super) fn conversation() -> Vec<Example> {
         rows: vec![],
     };
     t.send("hello.viewer", offer());
-    t.send(
-        "helloAck.planes",
-        t.pair.worker.agreement().unwrap().clone(),
-    );
+    t.send("helloAck.bytes", t.pair.worker.agreement().unwrap().clone());
 
     let (first, binding) = t.quote("first", stage(1), U(1), U(61));
     let active = ready(&first, &binding);

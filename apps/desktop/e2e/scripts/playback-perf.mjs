@@ -1449,13 +1449,13 @@ function printTables(report) {
   const target = report.config?.memoryMiB;
   if (target !== undefined) console.log(`\nMemory target ${target === null ? "automatic" : "pinned at " + target + " MiB"}`);
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | transport | planned lanes | lead | software threads | decoder threads | error |");
+  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | delivery | planned lanes | lead | software threads | decoder threads | error |");
   console.log("|" + "---|".repeat(49));
   for (const leg of report.legs) {
     for (const c of leg.cells) {
       const effectiveMiB = c.memory?.effective?.memory_mib ?? "—";
       const proof = c.routeProof;
-      const delivery = `${proof?.transport ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"} | ` +
+      const delivery = `${proof?.delivery ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"} | ` +
         `${proof?.softwareThreads ?? "—"} | ${proof?.decoderThreads ?? "—"}`;
       if (c.kind !== "ok") {
         console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} | ${effectiveMiB} |${" |".repeat(39)} ${delivery} | ${(c.error ?? "").replaceAll("|", "¦")} |`);
@@ -1500,14 +1500,14 @@ function printTables(report) {
     const names = Object.keys(costs[0].cost.byStage);
     console.log("\n### Copy path stages\n");
     console.log("Stage times in ms (p50 / p95 / max). tickWait is slack. Send is part of main. Return overlaps conversion.\n");
-    console.log(`| leg | tracks | transport | MiB/picture | shown | not shown | path p50 ms | slack p50 ms | frame ms | ${names.join(" | ")} |`);
+    console.log(`| leg | tracks | delivery | MiB/picture | shown | not shown | path p50 ms | slack p50 ms | frame ms | ${names.join(" | ")} |`);
     console.log("|" + "---|".repeat(9 + names.length));
     for (const { leg, cell, cost } of costs) {
       const times = names.map((name) => {
         const s = cost.byStage[name];
         return s ? [s.p50, s.p95, s.max].map((n) => f(n, 2)).join(" / ") : "";
       });
-      console.log(`| ${leg.label} | ${cell.tracks} | ${cell.routeProof.transport} | ${f(cost.payloadMiB, 2)} | ${cost.shown} | ${cost.notShown} | ` +
+      console.log(`| ${leg.label} | ${cell.tracks} | ${cell.routeProof.delivery} | ${f(cost.payloadMiB, 2)} | ${cost.shown} | ${cost.notShown} | ` +
         `${f(cost.pathP50Ms, 2)} | ${f(cost.slackP50Ms, 2)} | ${f(cost.frameMs, 2)} | ${times.join(" | ")} |`);
     }
   }

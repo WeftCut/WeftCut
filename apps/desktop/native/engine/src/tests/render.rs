@@ -125,7 +125,7 @@ fn candidate(scene: SceneDescription, output: OutputFormat) -> Stage {
         snapshot: Snapshot::new(&scene).unwrap(),
         output,
         adapter: AdapterPolicy::AllowSoftware,
-        transport: Transport::Planes,
+
         policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, false, false, 10_000).unwrap(),
     }
 }
@@ -222,7 +222,7 @@ fn failure(phase: SourcePhase) -> SourceError {
     }
 }
 impl FrameSourceFactory for Synthetic {
-    fn supports(&self, _: &Source, _: Transport) -> Result<InputRequirements, Refusal> {
+    fn supports(&self, _: &Source) -> Result<InputRequirements, Refusal> {
         Ok(InputRequirements::Planes(self.desc))
     }
     fn open(
@@ -1299,6 +1299,76 @@ fn sink_failure_interrupts_an_owner_before_join() {
 }
 
 #[cfg(windows)]
+#[test]
+fn mixed_inputs_keep_distinct_reservations_across_cuts_and_require_a_hardware_bridge() {
+    use crate::video::preflight_inputs;
+    use wgpu::DeviceType::{Cpu, DiscreteGpu};
+
+    struct Mixed;
+    impl FrameSourceFactory for Mixed {
+        fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
+            if s.path == std::path::Path::new("80") {
+                return Ok(InputRequirements::Planes(nv12()));
+            }
+            Ok(InputRequirements::Shared {
+                size: SIZE,
+                color: ColorDesc {
+                    alpha: Alpha::Opaque,
+                    ..ColorDesc::RGBA8_PREMULTIPLIED
+                },
+            })
+        }
+        fn open(
+            &self,
+            _: &Source,
+            _: &OpenContext,
+            _: &Cancel,
+        ) -> Result<Box<dyn FrameSource>, OpenError> {
+            unreachable!()
+        }
+    }
+
+    let scene = description(
+        nv12(),
+        &[
+            (80, 0, PERIOD),
+            (90, PERIOD, 2 * PERIOD),
+            (80, 2 * PERIOD, 3 * PERIOD),
+        ],
+    );
+    let mut stage = candidate(scene, OutputFormat::Rgba8);
+    let id = PlanId::new(1).unwrap();
+    let quote = plan::quote(&mut stage, None, &Mixed, id, 0).unwrap();
+    assert_eq!(
+        quote
+            .slots
+            .iter()
+            .map(|s| s.source_kind)
+            .collect::<Vec<_>>(),
+        [SourceKind::Planes, SourceKind::D3d11]
+    );
+    assert_eq!(quote.clips[0].slot, quote.clips[2].slot);
+    assert_ne!(quote.clips[0].slot, quote.clips[1].slot);
+    let refused = Err(EndReason::Refused(Refusal::Transport));
+    assert_eq!(
+        preflight_inputs(&quote.slots[..1], Cpu, || panic!()),
+        Ok(())
+    );
+    assert_eq!(preflight_inputs(&quote.slots, Cpu, || panic!()), refused);
+    assert_eq!(
+        preflight_inputs(&quote.slots, DiscreteGpu, || Err("no bridge".into())),
+        refused
+    );
+    let mut opened = false;
+    preflight_inputs(&quote.slots, DiscreteGpu, || {
+        opened = true;
+        Ok(())
+    })
+    .unwrap();
+    assert!(opened);
+}
+
+#[cfg(windows)]
 pub(crate) fn shared_stage() -> Stage {
     shared_clips(&[(80, 0, PERIOD * 10)])
 }
@@ -1314,7 +1384,6 @@ pub(crate) fn shared_clips(clips: &[(u8, i64, i64)]) -> Stage {
     }
     let mut s = candidate(scene, OutputFormat::Rgba8);
     s.policy.decode_ahead = true;
-    s.transport = Transport::SharedD3d11;
     s.adapter = AdapterPolicy::RequireHardware;
     s
 }
@@ -1540,9 +1609,9 @@ fn total_decoder_area_overflow_precedes_input_quotation() {
         size: (1 << 31, 1 << 31),
         ..nv12()
     };
-    let stage = candidate(description(d, &[(80, 0, PERIOD); 4]), OutputFormat::Rgba8);
+    let mut stage = candidate(description(d, &[(80, 0, PERIOD); 4]), OutputFormat::Rgba8);
     assert_eq!(
-        plan::quote(&stage, &Factory(true), PlanId::new(1).unwrap(), 0).err(),
+        plan::quote(&mut stage, None, &Factory(true), PlanId::new(1).unwrap(), 0).err(),
         Some(EndReason::InvalidStage(StageError::Overflow))
     );
 }

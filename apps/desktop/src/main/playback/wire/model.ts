@@ -1,4 +1,4 @@
-// Protocol 1.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 2.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
@@ -32,13 +32,13 @@ const choice = <const S extends string[]>(...units: S) => variants({}, ...units)
 
 const mode = choice('viewer', 'inspection')
 const format = choice('rgba8', 'working')
-const transport = choice('planes', 'shared-d3d11')
+const delivery = choice('bytes', 'shared-d3d11')
 const denial = choice('sessions', 'area', 'bytes', 'resource', 'threads', 'refused')
 const origin = choice('resolver', 'admission', 'worker', 'decoder', 'renderer', 'output',
   'transport', 'main', 'preload', 'page', 'displayDevice', 'benchmark')
 const stageError = choice('overflow', 'extent', 'allocation', 'grant')
 const violation = choice('magic', 'version', 'kind', 'flags', 'limit', 'payload', 'json', 'serial', 'seen',
-  'feature', 'mode', 'transport', 'handshake', 'worker', 'direction', 'graph', 'answer', 'credits', 'binding', 'closed')
+  'feature', 'mode', 'delivery', 'handshake', 'worker', 'direction', 'graph', 'answer', 'credits', 'binding', 'closed')
 
 const decodePath = { tag: 'lane', variants: {
   sw: {}, d3d11va: {}, nvdec: {}, vaapi: { device: 'string' }, videotoolbox: {},
@@ -63,7 +63,7 @@ const viewer = {
 } as const
 const outputs = { tag: 'kind', variants: {
   bytes: { ...viewer, alpha: choice('straight'), count: 'u16', bytesPerOutput: 'U' },
-  shared: { ...viewer, alpha: choice('premultiplied'), adapterLuid: 'string', ownerPid: 'u32', handles: list('U') },
+  'shared-d3d11': { ...viewer, alpha: choice('premultiplied'), adapterLuid: 'string', ownerPid: 'u32', handles: list('U') },
   inspection: { outputSet: 'U', count: 'u16' },
 } } as const
 
@@ -72,7 +72,7 @@ const policy = object({
   leadFrames: 'u32', observationExpiryUs: 'U', cutLookaheadUs: 'U',
   decodeAhead: 'bool', prepareNext: 'bool', gpuTimeoutMs: 'u32',
 })
-const slots = list(object({ slot: 'u32', width: 'u32', height: 'u32', codedPixels: 'U', inputBytes: 'U' }))
+const slots = list(object({ slot: 'u32', sourceKind: choice('planes', 'd3d11'), width: 'u32', height: 'u32', codedPixels: 'U', inputBytes: 'U' }))
 const clips = list(object({
   clipIndex: 'u32', layerId: 'string', slot: 'u32', mediaId: 'string', path: 'string',
   version: nullable('string'), decodePath, startUs: 'I', endUs: 'I',
@@ -119,10 +119,10 @@ const rejection = { scope, command: 'U', previousSceneUsable: 'bool' } as const
 
 export type Endpoint = 'main' | 'worker'
 export const kinds = {
-  Hello: [1, 'main', { ...handshake, transports: list(transport) }],
+  Hello: [1, 'main', { ...handshake, deliveries: list(delivery) }],
   Stage: [3, 'main', {
     command: 'U', view: 'U', revision: 'U', project: 'project', paths: 'paths',
-    transport, output: format, requireHardware: 'bool', policy,
+    delivery, output: format, requireHardware: 'bool', policy,
   }],
   Grant: [4, 'main', {
     ...quote, decoderThreads: 'u32', maxActiveDecoders: 'u32', allowSpare: 'bool',
@@ -140,11 +140,11 @@ export const kinds = {
     kind: choice('transport', 'protocol', 'deviceLost', 'import', 'delivery', 'presentation', 'host'),
   }],
   Shutdown: [11, 'main', { command: 'U', reason: 'string' }],
-  HelloAck: [101, 'worker', { ...handshake, transport }],
+  HelloAck: [101, 'worker', { ...handshake, delivery }],
   Planned: [103, 'worker', {
     ...quote, width: 'u32', height: 'u32', rate: object({ num: 'u32', den: 'u32' }), durationUs: 'I',
     adapterLuid: nullable('string'),
-    output: format, transport, slots, clips, retained: list(object({ slot: 'u32', owner: 'U', credit: 'U' })),
+    output: format, delivery, slots, clips, retained: list(object({ slot: 'u32', owner: 'U', credit: 'U' })),
     sceneBytes: 'U', targetBytes: 'U', candidatePeakBytes: 'U', outputBytes: 'U', readbackBytes: 'U',
     spareBytes: 'U', codedPixels: 'U', preparationPossible: 'bool', requireHardware: 'bool',
   }],
@@ -152,9 +152,9 @@ export const kinds = {
   Withdrawn: [105, 'worker', { scope, request: 'U', kind: choice('plan', 'capacity') }],
   Retired: [106, 'worker', { scope, credits: list('U'), fixedReservations: list('U') }],
   Ready: [107, 'worker', {
-    scope, command: 'U', plan: 'U', outputSet: 'U', outputCount: 'u16', decoderThreads: 'u32', transport,
+    scope, command: 'U', plan: 'U', outputSet: 'U', outputCount: 'u16', decoderThreads: 'u32', delivery,
   }],
-  Picture: [108, 'worker', { ...published, payloadKind: choice('bytes', 'shared') }],
+  Picture: [108, 'worker', { ...published, delivery }],
   Inspection: [109, 'worker', published],
   Progress: [110, 'worker', {
     scope, reportSequence: 'U', atUs: 'U', counters, lastObservation: sample, lastPublication: nullable(publication),
@@ -170,6 +170,7 @@ export const kinds = {
   }],
   Parked: [114, 'worker', { command: 'U', scope, retiredOutputSet: nullable('U') }],
   ProtocolError: [115, 'either', { offendingSerial: nullable('U'), kind: violation, message: 'string', scope: nullable(scope) }],
+  SourceFailed: [117, 'worker', { scope, source }],
   Bye: [116, 'worker', {
     command: 'U', reason: 'string', lastSession: nullable('U'), fatal: nullable(reason), reportingFailed: 'bool',
   }],

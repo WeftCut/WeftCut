@@ -48,7 +48,7 @@ function sourceReport(clips: Body<'Planned'>['clips']) {
 
 export function playbackLog(sink: Log) {
   // The attachment forwards Ready's scope only when the revision actually serves.
-  const ready = new WeakMap<Scope, { transport: Body<'Ready'>['transport'], sources: Source[] }>()
+  const ready = new WeakMap<Scope, { delivery: Body<'Ready'>['delivery'], sources: Source[] }>()
   let next = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let latest: string | undefined
@@ -117,7 +117,7 @@ export function playbackLog(sink: Log) {
         sink.diagnostic(`[native-video] ${name} ${json({ kind: event.kind, body: { ...body, sources } })}`)
         return
       }
-      if (event.kind === 'Ready') ready.set(event.body.scope, { transport: event.body.transport, sources })
+      if (event.kind === 'Ready') ready.set(event.body.scope, { delivery: event.body.delivery, sources })
       supervisor(name, event)
     }
   }

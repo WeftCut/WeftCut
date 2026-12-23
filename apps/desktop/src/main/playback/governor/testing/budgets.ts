@@ -11,7 +11,6 @@ export function setup(overrides: Partial<GovernorOptions> = {}) {
   const limits = { bytes: settings.gpu_buffer_mib * MIB, memory: 2048 }
   const policy: ReturnType<GovernorOptions['policy']> = {
     decoderThreads: 3, maxActiveDecoders: 4, allowSpare: true, outputCount: 1,
-    storage: { planes: 'copy', 'shared-d3d11': 'shared' },
   }
   const buffers = createGpuBufferBudget(() => limits.bytes)
   const preview = createPreviewGpuBudget(() => ({ ...settings }), buffers)
@@ -31,7 +30,7 @@ export function setup(overrides: Partial<GovernorOptions> = {}) {
   })
   const snapshot = () => ({ preview: preview.snapshot(), buffers: buffers.snapshot(), held })
   const options: GovernorOptions = {
-    buffers, preview, policy: () => ({ ...policy }), transport: 'planes', outputs: inspectionOutputs,
+    buffers, preview, policy: () => ({ ...policy }), delivery: 'bytes', outputs: inspectionOutputs,
     resources: {
       reserve: resources.reserveResources, limitMiB: () => limits.memory,
       snapshot: () => ({ reserved_mib: held + jobs, holders: [

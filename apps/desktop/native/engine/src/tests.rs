@@ -36,7 +36,6 @@ fn scene(two: bool) -> Stage {
         snapshot: Snapshot::new(&scene).unwrap(),
         policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, true, false, 10_000).unwrap(),
         adapter: AdapterPolicy::AllowSoftware,
-        transport: Transport::Planes,
         output: OutputFormat::Working,
     }
 }
@@ -53,7 +52,7 @@ pub(super) fn sample(epoch: u64) -> Observation {
 
 struct Factory(bool);
 impl FrameSourceFactory for Factory {
-    fn supports(&self, s: &Source, _: Transport) -> Result<InputRequirements, Refusal> {
+    fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
         if self.0 {
             return Err(Refusal::Transport);
         }
@@ -352,9 +351,16 @@ struct Log {
     ended: Vec<FinalReport>,
     events: Vec<&'static str>,
     panic: bool,
+    panic_on_source: bool,
+    source_calls: Vec<SessionId>,
     progress: Option<SessionReport>,
 }
 impl Reports for Log {
+    fn source_failed(&mut self, session: SessionId, _: &SourceFailure) -> bool {
+        self.source_calls.push(session);
+        assert!(!self.panic_on_source, "source report failed");
+        false
+    }
     fn ready(&mut self, r: ReadyInfo) {
         self.ready.push(r.session)
     }
@@ -612,8 +618,8 @@ fn aggregate_coded_area_is_checked() {
 
 #[test]
 fn working_quote_omits_rgba_canvas() {
-    let s = stage();
-    let p = plan::quote(&s, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    let mut s = stage();
+    let p = plan::quote(&mut s, None, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
     let (w, h) = s.snapshot.size();
     assert_eq!(
         p.target_bytes,
@@ -847,6 +853,44 @@ fn renderer_errors_keep_original_identity_and_frozen_counters() {
     }
 }
 
+fn fail_with_credits(ids: &[u64]) -> Rig {
+    let mut r = Rig::new();
+    r.h.panic_on_source = true;
+    r.s.borrow_mut().need = true;
+    r.s.borrow_mut().batch = (0..ids.len() as u32).collect();
+    let mut h = r.c.stage(scene(ids.len() == 2)).ok().unwrap();
+    h.observations.observe(sample(1)).unwrap();
+    r.drive();
+    r.g.capacity.take().unwrap().answer(credits(ids)).unwrap();
+    r.drive();
+    let reason = EndReason::Source(SourceFailure::from_source(
+        &stage().snapshot.clips()[0].source,
+        SourceError {
+            phase: SourcePhase::Receive,
+            kind: SourceFailureKind::Decode,
+            message: "lost decoder".into(),
+        },
+    ));
+    r.s.borrow_mut().failure = Some(reason.clone());
+    r.drive();
+    assert_eq!(r.only().reason, reason);
+    r
+}
+
+#[test]
+fn single_credit_retires_without_asking_to_suspend() {
+    let r = fail_with_credits(&[1]);
+    assert!(r.h.source_calls.is_empty());
+    assert_eq!(r.g.retired, credits(&[1]).credits);
+}
+
+#[test]
+fn source_report_panic_marks_exit_and_preserves_failure() {
+    let r = fail_with_credits(&[1, 2]);
+    assert_eq!(r.h.source_calls, r.h.ready);
+    assert!(r.d.exit.reporting_failed);
+}
+
 #[test]
 fn reporting_panic_does_not_erase_terminal_record() {
     let (p, c, _) = create(Arc::new(Factory(false))).unwrap();
@@ -1017,7 +1061,14 @@ fn policy_and_memory_limits_are_checked() {
     assert!(Policy::new(t, u64::MAX, false, false, 10_000).is_err());
     assert!(Policy::new(t, 0, false, true, 10_000).is_err());
     assert!(MemoryGovernor::new(0, 1).is_err());
-    let p = plan::quote(&stage(), &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    let p = plan::quote(
+        &mut stage(),
+        None,
+        &Factory(false),
+        PlanId::new(1).unwrap(),
+        0,
+    )
+    .unwrap();
     let mut g = MemoryGovernor::new(p.candidate_peak_bytes + p.readback_bytes, 1).unwrap();
     let mut slot = Cell::default();
     let bell = Arc::new(Bell::new().unwrap());
@@ -1083,7 +1134,14 @@ fn foreground_retry_requires_actual_reclamation() {
 
 #[test]
 fn memory_governor_reserves_the_whole_batch_or_none() {
-    let p = plan::quote(&scene(true), &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    let p = plan::quote(
+        &mut scene(true),
+        None,
+        &Factory(false),
+        PlanId::new(1).unwrap(),
+        0,
+    )
+    .unwrap();
     let mut g = MemoryGovernor::new(u64::MAX, 1).unwrap();
     let bell = Arc::new(Bell::new().unwrap());
     let mut cell = Cell::default();
@@ -1138,19 +1196,12 @@ fn invalid_descriptor_is_refused_before_copy() {
     let s = stage();
     let src = &s.snapshot.clips()[0].source;
     #[allow(irrefutable_let_patterns)]
-    let InputRequirements::Planes(mut desc) =
-        Factory(false).supports(src, Transport::Planes).unwrap()
-    else {
+    let InputRequirements::Planes(mut desc) = Factory(false).supports(src).unwrap() else {
         panic!("planes")
     };
     desc.color.bits = Some(10);
     assert_eq!(
-        plan::input(
-            src,
-            Transport::Planes,
-            InputRequirements::Planes(desc),
-            false
-        ),
+        plan::input(src, InputRequirements::Planes(desc), false),
         Err(EndReason::Refused(Refusal::Descriptor))
     );
 }
@@ -1417,7 +1468,14 @@ fn device_preflight_failure_preserves_the_installed_binding() {
 
 #[test]
 fn memory_credit_exhaustion_is_an_identity_failure() {
-    let p = plan::quote(&stage(), &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+    let p = plan::quote(
+        &mut stage(),
+        None,
+        &Factory(false),
+        PlanId::new(1).unwrap(),
+        0,
+    )
+    .unwrap();
     let mut g = MemoryGovernor::new(u64::MAX, 1).unwrap();
     g.exhaust_credits();
     let demand = CapacityDemand {

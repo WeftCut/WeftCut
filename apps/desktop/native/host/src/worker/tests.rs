@@ -44,9 +44,25 @@ fn inspection_reports_accepted_ingress_and_returns_the_lease() {
     let (mut app, rx) = real(Mode::Inspection);
     let mut s = stage(1, 1);
     s.output = Format::Working;
-    let scope = app.ready(s);
+    app.send(s);
+    let Message::Planned(plan) = app.next(Kind::Planned).message else {
+        unreachable!()
+    };
+    assert_eq!(plan.delivery, Delivery::Bytes);
+    assert_eq!(plan.slots[0].source_kind, SourceKind::Planes);
+    app.send(app.grant(&plan));
+    let Message::Ready(ready) = app.next(Kind::Ready).message else {
+        unreachable!()
+    };
+    let scope = ready.scope;
     let o = observe(scope, 1);
     app.send(o.clone());
+    let Message::Capacity(q) = app.next(Kind::Capacity).message else {
+        unreachable!()
+    };
+    assert_eq!(q.slots, plan.slots);
+    let answer = app.batch(&q);
+    app.send(answer);
     let record = app.next(Kind::Inspection);
     assert!(record.payload.is_empty());
     let Message::Inspection(p) = record.message else {
@@ -184,8 +200,11 @@ fn failures(mode: Mode) {
     shared.project.get_mut("media_pool").unwrap()["item0"]["decode_path"]["lane"] =
         "d3d11va".into();
     app.send(shared);
-    app.next(Kind::Refused);
-    assert_eq!(app.ended(3).reason, Reason::Refused(Refusal::Transport));
+    let Message::Refused(f) = app.next(Kind::Refused).message else {
+        unreachable!()
+    };
+    assert_eq!(f.scope.session, U(0));
+    assert_eq!(f.reason, Reason::Refused(Refusal::Transport));
     let mut invalid = stage(4, 0);
     invalid.project.clear();
     app.send(invalid);
@@ -212,8 +231,8 @@ fn inspection_preserves_adapter_and_decoder_failures() {
 struct LateFailure(DecoderFactory);
 struct BrokenCursor(Box<dyn e::FrameSource>);
 impl e::FrameSourceFactory for LateFailure {
-    fn supports(&self, s: &e::Source, t: e::Transport) -> Result<e::InputRequirements, e::Refusal> {
-        self.0.supports(s, t)
+    fn supports(&self, s: &e::Source) -> Result<e::InputRequirements, e::Refusal> {
+        self.0.supports(s)
     }
     fn open(
         &self,
@@ -221,7 +240,11 @@ impl e::FrameSourceFactory for LateFailure {
         c: &e::OpenContext,
         cancel: &e::Cancel,
     ) -> Result<Box<dyn e::FrameSource>, e::OpenError> {
-        Ok(Box::new(BrokenCursor(self.0.open(s, c, cancel)?)))
+        let cursor = self.0.open(s, c, cancel)?;
+        if s.version.as_deref() == Some("healthy") {
+            return Ok(cursor);
+        }
+        Ok(Box::new(BrokenCursor(cursor)))
     }
 }
 impl e::FrameSource for BrokenCursor {
@@ -312,11 +335,6 @@ fn render(s: &Stage, audible_us: i64) -> (Vec<u8>, Option<i64>) {
                 e::AdapterPolicy::AllowSoftware
             },
             output: e::OutputFormat::Rgba8,
-            transport: match s.transport {
-                #[cfg(windows)]
-                Transport::SharedD3d11 => e::Transport::SharedD3d11,
-                _ => e::Transport::Planes,
-            },
         })
         .map_err(|_| ())
         .unwrap();
@@ -1336,11 +1354,11 @@ mod shared;
 #[test]
 fn shared_offer_requires_a_windows_owner() {
     let mut config = launch(Mode::Viewer);
-    config.transport = Transport::SharedD3d11;
-    assert!(config.offer().transports.is_empty());
+    config.delivery = Delivery::SharedD3d11;
+    assert!(config.offer().deliveries.is_empty());
     #[cfg(windows)]
     {
         config.owner = Some(weftcut_d3d::HandleOwner::current().unwrap());
-        assert_eq!(config.offer().transports, [Transport::SharedD3d11]);
+        assert_eq!(config.offer().deliveries, [Delivery::SharedD3d11]);
     }
 }

@@ -166,8 +166,15 @@ fn working_readback_reuses_storage_and_replaces_the_pixels() {
 #[test]
 fn readback_scratch_only_needs_the_aligned_rows_in_either_format() {
     for (format, bytes) in [(OutputFormat::Working, 8), (OutputFormat::Rgba8, 4)] {
-        let stage = candidate(solid(45), format);
-        let plan = plan::quote(&stage, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap();
+        let mut stage = candidate(solid(45), format);
+        let plan = plan::quote(
+            &mut stage,
+            None,
+            &Factory(false),
+            PlanId::new(1).unwrap(),
+            0,
+        )
+        .unwrap();
         assert_eq!(plan.readback_bytes, plan::readback(SIZE, bytes).unwrap());
     }
 }

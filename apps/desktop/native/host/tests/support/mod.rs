@@ -20,7 +20,7 @@ pub fn launch(mode: Mode) -> worker::Launch {
         #[cfg(windows)]
         owner: None,
         mode,
-        transport: Transport::Planes,
+        delivery: Delivery::Bytes,
         limits: Limits {
             max_header_bytes: 1 << 20,
             max_payload_bytes: U(32 << 20),
@@ -68,7 +68,7 @@ pub fn stage(n: u64, videos: usize) -> Stage {
         revision: U(n),
         project: project.as_object().unwrap().clone(),
         paths,
-        transport: Transport::Planes,
+        delivery: Delivery::Bytes,
         output: Format::Rgba8,
         require_hardware: false,
         policy: Policy {

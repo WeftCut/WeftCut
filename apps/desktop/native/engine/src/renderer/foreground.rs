@@ -227,10 +227,12 @@ enum State {
     Admitting,
     Reserved(CreditId),
     Opening(CursorBinding),
+    Opened(CursorBinding, Input),
     Bound(Binding),
     Decoding(Binding),
     Closing(CreditId),
     Releasing(CreditId),
+    Discard(OwnerId),
     Failed,
 }
 #[derive(Default)]
@@ -392,10 +394,16 @@ impl Slot {
             return Ok(());
         };
         let state = std::mem::replace(&mut self.state, State::Failed);
+        // A failed decode still owns a cursor on a thread that a healthy
+        // neighbour can retain. Failed opens have no cursor until Opened.
+        if let State::Decoding(b) = &state {
+            self.state = State::Discard(b.cursor.owner);
+        }
         let (outcome, obsolete) = reply?;
         self.state = match (state, outcome) {
             (State::Opening(cursor), Outcome::Opened(input)) => {
                 add(&mut c.opens, 1, &mut c.overflow);
+                self.state = State::Discard(cursor.owner);
                 State::Bound(cursor.bind(s, input)?)
             }
             (State::Opening(cursor), Outcome::Cancelled) => {
@@ -782,7 +790,11 @@ impl Renderer for Video {
             let gpu = Graphics::new(stage.adapter, bell)?;
             self.state.graphics.set(Rc::new(gpu)).map_err(|_| INVALID)?;
         }
-        self.state.graphics.get().ok_or(INVALID)?.preflight(stage)?;
+        self.state
+            .graphics
+            .get()
+            .ok_or(INVALID)?
+            .preflight(stage, plan)?;
         self.schedule(stage, plan)
     }
     fn propose(
@@ -1018,6 +1030,15 @@ impl Video {
                                 add(&mut c.ahead_failed, 1, &mut c.overflow);
                             }
                             failures.push(e);
+                        }
+                        Some(Ok((Outcome::Opened(input), _))) => {
+                            if let State::Opening(cursor) =
+                                std::mem::replace(&mut slot.state, State::Failed)
+                            {
+                                slot.state = State::Opened(cursor, input);
+                            } else {
+                                failures.push(INVALID);
+                            }
                         }
                         Some(Ok((Outcome::Cancelled, _)))
                             if matches!(slot.state, State::Opening(_)) =>

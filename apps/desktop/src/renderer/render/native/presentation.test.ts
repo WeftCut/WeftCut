@@ -143,7 +143,7 @@ function fixture(initial: Open = opening, stages?: PageStages) {
   }
   function arrive(position: number, width = 4, height = 2) {
     const picture: PictureIdentity = { ...scope(), id: String(++serial), positionUs: String(position),
-      transport: 'planes', width, height }
+      delivery: 'bytes', width, height }
     const close = vi.fn()
     closes.push(close)
     stages?.arrive(picture)

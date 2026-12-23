@@ -241,6 +241,12 @@ pub trait Reports {
     /// Latest cumulative totals after every successful serving iteration.
     /// Throttle forwarding in the host, including while a picture is pending.
     fn progress(&mut self, _report: &SessionReport) {}
+    /// Return true to suspend rendering until replacement or park. This keeps
+    /// healthy cursors available for transfer. The host must initiate one of
+    /// those operations. Otherwise the source failure ends the scene.
+    fn source_failed(&mut self, _session: SessionId, _failure: &SourceFailure) -> bool {
+        false
+    }
     /// Candidate rejected before installation.
     fn refused(&mut self, _refusal: &StageRefusal) {}
     /// Exactly once per accepted stage while running.

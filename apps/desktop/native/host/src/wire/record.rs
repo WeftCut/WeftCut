@@ -110,9 +110,9 @@ impl Record {
             Message::Hello(h) => Some((h.major, h.minor)),
             Message::HelloAck(h) => Some((h.major, h.minor)),
             Message::Picture(p) => {
-                match (&p.payload_kind, admitted) {
-                    (Payload::Shared, Some(0)) => (),
-                    (Payload::Bytes, Some(1..)) => (),
+                match (&p.delivery, admitted) {
+                    (Delivery::SharedD3d11, Some(0)) => (),
+                    (Delivery::Bytes, Some(1..)) => (),
                     _ => return Err(Violation::Payload),
                 }
                 None
@@ -149,7 +149,7 @@ impl Record {
     /// Read one schema-checked record, reusing scratch for the header.
     /// None means boundary EOF. Supply bootstrap then negotiated limits.
     /// Pass None until picture admission, then the exact packed length
-    /// for planes or zero for shared. Apply [Conversation] before dispatch.
+    /// for bytes or zero for shared. Apply [Conversation] before dispatch.
     pub fn read(
         r: &mut impl Read,
         scratch: &mut Vec<u8>,

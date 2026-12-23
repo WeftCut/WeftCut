@@ -74,14 +74,14 @@ pub enum AdapterPolicy {
     /// Require hardware even when a software device is cached.
     RequireHardware,
 }
-/// Common input path for a scene.
+/// Input storage shared by all placements in a decoder slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Transport {
+pub enum SourceKind {
     /// Packed CPU data.
     Planes,
     /// Keyed D3D11 textures.
     #[cfg(windows)]
-    SharedD3d11,
+    D3d11,
 }
 /// One immutable graph intent. Submission takes ownership to align whole slots.
 pub struct Stage {
@@ -91,8 +91,6 @@ pub struct Stage {
     pub policy: Policy,
     /// Device requirement.
     pub adapter: AdapterPolicy,
-    /// Decoder transport.
-    pub transport: Transport,
     /// Publication representation.
     pub output: OutputFormat,
 }
@@ -130,6 +128,8 @@ pub enum StageError {
 pub struct SlotDemand {
     /// Snapshot slot index.
     pub slot: u32,
+    /// Storage required by the decoder.
+    pub source_kind: SourceKind,
     /// Width of a largest coded frame.
     pub width: u32,
     /// Height of that same coded frame.
@@ -249,12 +249,7 @@ fn area((w, h): (u32, u32)) -> Result<u64, StageError> {
     bytes(w.into(), h.into())
 }
 
-pub(crate) fn input(
-    s: &Source,
-    transport: Transport,
-    req: InputRequirements,
-    ahead: bool,
-) -> Result<u64, EndReason> {
+pub(crate) fn input(s: &Source, req: InputRequirements, ahead: bool) -> Result<u64, EndReason> {
     let size = (s.width, s.height);
     let pixels = area(size)?;
     let bad = EndReason::Refused(Refusal::Descriptor);
@@ -264,8 +259,7 @@ pub(crate) fn input(
                 PlaneLayout::Nv12 => bytes(pixels, 3)? / 2,
                 PlaneLayout::I420p10 => bytes(pixels, 3)?,
             };
-            if transport != Transport::Planes
-                || size != d.size
+            if size != d.size
                 || d.validate().is_err()
                 || d.color.primaries != s.primaries
                 || d.color.transfer != Transfer::Bt1886
@@ -289,7 +283,7 @@ pub(crate) fn input(
                 alpha: Alpha::Opaque,
                 ..ColorDesc::RGBA8_PREMULTIPLIED
             };
-            if transport != Transport::SharedD3d11 || size != actual || color != expected {
+            if size != actual || color != expected {
                 return Err(bad);
             }
             // Decoder surface plus local import.
@@ -309,9 +303,53 @@ pub(crate) fn readback((w, h): (u32, u32), bpp: u32) -> Result<u64, StageError> 
     bytes(pitch.into(), h.into())
 }
 
+impl InputRequirements {
+    fn kind(self) -> SourceKind {
+        match self {
+            Self::Planes(_) => SourceKind::Planes,
+            #[cfg(windows)]
+            Self::Shared { .. } => SourceKind::D3d11,
+        }
+    }
+}
+
 pub(crate) fn quote(
+    stage: &mut Stage,
+    previous: Option<&Snapshot>,
+    factory: &dyn FrameSourceFactory,
+    id: PlanId,
+    overlap: u64,
+) -> Result<Plan, EndReason> {
+    let snapshot = &stage.snapshot;
+    // Reject an unrepresentable schedule before calling the host. Separating
+    // input kinds can change the slot maxima, so check the final sum too.
+    sum(snapshot
+        .demand()
+        .decoder_sizes
+        .iter()
+        .map(|&(w, h)| u64::from(w) * u64::from(h)))?;
+    let mut inputs = Vec::new();
+    inputs
+        .try_reserve_exact(snapshot.clips().len())
+        .map_err(|_| StageError::Allocation)?;
+    for clip in snapshot.clips() {
+        inputs.push(factory.supports(&clip.source).map_err(EndReason::Refused)?);
+    }
+    if inputs.windows(2).any(|w| w[0].kind() != w[1].kind()) {
+        stage
+            .snapshot
+            .group_slots(|i| inputs[i].kind())
+            .map_err(|_| StageError::Extent)?;
+    }
+    if let Some(old) = previous {
+        stage.snapshot.align_slots(old);
+    }
+    demands(stage, inputs, id, overlap)
+}
+
+fn demands(
     stage: &Stage,
-    f: &dyn FrameSourceFactory,
+    inputs: Vec<InputRequirements>,
     id: PlanId,
     overlap: u64,
 ) -> Result<Plan, EndReason> {
@@ -344,37 +382,27 @@ pub(crate) fn quote(
             width,
             height,
             coded_pixels: area((width, height))?,
+            source_kind: SourceKind::Planes,
             input_bytes: 0,
         });
     }
     let coded_pixels = sum(slots.iter().map(|s| s.coded_pixels))?;
-    let mut inputs = Vec::new();
-    inputs
-        .try_reserve_exact(snapshot.clips().len())
-        .map_err(|_| StageError::Allocation)?;
     let mut clips = Vec::new();
     clips
         .try_reserve_exact(snapshot.clips().len())
         .map_err(|_| StageError::Allocation)?;
-    for clip in snapshot.clips() {
+    for (clip, &req) in snapshot.clips().iter().zip(&inputs) {
         clips.push(ClipQuote {
             layer: clip.id.clone(),
             source: clip.source.clone(),
             interval: clip.interval.clone(),
             slot: u32::try_from(clip.slot).map_err(|_| StageError::Overflow)?,
         });
-        let source = &clip.source;
-        let req = f
-            .supports(source, stage.transport)
-            .map_err(EndReason::Refused)?;
-        inputs.push(req);
         let slot = slots.get_mut(clip.slot).ok_or(StageError::Extent)?;
-        slot.input_bytes = slot.input_bytes.max(input(
-            source,
-            stage.transport,
-            req,
-            stage.policy.decode_ahead(),
-        )?);
+        slot.source_kind = req.kind();
+        slot.input_bytes =
+            slot.input_bytes
+                .max(input(&clip.source, req, stage.policy.decode_ahead())?);
     }
     let scene_bytes = demand.scene_bytes;
     let candidate_peak_bytes = sum([

@@ -12,6 +12,8 @@ const canvas = { width: 320, height: 240, fpsNum: 30, fpsDen: 1 }
 const start = 500_000
 type Scope = { view: string, revision: string }
 type Entry =
+  | { kind: 'Resolved', lane: string }
+  | { kind: 'Planned', scope: Scope, delivery: string, lanes: string[] }
   | (Scope & { kind: 'preparing' | 'staged' | 'serving' | 'denied' | 'failed' | 'refused', reason?: unknown })
   | { kind: 'Settled', exit: { kind: string } }
   | { kind: 'Failure' }
@@ -21,6 +23,7 @@ type Entry =
     selections: { clipIndex: number, requestedSourceUs: string, ptsUs: string }[],
   } }
 interface Snapshot {
+  adapterLuid: string | null
   pids: number[]
   events: Entry[]
   preview: unknown
@@ -86,7 +89,17 @@ test('source selection follows edits while Pixi keeps drawing through refusal, r
     })).toBe(true)
     const { preview, buffers, reservedMiB } = await snapshot(app)
     const { path, layerId } = await place(page)
-    await selection(app, 1_000_000)
+    const first = await selection(app, 1_000_000)
+    const { events, adapterLuid } = await snapshot(app)
+    const index = events.findIndex(e => e.kind === 'Planned' && e.scope.view === first.view && e.scope.revision === first.revision)
+    const resolved = events.slice(0, index).findLast(e => e.kind === 'Resolved')
+    expect(resolved).toBeDefined()
+    const shared = process.platform === 'win32' && !!adapterLuid
+    const lane = resolved!.lane
+    expect(events[index]).toMatchObject({
+      delivery: shared ? 'shared-d3d11' : 'bytes',
+      lanes: [!shared && lane === 'd3d11va' ? 'sw' : lane],
+    })
     const position = 1_500_000
     await seek(page, position)
     const before = await selection(app, position)

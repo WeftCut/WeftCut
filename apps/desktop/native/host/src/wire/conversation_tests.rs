@@ -40,6 +40,59 @@ pub(crate) fn serving() -> Conversation {
 }
 
 #[test]
+fn stage_must_use_negotiated_delivery() {
+    let wrong = Stage {
+        delivery: Delivery::SharedD3d11,
+        ..stage()
+    };
+    assert_eq!(
+        accept(&mut parked(), wrong),
+        Outcome::Fault(Violation::Delivery)
+    );
+}
+
+#[test]
+fn plan_must_use_negotiated_delivery() {
+    let mut c = parked();
+    deliver(&mut c, stage());
+    let wrong = Planned {
+        delivery: Delivery::SharedD3d11,
+        ..planned()
+    };
+    assert_eq!(accept(&mut c, wrong), Outcome::Fault(Violation::Graph));
+}
+
+#[test]
+fn ready_must_use_negotiated_delivery() {
+    let mut c = awaiting();
+    deliver(&mut c, grant());
+    let wrong = Ready {
+        delivery: Delivery::SharedD3d11,
+        ..ready()
+    };
+    assert_eq!(accept(&mut c, wrong), Outcome::Fault(Violation::Binding));
+}
+
+#[test]
+fn source_failure_belongs_to_the_serving_scope() {
+    let mut c = serving();
+    let mut event = SourceFailed {
+        scope: S,
+        source: SourceFailure {
+            path: "clip".into(),
+            version: None,
+            decode_path: DecodePath::D3d11va,
+            phase: SourcePhase::Open,
+            kind: SourceFailureKind::Decode,
+            message: "open failed".into(),
+        },
+    };
+    deliver(&mut c, event.clone());
+    event.scope.session = U(S.session.0 + 1);
+    assert_eq!(accept(&mut c, event), Outcome::Fault(Violation::Graph));
+}
+
+#[test]
 fn negotiation_is_mandatory_and_faults_are_sticky() {
     let mut c = fresh();
     assert_eq!(
@@ -487,14 +540,14 @@ fn shutdown_allows_cleanup_and_terminates_at_bye() {
 
 #[test]
 fn shared_handles_and_inspection_are_bound_to_their_modes() {
-    for (mode, transport) in [
-        (Mode::Viewer, Transport::SharedD3d11),
-        (Mode::Inspection, Transport::Planes),
-        (Mode::Inspection, Transport::SharedD3d11),
+    for (mode, delivery) in [
+        (Mode::Viewer, Delivery::SharedD3d11),
+        (Mode::Inspection, Delivery::Bytes),
+        (Mode::Inspection, Delivery::SharedD3d11),
     ] {
         let h = Hello {
             mode: mode.clone(),
-            transports: vec![transport],
+            deliveries: vec![delivery],
             ..offer()
         };
         let mut c = Conversation::new(U(1), LIMITS, h.clone());
@@ -503,7 +556,7 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
         deliver(
             &mut c,
             Stage {
-                transport,
+                delivery,
                 ..stage()
             },
         );
@@ -511,16 +564,16 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
             &mut c,
             Planned {
                 adapter_luid: Some("00000000:00000001".into()),
-                transport,
+                delivery,
                 ..planned()
             },
         );
         let r = Ready {
-            transport,
+            delivery,
             ..ready()
         };
         let outputs = match mode {
-            Mode::Viewer => Outputs::Shared {
+            Mode::Viewer => Outputs::SharedD3d11 {
                 output_set: U(6),
                 width: 2,
                 height: 1,
@@ -538,7 +591,7 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
         };
         let mut bad = outputs.clone();
         match &mut bad {
-            Outputs::Shared {
+            Outputs::SharedD3d11 {
                 handles,
                 reservation_ids,
                 ..
@@ -564,7 +617,7 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
         deliver(&mut c, Grant { outputs, ..grant() });
         deliver(&mut c, r);
         let mut p = picture();
-        p.payload_kind = Payload::Shared;
+        p.delivery = Delivery::SharedD3d11;
         if mode == Mode::Viewer {
             assert_eq!(c.admitted(), Some(0));
             deliver(&mut c, p);
@@ -1303,7 +1356,7 @@ fn the_host_and_ready_use_the_same_binding_check() {
 
 #[test]
 fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
-    let transport = Transport::SharedD3d11;
+    let delivery = Delivery::SharedD3d11;
     let id = "00000000:00000001";
     for (quoted, handles) in [
         (None, vec![U(7)]),
@@ -1311,7 +1364,7 @@ fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
         (Some(id), vec![U(7), U(7)]),
     ] {
         let h = Hello {
-            transports: vec![transport],
+            deliveries: vec![delivery],
             ..offer()
         };
         let mut c = Conversation::new(U(1), LIMITS, h.clone());
@@ -1320,7 +1373,7 @@ fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
         deliver(
             &mut c,
             Stage {
-                transport,
+                delivery,
                 ..stage()
             },
         );
@@ -1328,7 +1381,7 @@ fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
             &mut c,
             Planned {
                 adapter_luid: quoted.map(str::to_owned),
-                transport,
+                delivery,
                 ..planned()
             },
         );
@@ -1336,7 +1389,7 @@ fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
         deliver(
             &mut c,
             Grant {
-                outputs: Outputs::Shared {
+                outputs: Outputs::SharedD3d11 {
                     output_set: U(6),
                     width: 2,
                     height: 1,
@@ -1354,7 +1407,7 @@ fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
             accept(
                 &mut c,
                 Ready {
-                    transport,
+                    delivery,
                     output_count: count,
                     ..ready()
                 }

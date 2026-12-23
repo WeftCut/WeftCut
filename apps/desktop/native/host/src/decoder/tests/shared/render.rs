@@ -72,7 +72,7 @@ impl Reports for Stop {
     }
 }
 
-fn published(s: &Source, transport: Transport) -> Vec<(i64, Vec<u8>)> {
+fn published(s: &Source) -> Vec<(i64, Vec<u8>)> {
     let (producer, control, clock) = create(Arc::new(factory())).unwrap();
     let mut governor = MemoryGovernor::new(u64::MAX, 1).unwrap();
     let mut handle = control
@@ -81,7 +81,6 @@ fn published(s: &Source, transport: Transport) -> Vec<(i64, Vec<u8>)> {
             policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, false, false, 10_000)
                 .unwrap(),
             adapter: AdapterPolicy::RequireHardware,
-            transport,
             output: OutputFormat::Rgba8,
         })
         .ok()
@@ -141,9 +140,9 @@ fn shared_and_planes_publish_the_same_opaque_sdr_pictures() {
             for full in [false, true] {
                 (s.matrix, s.primaries, s.full_range) = (matrix, primaries, full);
                 s.decode_path = DecodePath::Software;
-                let planes = published(&s, Transport::Planes);
+                let planes = published(&s);
                 s.decode_path = DecodePath::D3d11va;
-                let shared = published(&s, Transport::SharedD3d11);
+                let shared = published(&s);
                 assert_eq!((planes.len(), shared.len()), (2, 2));
                 assert!(planes[0].1 != planes[1].1);
                 let mut worst = 0;

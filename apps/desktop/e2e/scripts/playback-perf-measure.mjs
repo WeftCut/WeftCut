@@ -277,16 +277,18 @@ export async function threadTargets(argv, engineOnly) {
 }
 
 export function engineRoute(route, platform, lead, forcedLane, threads) {
-  const mode = route === "engine-copy" || platform !== "win32" ? "copy" : "viewer";
+  const copy = route === "engine-copy";
+  const mode = copy || platform !== "win32" ? "copy" : "viewer";
   return {
     label: "engine-" + mode, setting: "auto", nativeMode: mode,
-    forcedLane: forcedLane === "software" ? "sw" : forcedLane,
-    env: { WEFTCUT_NATIVE_VIDEO: mode, ...threads?.env, ...(lead !== undefined && { WEFTCUT_E2E_VIDEO_LEAD: lead }) },
+    delivery: mode === "viewer" ? "shared-d3d11" : "bytes",
+    forcedLane: copy || forcedLane === "software" ? "sw" : forcedLane,
+    env: { WEFTCUT_NATIVE_VIDEO: mode, ...(copy && { WEFTCUT_FORCE_HW_LANE: "software" }), ...threads?.env, ...(lead !== undefined && { WEFTCUT_E2E_VIDEO_LEAD: lead }) },
   };
 }
 
 export function enginePinError(plan, spec) {
-  if (spec.nativeMode === "copy" && plan.transport !== "planes") return `expected planes, found ${plan.transport}`;
+  if (plan.delivery !== spec.delivery) return `expected ${spec.delivery}, found ${plan.delivery}`;
   const lanes = plan.clips.map((c) => c.lane);
   if (spec.forcedLane && lanes.some((lane) => lane !== spec.forcedLane))
     return `${spec.forcedLane} unavailable for this fixture (planned ${lanes.join(", ")})`;
@@ -397,7 +399,7 @@ export function enginePlan(events, picture, layerIds, atMs = Infinity) {
   const serving = events.findLast((e) => e.kind === "serving" && e.atMs <= atMs);
   if (!serving || !sameRevision(serving.scope, picture)) return null;
   const plan = events.findLast((e) => e.kind === "Planned" && e.atMs <= serving.atMs && sameScope(e.scope, serving.scope));
-  if (!plan || plan.transport !== picture.transport || plan.clips.length !== layerIds.length ||
+  if (!plan || plan.delivery !== picture.delivery || plan.clips.length !== layerIds.length ||
       !layerIds.every((id) => plan.clips.some((c) => c.layerId === id))) return null;
   return plan;
 }
@@ -450,7 +452,7 @@ function screenDrift(before, screen) {
     if (screen.giveBacks[reason] !== before.giveBacks[reason]) return `giveBacks ${reason}`;
   }
   const picture = screen.submitted;
-  if (!picture || !sameRevision(before.submitted, picture) || before.submitted.transport !== picture.transport)
+  if (!picture || !sameRevision(before.submitted, picture) || before.submitted.delivery !== picture.delivery)
     return "submitted engine picture changed route or vanished";
   return null;
 }
@@ -510,11 +512,11 @@ export function joinPictureStages(capture, pictures, stages, plan) {
     const { received, dequeued, converting, converted, posted } = match(preload.get(id));
     const { arrived, tick, drawing, drawn, updated, rendering, rendered } = match(page.get(id));
     const input = elapsed(dequeued, converting);
-    const planes = plan.transport === "planes";
+    const bytes = plan.delivery === "bytes";
     records.push({ worker, scope, epoch, id, payloadBytes, shown: Number.isFinite(rendered), ms: {
       pipe: pipeMs ?? null,
       main: elapsed(atMs, sent), send: elapsed(sending, sent), transit: elapsed(sent, received),
-      queue: elapsed(received, dequeued), imageData: planes ? input : null, getVideoFrame: planes ? null : input,
+      queue: elapsed(received, dequeued), imageData: bytes ? input : null, getVideoFrame: bytes ? null : input,
       bitmap: elapsed(converting, converted), release: elapsed(converted, posted), handoff: elapsed(posted, arrived),
       tickWait: elapsed(arrived, tick), beforeDraw: elapsed(tick, drawing), canvas: elapsed(drawing, drawn), source: elapsed(drawn, updated),
       beforeRender: elapsed(updated, rendering), render: elapsed(rendering, rendered), return: elapsed(received, acknowledged),

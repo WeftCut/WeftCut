@@ -17,7 +17,6 @@ export interface MainStage {
 
 export interface ViewerPage extends Device {
   stage?: MainStage
-  shared: boolean
   send(message: ViewerMessage): void
   texture(picture: PictureIdentity, texture: SlotTexture, released: () => void): Promise<void>
 }
@@ -61,8 +60,8 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
     for (const loan of imports) if (loan.set === set && loan.lost) loan.finish()
   }
 
-  function launch(transport: Launch['transport']) {
-    const { provider, sessions } = outputProvider(transport, page, live)
+  function launch(delivery: Launch['delivery']) {
+    const { provider, sessions } = outputProvider(delivery, page, live)
     return {
       provider,
       event(event: Event) {
@@ -83,15 +82,14 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
     }
   }
 
-  function publish({ body: { scope, publication }, release, bytes: data }: Picture) {
+  function publish({ body: { scope, publication, delivery }, release, bytes: data }: Picture) {
     const set = serving
     const { positionUs, output, outputSet } = publication
     if (!set || set.retired || outputSet !== set.outputSet || publication.epoch !== epoch) return release()
     const { width, height } = set
     const id = String(++serial)
-    const transport = data ? 'planes' : 'shared-d3d11'
     const picture: PictureIdentity = {
-      id, transport, width, height, view: String(scope.view), revision: String(scope.revision),
+      id, delivery, width, height, view: String(scope.view), revision: String(scope.revision),
       epoch: String(epoch), positionUs: String(positionUs),
     }
     // The document forwards the same publication synchronously. Capture its
