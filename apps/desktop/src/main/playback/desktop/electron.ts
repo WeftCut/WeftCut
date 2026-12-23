@@ -40,6 +40,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   const args = [page ? viewerIpc.argument : viewerIpc.clockArgument]
   const processHooks = { guard: inputs.guard, release: inputs.release }
   const test: Pick<Desktop, 'documentEvent' | 'workerEvent' | 'epochBase'> = {}
+  let request: ((session: string) => void) | undefined
+  let yielded: ((scope: unknown) => void) | undefined
   if (process.env.WEFTCUT_E2E_BUILD === '1') {
     if (page) {
       // Exercise an epoch outside Number's exact range through the real
@@ -63,10 +65,14 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       if (event.kind === 'Failure') record(event)
     }
     processHooks.guard = pid => { pids.push(pid); return inputs.guard(pid) }
-    Object.assign(app, { nativeVideoInspection: () => json({
-      events, pids, preview: previewGpuBudget.snapshot(), buffers: gpuBufferBudget.snapshot(),
-      reservedMiB: resourceSnapshot().reserved_mib,
-    }) })
+    let lastRequest: { session: string, sequence: number } | undefined
+    request = session => { lastRequest = { session, sequence: (lastRequest?.sequence ?? 0) + 1 } }
+    function budgets() {
+      const { holders, reserved_mib: reservedMiB } = resourceSnapshot()
+      return { preview: previewGpuBudget.snapshot(), buffers: gpuBufferBudget.snapshot(), reservedMiB, holders }
+    }
+    yielded = scope => record({ kind: 'yielded', scope, ...budgets() })
+    Object.assign(app, { nativeVideoInspection: () => json({ events, pids, lastRequest, ...budgets() }) })
   }
 
   function probeFailure(reason: string) {
@@ -131,6 +137,14 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       })
       if (page) contents.ipc.on(viewerIpc.release, (event, id: ViewerRelease) => {
         if (current(event) && typeof id === 'string') host.acknowledge?.(id)
+      })
+      if (page && request) contents.ipc.on('decodeSession:cmd', (event, session: string, command: { type?: string }) => {
+        if (current(event) && command?.type === 'request') request?.(session)
+      })
+      if (page) contents.ipc.on(viewerIpc.yielded, (event, scope: unknown) => {
+        if (!current(event)) return
+        yielded?.(scope)
+        host.yielded(scope)
       })
       contents.on('did-start-navigation', details => {
         if (details.isMainFrame && !details.isSameDocument) host.editorGone()

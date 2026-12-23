@@ -1,4 +1,4 @@
-import { Container, Sprite, Texture, type Application } from 'pixi.js'
+import { Container, RenderTexture, Sprite, Texture, type Application } from 'pixi.js'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { Open, PictureIdentity, Tick } from '../../../shared/nativeViewer'
 import { Compositor } from '../Compositor'
@@ -65,11 +65,16 @@ function fixture() {
   let revision = 0
   let serial = 0
   let view = 1
-  let now = 0
   const listeners = new Set<() => void>()
   const read = vi.fn(() => inputs)
   let submit!: () => void
-  const app = { stage, ticker: { remove() {}, add(fn: () => void) { submit = fn } }, render: vi.fn() } as unknown as Application
+  let playing = false
+  const frozen = new Map<RenderTexture, string>()
+  let renderFailed = false
+  const render = vi.fn(({ container, target }: { container: Container, target: RenderTexture }) => {
+    frozen.set(target, container === output && !suspended ? rendered() : 'empty')
+  })
+  const app = { stage, screen: { width: 8, height: 4 }, renderer: { resolution: 0.5, render }, ticker: { remove() {}, add(fn: () => void) { submit = fn } }, render: vi.fn() } as unknown as Application
   installTimedPresent(app)
   const compositor = {
     app, stage: output,
@@ -94,11 +99,12 @@ function fixture() {
       compositor.viewer?.afterVisual(time)
     },
   } as unknown as Compositor
-  const screen = createPresentation()
+  const report = vi.fn((_scope: { view: string, revision: string }) => ({ sessions, suspended, pixel: rendered() }))
+  const screen = createPresentation(report)
   const detach = screen.attach(app, compositor, {
     read,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
-  }, () => playhead)
+  }, () => playhead, () => playing)
   const queue = createSelection<ImageBitmap>(opening.viewer.capacity, () => {})
   const closes: ReturnType<typeof vi.fn>[] = []
   const scope = () => ({ view: String(view), revision: String(revision), epoch: String(epoch) })
@@ -113,6 +119,21 @@ function fixture() {
     screen.control({ ...opening, ...scope() })
     begin()
   }
+  function deny() {
+    queue.clear()
+    screen.control({ kind: 'clear', reason: 'denied', makeRoom: {
+      view: String(view), revision: String(revision), firstMs: limits.firstMs,
+    } })
+  }
+  function retry() {
+    screen.control({ kind: 'preparing', scope: scope() })
+    screen.control({ ...opening, ...scope() })
+    begin()
+  }
+  function transport(requested: boolean) {
+    playing = requested
+    compositor.viewer?.refresh()
+  }
   function arrive(position: number, width = 4, height = 2) {
     const picture: PictureIdentity = { ...scope(), id: String(++serial), positionUs: String(position),
       transport: 'planes', width, height }
@@ -122,12 +143,12 @@ function fixture() {
     return picture
   }
   function tick(position: number, advance = 0, playing = true) {
-    now += advance
+    vi.advanceTimersByTime(advance)
     playhead = position
     const selected = queue.tick(BigInt(position))
     const t: Tick = { epoch: String(epoch), playing, tickUs: String(position), outcome: selected.outcome,
       picture: selected.outcome === 'none' ? null : selected.entry.picture }
-    screen.present(t, selected, now)
+    screen.present(t, selected, performance.now())
     compositor.compositeFrame(position)
     submit()
     return screen.snapshot()!
@@ -146,6 +167,7 @@ function fixture() {
     if (shown[0] === pixi) return 'pixi-' + time
     const sprite = shown[0] as Sprite
     expect(sprite.texture.destroyed).toBe(false)
+    if (sprite.texture instanceof RenderTexture) return frozen.get(sprite.texture)!
     return sprite.texture.source.resource.pixel as string
   }
   function dispose() {
@@ -153,19 +175,166 @@ function fixture() {
     queue.clear()
     for (const close of closes) expect(close).toHaveBeenCalledOnce()
     for (const spy of [destroy, release, sprites]) {
-      expect(new Set(spy.mock.contexts).size).toBe(canvases.length)
-      expect(spy.mock.calls).toHaveLength(canvases.length)
+      const total = canvases.length + (spy === release ? 0 : frozen.size) - Number(spy === sprites && renderFailed)
+      expect(new Set(spy.mock.contexts).size).toBe(total)
+      expect(spy.mock.calls).toHaveLength(total)
     }
     expect(stage.children).toEqual([background, output, overlay])
   }
   edit()
   return { tick, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue,
-    detach, compositor, read, canvases, draws, output,
-    advance(ms: number) { now += ms },
+    failRender() {
+      renderFailed = true
+      render.mockImplementationOnce(({ target }) => { frozen.set(target, 'failed'); throw Error('render') })
+    },
+    deny, retry, transport, report, render, frozen, detach, compositor, read, canvases, draws, output,
+    advance(ms: number) { vi.advanceTimersByTime(ms) },
     bound(value: boolean) { bound = value },
     state: () => ({ sessions, suspended, composites }), snapshot: () => screen.snapshot()!,
     ready(value: boolean) { ready = value }, fail() { fail = true } }
 }
+
+test('a plain denial keeps composing through pause without a snapshot or report', () => {
+  const f = fixture()
+  f.transport(true)
+  f.screen.control({ kind: 'clear', reason: 'denied' })
+  f.transport(false)
+  expect(f.tick(9, 0, false)).toMatchObject({ owner: 'pixi', reason: 'denied', yields: 0 })
+  expect(f.rendered()).toBe('pixi-9')
+  expect(f.render).not.toHaveBeenCalled()
+  expect(f.report).not.toHaveBeenCalled()
+  f.dispose()
+})
+
+test('a paused denial renders only the live scene before closing sessions and reporting, then replaces it on the due tick', () => {
+  const f = fixture()
+  f.tick(7, 0, false)
+  const count = f.state().composites
+  f.deny()
+  expect(f.render).toHaveBeenCalledOnce()
+  const { target, container } = f.render.mock.calls[0]![0]
+  expect(container).toBe(f.output)
+  expect(target.source).toMatchObject({ pixelWidth: 4, pixelHeight: 2 })
+  expect(f.report).toHaveBeenCalledWith({ view: '1', revision: '1' })
+  expect(f.report).toHaveReturnedWith({ sessions: false, suspended: true, pixel: 'pixi-7' })
+  expect(f.canvases).toHaveLength(0)
+  f.transport(true)
+  f.retry()
+  expect(f.tick(8)).toMatchObject({ owner: 'yielded', positionUs: 7, picture: null, yields: 1, taken: 0 })
+  expect(f.rendered()).toBe('pixi-7')
+  const picture = f.arrive(9)
+  expect(f.tick(9)).toMatchObject({ owner: 'engine', picture, ownerCompositeCount: count,
+    yields: 1, taken: 1, yieldGiveBacks: {}, snapshotMs: expect.any(Number), yieldToPictureMs: expect.any(Number) })
+  expect(f.rendered()).toBe(picture.id)
+  expect(target.destroyed).toBe(true)
+  expect(console.info).toHaveBeenCalledTimes(2)
+  expect(console.info).toHaveBeenNthCalledWith(1, expect.stringContaining('[native-video] yielded view=1 revision=1 snapshotMs='))
+  expect(console.info).toHaveBeenNthCalledWith(2, '[native-video] yield outcome taken view=1 revision=1')
+  f.dispose()
+})
+
+test.each(['denied', 'refused', 'failed', 'first'] as const)('retry %s lends the frozen scene until Pixi binds and allows only a new revision to yield', outcome => {
+  const f = fixture()
+  f.tick(1)
+  f.deny()
+  const [target] = f.frozen.keys()
+  f.ready(false)
+  f.retry()
+  f.tick(2)
+  if (outcome === 'first') vi.advanceTimersByTime(limits.firstMs + 1)
+  else if (outcome === 'denied') f.deny()
+  else f.screen.control({ kind: 'clear', reason: outcome })
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason: outcome, yieldGiveBacks: { [outcome]: 1 }, taken: 0 })
+  expect(f.state().sessions).toBe(true)
+  expect(f.rendered()).toBe('pixi-1')
+  expect(target!.destroyed).toBe(false)
+  f.ready(true)
+  f.tick(3)
+  expect(f.rendered()).toBe('pixi-3')
+  expect(target!.destroyed).toBe(true)
+  f.retry()
+  f.deny()
+  f.change()
+  expect(f.report).toHaveBeenCalledOnce()
+  expect(f.snapshot().owner).toBe('pixi')
+  f.edit()
+  f.deny()
+  expect(f.snapshot()).toMatchObject({ owner: 'yielded', yields: 2, yieldGiveBacks: { [outcome]: 1 } })
+  f.dispose()
+})
+
+test('a successor view ends the previous yield and can yield even at the same revision', () => {
+  const f = fixture()
+  f.deny()
+  f.edit(true)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', yieldGiveBacks: { ended: 1 } })
+  f.deny()
+  expect(f.snapshot().owner).toBe('yielded')
+  expect(f.report.mock.calls.flat()).toEqual([{ view: '1', revision: '1' }, { view: '2', revision: '1' }])
+  f.dispose()
+})
+
+test('preparation without a selection cannot outlive the yield deadline even across playback breaks', () => {
+  const f = fixture()
+  f.deny()
+  vi.advanceTimersByTime(limits.firstMs - 1)
+  f.screen.control({ kind: 'preparing' })
+  f.transport(true)
+  f.begin()
+  expect(f.snapshot().owner).toBe('yielded')
+  vi.advanceTimersByTime(2)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', yieldGiveBacks: { first: 1 } })
+  f.retry()
+  f.arrive(0)
+  expect(f.tick(0).owner).toBe('pixi')
+  f.dispose()
+})
+
+test('snapshot failure releases the target and leaves the live scene and sessions alone', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const f = fixture()
+  f.failRender()
+  f.deny()
+  f.change()
+  expect(f.report).not.toHaveBeenCalled()
+  expect(f.state().sessions).toBe(true)
+  expect(f.rendered()).toBe('pixi-0')
+  expect([...f.frozen.keys()].every(t => t.destroyed)).toBe(true)
+  expect(f.render).toHaveBeenCalledOnce()
+  f.dispose()
+})
+
+test('capture cannot read the outgoing yield texture even if all active clips have bound', async () => {
+  const f = fixture()
+  f.tick(1)
+  f.deny()
+  f.ready(false)
+  let wake!: FrameRequestCallback
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { wake = cb })
+  const read = vi.fn(async () => f.rendered())
+  const capture = f.screen.captureAt(2, read)
+  expect(read).not.toHaveBeenCalled()
+  expect(f.snapshot().yieldGiveBacks).toEqual({ capture: 1 })
+  expect(f.rendered()).toBe('pixi-1')
+  f.ready(true)
+  wake(0)
+  expect(await capture).toBe('pixi-2')
+  f.dispose()
+})
+
+test('a replacement panel retires the frozen scene without yielding twice or leaking its deadline', () => {
+  const f = fixture()
+  f.deny()
+  const [target] = f.frozen.keys()
+  const app = { stage: new Container() } as unknown as Application
+  const next = { stage: app.stage.addChild(new Container()), presentationSnapshot: () => ({ ownerCompositeCount: 0 }) } as unknown as Compositor
+  const stop = f.screen.attach(app, next, { read: f.read, subscribe: () => () => {} }, () => 0)
+  expect(target!.destroyed).toBe(true)
+  vi.advanceTimersByTime(limits.firstMs + 1)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', yields: 1, yieldGiveBacks: { ended: 1 } })
+  stop()
+  f.dispose()
+})
 
 test('the due picture replaces Pixi below overlays, survives breaks and bridges cold decoder startup', () => {
   const f = fixture()
@@ -208,6 +377,22 @@ const changes: [string, Partial<Inputs>][] = [
   ['resolution', { settings: { ...normal.settings, playback_resolution: 'half' } }],
   ['decode', { settings: { ...normal.settings, decode_engine: 'ffmpeg' } }],
 ]
+
+test.each(changes)('%s defers a standing denial and interrupts a yield without another tick', (reason, change) => {
+  const f = fixture()
+  f.change(change)
+  f.deny()
+  expect(f.report).not.toHaveBeenCalled()
+  f.change()
+  expect(f.snapshot().owner).toBe('yielded')
+  f.change(change)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason, yieldGiveBacks: { [reason]: 1 } })
+  f.change()
+  f.tick(1)
+  expect(f.rendered()).toBe('pixi-1')
+  expect(f.report).toHaveBeenCalledOnce()
+  f.dispose()
+})
 
 test.each(changes)('%s hands back before another tick and returns on a current selection', (reason, change) => {
   const f = fixture()
@@ -328,7 +513,57 @@ test.for([23, 89, 521])('ownership, progress, continuity and lifetime across mix
   let stalls = 0
   for (let i = 0; i < 500; i++) {
     const before = f.snapshot()
-    const event = pick(12)
+    const event = pick(14)
+    if (event >= 12) {
+      f.screen.control({ kind: 'clear' })
+      f.change()
+      f.edit(pick(2) === 0)
+      eligible = true
+      blocked = false
+      const playing = event === 13
+      f.transport(playing)
+      const count = f.tick(++t, 0, playing).ownerCompositeCount
+      f.deny()
+      if (playing) {
+        expect(f.snapshot()).toMatchObject({ owner: 'pixi', yields: before.yields })
+        expect(f.tick(++t).ownerCompositeCount).toBeGreaterThan(count)
+        expect(f.state().sessions).toBe(true)
+        f.transport(false)
+      }
+      const frozen = f.snapshot()
+      expect(frozen).toMatchObject({ owner: 'yielded', yields: before.yields + 1 })
+      expect(f.report).toHaveBeenCalledTimes(frozen.yields)
+      expect(f.rendered()).toBe('pixi-' + t)
+      expect(f.state()).toMatchObject({ sessions: false, suspended: true })
+      f.retry()
+      if (pick(2)) f.transport(true)
+      const pixel = f.rendered()
+      expect(f.tick(++t).ownerCompositeCount).toBe(frozen.ownerCompositeCount)
+      expect(f.rendered()).toBe(pixel)
+      const result = pick(4)
+      if (result === 0) {
+        const picture = f.arrive(t)
+        expect(f.tick(t)).toMatchObject({ owner: 'engine', taken: before.taken + 1 })
+        expect(f.rendered()).toBe(picture.id)
+      } else {
+        f.ready(false)
+        if (result === 1) f.deny()
+        else if (result === 2) f.change({ crop: true })
+        else vi.advanceTimersByTime(limits.firstMs + 1)
+        expect(f.snapshot().owner).toBe('pixi')
+        expect(f.rendered()).toBe(pixel)
+        f.ready(true)
+        f.change()
+        f.transport(false)
+        f.deny()
+        expect(f.tick(t)).toMatchObject({ owner: 'pixi', yields: frozen.yields })
+        expect(f.rendered()).toBe('pixi-' + t)
+        f.edit()
+      }
+      const { taken, yields, yieldGiveBacks } = f.snapshot()
+      expect(Object.values(yieldGiveBacks).reduce((n, count) => n + count, taken)).toBe(yields)
+      continue
+    }
     if (event === 0) {
       f.edit(pick(3) === 0)
       blocked = false

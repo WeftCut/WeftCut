@@ -4,6 +4,7 @@ import type { GovernorOptions } from '../governor'
 import { startWorker, type Event, type Host } from '../worker'
 import { admission } from './admission'
 import { proxyFiles, type Files } from './files'
+import { createHandover } from './handover'
 import { json, playbackLog, type Log } from './log'
 import { pageClock } from './playhead'
 import { inspection, viewer } from './policy'
@@ -28,6 +29,7 @@ export interface Desktop {
 export function createPlayback(desktop: Desktop) {
   const log = playbackLog(desktop.log)
   const page = desktop.viewer && createViewer(desktop.viewer, log)
+  let handover: ReturnType<typeof createHandover> | undefined
   let sharedLaunch = false
   let watching = false
   let disabled = false
@@ -40,12 +42,21 @@ export function createPlayback(desktop: Desktop) {
   let unsubscribe: (() => void) | undefined
   let serial = 0n
 
+  function clear(message: Extract<Control, { kind: 'clear' }>) {
+    if (handover) {
+      clock.stop(undefined)
+      handover.clear(message)
+    } else clock.stop(message)
+  }
+
   function detach() {
+    handover?.supersede()
     page?.end()
     log.cancel()
     // Navigation has already released the sender's leases. A clear would
     // make the departing page open Pixi decoders after that cleanup.
-    if (attached) clock.stop(watching ? { kind: 'clear' } : undefined)
+    if (attached && watching && !quitting) clear({ kind: 'clear' })
+    else clock.stop(undefined)
     unsubscribe?.()
     unsubscribe = undefined
     sharedLaunch = false
@@ -62,6 +73,8 @@ export function createPlayback(desktop: Desktop) {
       log.line('Missing worker binary ' + desktop.process.binary, true)
       return
     }
+    handover?.supersede()
+    if (page) handover = createHandover(clock.stop)
     attached = project
     document.attach({
       snapshot: () => project.snapshot(),
@@ -83,7 +96,8 @@ export function createPlayback(desktop: Desktop) {
       unsubscribe?.()
       sharedLaunch = options.transport === 'shared-d3d11'
       const delivery = page?.launch(options.transport)
-      const governor = admission(desktop.budgets, options.transport, document.capacityChanged, delivery?.provider, desktop.viewer?.luid)
+      const credits = handover?.worker(worker)
+      const governor = admission(desktop.budgets, options.transport, document.capacityChanged, delivery?.provider, desktop.viewer?.luid, credits)
       unsubscribe = governor.unsubscribe
       let negotiated = false
       return (desktop.start ?? startWorker)({
@@ -113,6 +127,7 @@ export function createPlayback(desktop: Desktop) {
           const failedLaunch = event.kind === 'Failure' && !negotiated && worker === serial
           if (failedLaunch) disabled = true
           send(event)
+          if (event.kind === 'Settled') credits?.settled()
           if (event.kind === 'Ended' || event.kind === 'Refused') governor.finished(event.body.scope.session)
           if (failedLaunch) detach()
         },
@@ -122,9 +137,11 @@ export function createPlayback(desktop: Desktop) {
       log.document(event)
       desktop.documentEvent?.(event)
       if ('view' in event) {
+        const scope = { view: String(event.view), revision: String(event.revision) }
         if (event.kind === 'preparing') {
+          handover?.supersede(scope)
           page?.preparing()
-          clock.stop({ kind: 'preparing', scope: { view: String(event.view), revision: String(event.revision) } })
+          clock.stop({ kind: 'preparing', scope })
         } else if (event.kind === 'serving' && attached) {
           page?.serve(event.scope)
           if (page) log.serving()
@@ -132,9 +149,13 @@ export function createPlayback(desktop: Desktop) {
         } else if (event.kind !== 'staged') {
           if (event.kind === 'failed') page?.end()
           else page?.preparing()
-          clock.stop({ kind: 'clear', reason: event.kind === 'serving' ? 'ended' : event.kind })
+          if (page && event.kind === 'denied' && viewer.canMakeRoom(event.reason.admissionDenied)) {
+            // A plan can be denied before the first open carries the limits.
+            clear({ kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: viewer.page.limits.firstMs } })
+          } else clear({ kind: 'clear', reason: event.kind === 'serving' ? 'ended' : event.kind })
         }
       } else if (event.kind === 'Picture') {
+        handover?.picture()
         if (page) page.publish(event)
         else event.release()
       }
@@ -148,6 +169,9 @@ export function createPlayback(desktop: Desktop) {
     },
     editorGone() { watching = false; detach(); page?.gone() },
     acknowledge: page?.acknowledge,
+    yielded(value: unknown) {
+      if (handover?.yielded(value)) document.capacityChanged()
+    },
     observe: clock.receive,
     summary: clock.summary,
     gpuLost() {

@@ -112,6 +112,7 @@ export function installViewer(
   }
   if (viewer) {
     const send = latest((args: Parameters<NonNullable<ClockBridge['summary']>>) => ipc.invoke(viewerIpc.summary, ...args))
+    api.yielded = scope => ipc.send(viewerIpc.yielded, scope)
     api.summary = (...args) => { void send(args) }
   }
   bridge.exposeInMainWorld('__weftcutClock', api)

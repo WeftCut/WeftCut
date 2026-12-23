@@ -9,7 +9,7 @@ import type { Compositor } from '../Compositor'
 import { current, observe, snapshot } from './page'
 
 function panel() {
-  const app = { stage: new Container() } as unknown as Application
+  const app = { stage: new Container(), screen: { width: 1, height: 1 }, renderer: { resolution: 1, render: vi.fn() } } as unknown as Application
   return {
     app, stage: app.stage.addChild(new Container()), setSuspended: vi.fn(),
     setAnchorTime: vi.fn(), compositeFrame: vi.fn(),
@@ -34,17 +34,18 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
   const ready = new Promise<void>(resolve => { connected = resolve })
   const bridge: ClockBridge = {
     connect(listener) { control = listener; control(open); connected() },
-    observe: vi.fn(), summary: vi.fn(),
+    observe: vi.fn(), summary: vi.fn(), yielded: vi.fn(),
   }
   const addEventListener = vi.fn()
   vi.stubGlobal('window', { __weftcutClock: bridge, addEventListener, removeEventListener: vi.fn() })
   let seek!: () => void
   let state!: (next: { requestedPlaying: boolean }) => void
   let audible: number | null = 0
+  let playing = false
   const audio = {
     onSeek(cb: () => void) { seek = cb; return vi.fn() },
     onStateChange(cb: typeof state) { state = cb; return vi.fn() },
-    positionUs: () => 0, presentationUs: () => audible, isPlaying: () => false, isPlayRequested: () => false,
+    positionUs: () => 0, presentationUs: () => audible, isPlaying: () => false, isPlayRequested: () => playing,
   } as unknown as PreviewAudioEngine
   const abandoned = panel()
   observe(audio, () => true, abandoned).dispose()
@@ -84,6 +85,7 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
     vi.advanceTimersByTime(1)
     page.tick(20)
     expect(snapshot()).toMatchObject({ owner: 'engine', tick: { outcome: 'hold' } })
+    playing = true
     state({ requestedPlaying: true })
     expect(arrive('20', current()!.tick.epoch)).toHaveBeenCalledOnce()
     const next = { ...open, revision: '2', firstEpoch: '10' }
@@ -108,6 +110,18 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
     useCompositionAnchorStore.setState(anchors)
     control({ kind: 'clear', reason: 'denied' })
     expect(snapshot()?.reason).toBe('denied')
+    const scope = { view: '2', revision: '1' }
+    control({ ...open, ...scope })
+    control({ kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: limit } })
+    page.tick(20)
+    expect(bridge.yielded).not.toHaveBeenCalled()
+    playing = false
+    state({ requestedPlaying: false })
+    expect(snapshot()?.owner).toBe('yielded')
+    expect(bridge.yielded).toHaveBeenCalledWith(scope)
+    playing = true
+    state({ requestedPlaying: true })
+    expect(snapshot()?.owner).toBe('yielded')
   } finally {
     page.dispose()
     useCompositionAnchorStore.setState(anchors)

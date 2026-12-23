@@ -3,6 +3,7 @@ export const viewerIpc = {
   clockArgument: '--weftcut-native-clock',
   message: 'nativeViewer:message',
   release: 'nativeViewer:release',
+  yielded: 'nativeViewer:yielded',
   observe: 'nativeViewer:observe',
   summary: 'nativeViewer:summary',
   texture: 'nativeViewer:texture',
@@ -40,7 +41,12 @@ export type ViewEnd = 'refused' | 'denied' | 'failed' | 'ended'
 export type GiveBack = ViewEnd | 'hidden' | 'export' | 'nested' | 'transform' | 'effect' | 'color'
   | 'crop' | 'path' | 'monitor' | 'resolution' | 'decode' | 'capture' | 'draw' | 'first' | 'stall' | 'lag' | 'none'
 export interface Screen {
-  owner: 'engine' | 'pixi'
+  owner: 'engine' | 'pixi' | 'yielded'
+  yields: number
+  taken: number
+  yieldGiveBacks: Partial<Record<GiveBack, number>>
+  snapshotMs: number | null
+  yieldToPictureMs: number | null
   reason: GiveBack | 'preparing' | 'waiting' | null
   positionUs: number
   picture: PictureIdentity | null
@@ -56,9 +62,10 @@ export type Open = Opening & {
   viewer?: { capacity: number, summaryMs: number, limits: PresentationLimits }
 }
 
+export type ViewRevision = Pick<Opening, 'view' | 'revision'>
 export type Control = Open
-  | { kind: 'preparing', scope?: Pick<Opening, 'view' | 'revision'> }
-  | { kind: 'clear', reason?: ViewEnd }
+  | { kind: 'preparing', scope?: ViewRevision }
+  | { kind: 'clear', reason?: ViewEnd, makeRoom?: ViewRevision & { firstMs: number } }
 export type ViewerMessage = Control | { kind: 'picture', picture: PictureIdentity, bytes: Uint8Array }
 export type TextureTag = { type: typeof viewerIpc.texture, picture: PictureIdentity }
 export type ViewerRelease = PictureIdentity['id']
@@ -81,6 +88,7 @@ declare global {
 export interface ClockBridge {
   connect(control: (message: Control) => void): void
   observe(sample: Observation): void
+  yielded?(scope: ViewRevision): void
   summary?(opening: Opening, summary: Summary): void
 }
 

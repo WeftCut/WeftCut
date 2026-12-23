@@ -88,7 +88,7 @@ test('packaging and the switch gate the module, subscriptions and launches befor
     editor.removeAllListeners()
     editor.ipc.removeAllListeners()
     await boot(false, mode)
-    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release])
+    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release, viewerIpc.yielded])
     expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, {
       kind: 'preparing', scope: { view: expect.any(String), revision: expect.any(String) },
     })
@@ -264,6 +264,23 @@ async function windowsEditor(mode: 'viewer' | 'copy') {
   return { editor, frame, host, worker }
 }
 
+test('only the watched editor main frame can report a yield', async () => {
+  const { editor, frame, worker } = await windowsEditor('copy')
+  const mainFrame = {}
+  frame.mockReturnValue(mainFrame)
+  worker.serve()
+  const scope = worker.scope()
+  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'sessions' } } })
+  const identity = { view: String(scope.view), revision: String(scope.revision) }
+  for (const senderFrame of [null, {}]) editor.ipc.emit(viewerIpc.yielded, { senderFrame }, identity)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(worker.stages).toHaveLength(1)
+  editor.ipc.emit(viewerIpc.yielded, { senderFrame: mainFrame }, identity)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(worker.stages).toHaveLength(2)
+  editor.emit('destroyed')
+})
+
 test('a detached main frame returns the shared picture before any import', async () => {
   const { editor, frame, host, worker } = await windowsEditor('viewer')
   const transport = 'shared-d3d11'
@@ -303,4 +320,33 @@ test('Windows copy forces planes even when every video supports D3D11VA', async 
   expect(host.launch.transport).toBe('planes')
   expect(app.listenerCount('child-process-gone')).toBe(0)
   editor.emit('destroyed')
+})
+
+test('the E2E journal keeps the requesting session and the ledger at yield time', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const resources = await import('../../resources')
+  const sample = vi.spyOn(resources, 'resourceSnapshot')
+  const ledger = (mib: number) => ({
+    active: 1, waiting: 0, reserved_mib: mib, cpu_threads: 0, holders: [{ kind: 'editor', mib, threads: 0 }],
+  })
+  try {
+    const { editor, frame } = await windowsEditor('copy')
+    const mainFrame = {}
+    frame.mockReturnValue(mainFrame)
+    const scope = { view: '1', revision: '1' }
+    sample.mockReturnValue(ledger(1))
+    editor.ipc.emit('decodeSession:cmd', { senderFrame: mainFrame }, 'first', { type: 'request' })
+    editor.ipc.emit('decodeSession:cmd', { senderFrame: mainFrame }, 'second', { type: 'request' })
+    editor.ipc.emit('decodeSession:cmd', { senderFrame: mainFrame }, 'first', { type: 'release' })
+    editor.ipc.emit(viewerIpc.yielded, { senderFrame: mainFrame }, scope)
+    sample.mockReturnValue(ledger(2))
+    const journal = JSON.parse((app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())
+    expect(journal.lastRequest).toEqual({ session: 'second', sequence: 2 })
+    expect(journal.events.at(-1)).toMatchObject({ kind: 'yielded', scope, reservedMiB: 1, holders: ledger(1).holders })
+    expect(journal.holders).toEqual(ledger(2).holders)
+    editor.emit('destroyed')
+  } finally {
+    sample.mockRestore()
+    vi.unstubAllEnvs()
+  }
 })

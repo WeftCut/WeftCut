@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
+import { interiorTolerance } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
@@ -116,8 +117,8 @@ function compare(name: string, a: PNG, b: PNG) {
     }
   }
   console.log(name, { interior, edge })
-  expect.soft(Math.max(...interior), name + ' RGBA ' + interior).toBeLessThanOrEqual(3)
-  expect.soft(Math.max(...edge), name + ' rotated edge RGBA ' + edge).toBeLessThanOrEqual(3 + Math.ceil(255 / 4))
+  expect.soft(Math.max(...interior), name + ' RGBA ' + interior).toBeLessThanOrEqual(interiorTolerance)
+  expect.soft(Math.max(...edge), name + ' rotated edge RGBA ' + edge).toBeLessThanOrEqual(interiorTolerance + Math.ceil(255 / 4))
 }
 
 test('software decode of one saved project agrees across the entire captured RGBA frame @serial', async () => {

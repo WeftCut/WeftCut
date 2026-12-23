@@ -19,7 +19,7 @@ async function connect(bridge: ClockBridge) {
     const { createViewer, receivePictures } = await import('./viewer')
     const presentation = await import('./presentation')
     sources = presentation.stores
-    screen = presentation.createPresentation()
+    screen = presentation.createPresentation(bridge.yielded)
     viewer = createViewer(bridge.summary)
     receivePictures(viewer.arrive)
   }
@@ -52,11 +52,14 @@ export function observe(audio: PreviewAudioEngine, visible: () => boolean, compo
   if (compositor) void connected.then(() => {
     if (disposed || !screen) return
     const inputs = sources(visible, () => audio.presentationUs() === null)
-    detach = screen.attach(compositor.app, compositor, inputs, () => audio.positionUs())
+    detach = screen.attach(compositor.app, compositor, inputs, () => audio.positionUs(), () => audio.isPlayRequested())
   })
 
   function request(playing: boolean) {
-    if (clock.request(playing)) viewer?.begin()
+    if (clock.request(playing)) {
+      viewer?.begin()
+      if (!playing) compositor?.viewer?.refresh()
+    }
   }
   request(audio.isPlayRequested())
   const state = audio.onStateChange(next => request(next.requestedPlaying))

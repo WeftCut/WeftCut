@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
 import type { PictureIdentity, Screen, Tick } from '../../src/shared/nativeViewer'
 import { forceCloseApp, importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
+import { waitForProject } from './helpers/nativeViewer'
 import { alive } from './helpers/standIn'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
@@ -29,13 +30,6 @@ type Snapshot = {
 async function snapshot(app: ElectronApplication): Promise<Snapshot> {
   return JSON.parse(await app.evaluate(({ app }) =>
     (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection()))
-}
-
-async function waitForProject(page: Page, projectId: string) {
-  await page.waitForFunction(id => {
-    const api = window.__weftcutTest!
-    return api.projectStoreSummary()?.project_id === id && !!api.previewResourceProbe?.()
-  }, projectId, { timeout })
 }
 
 async function capturedPixel(page: Page, x: number, y: number) {
@@ -202,7 +196,7 @@ test('the canvas follows selection through seeks, edits, undo, capture, reload a
     await page.reload()
     await waitForHook(page, 'nativeVideoPicture')
     // Root installs the hooks before App subscribes and seeds its project mirror.
-    await waitForProject(page, projectId)
+    await waitForProject(page, projectId, timeout)
     await expect.poll(() => previous.filter(alive), { timeout }).toEqual([])
     await seek(page, second)
     const reloaded = await held(app, page, second, old)
@@ -211,7 +205,7 @@ test('the canvas follows selection through seeks, edits, undo, capture, reload a
     expect(reloaded.pixels).toEqual(flipped.pixels)
     const replacing = (await snapshot(app)).pids
     await invokeCmd(page, 'project_open', { path })
-    await waitForProject(page, projectId)
+    await waitForProject(page, projectId, timeout)
     await seek(page, second)
     expect((await held(app, page, second, reloaded)).view).not.toBe(reloaded.view)
     await expect.poll(() => replacing.filter(alive), { timeout }).toEqual([])
@@ -223,7 +217,7 @@ test('the canvas follows selection through seeks, edits, undo, capture, reload a
     }, { timeout }).toEqual({ held: null, alive: [], preview, buffers, reservedMiB })
     expect((await snapshot(app)).events.filter(e => e.kind === 'Failure' || e.kind === 'failed')).toEqual([])
     await invokeCmd(page, 'project_open', { path })
-    await waitForProject(page, projectId)
+    await waitForProject(page, projectId, timeout)
     await seek(page, first)
     await held(app, page, first)
     const { pids } = await snapshot(app)

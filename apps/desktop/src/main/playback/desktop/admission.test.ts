@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import * as governors from '../governor'
 import { accepted, setup } from '../governor/testing/budgets'
 import { capacity, next, plan, scope } from '../worker/testing/scripted'
 import { admission } from './admission'
@@ -102,4 +103,35 @@ test('a viewer denied at the set limit can retry when a predecessor returns its 
   retry.outputs.lease.release()
   for (const lease of held) lease.release()
   expect(snapshot()).toEqual(before)
+})
+
+test('the governor preview wrapper retains imported buffer bytes through session release', () => {
+  const { options, buffers, preview } = setup()
+  const create = vi.spyOn(governors, 'createDesktopGovernor')
+  const host = admission(options, plan.transport, vi.fn())
+  const wrapped = create.mock.calls[0][0].preview
+  const lease = preview.reserve('decoder', { width: 32, height: 32 })!
+  wrapped.release(lease, true)
+  expect(preview.snapshot().sessions.used).toBe(0)
+  expect(buffers.snapshot().used_bytes).toBe(lease.bufferLease.bytes)
+  buffers.release(lease.bufferLease)
+  host.unsubscribe()
+})
+
+test('a retiring worker wakes a replacement using the same session number', async () => {
+  const { options, limits } = setup()
+  const previous = admission(options, plan.transport, vi.fn())
+  const held = accepted(previous.plan(plan, new Map()))
+  previous.unsubscribe()
+  const notify = vi.fn()
+  const replacement = admission(options, plan.transport, notify)
+  limits.bytes = 0
+  expect(replacement.plan(plan, new Map())).toMatchObject({ reason: 'bytes' })
+  replacement.finished(plan.scope.session)
+  expect(notify).not.toHaveBeenCalled()
+  held.fixed.release()
+  held.outputs.lease.release()
+  await Promise.resolve()
+  expect(notify).toHaveBeenCalledOnce()
+  replacement.unsubscribe()
 })

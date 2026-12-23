@@ -1,4 +1,4 @@
-import type { Control, GiveBack, Opening, PresentationLimits, Tick } from '../../../shared/nativeViewer'
+import type { Control, GiveBack, PresentationLimits, Tick, ViewRevision } from '../../../shared/nativeViewer'
 import type { AppSettings } from '../../../shared/app-settings'
 
 export interface Inputs {
@@ -14,7 +14,7 @@ export interface Inputs {
   settings: Pick<AppSettings, 'decode_engine' | 'playback_resolution'>
 }
 
-export function ineligible(s: Inputs, control: Control, holding: boolean, capture: boolean): GiveBack | 'preparing' | null {
+export function ineligible(s: Inputs, control: Control | undefined, holding: boolean, capture: boolean): GiveBack | 'preparing' | null {
   if (s.exporting) return 'export'
   if (!s.visible) return 'hidden'
   if (!s.root) return 'nested'
@@ -27,15 +27,16 @@ export function ineligible(s: Inputs, control: Control, holding: boolean, captur
   if (s.monitor) return 'monitor'
   if (s.settings.playback_resolution !== 'full') return 'resolution'
   if (s.settings.decode_engine !== 'auto') return 'decode'
-  if (control.kind === 'clear') return control.reason ?? 'ended'
+  if (control?.kind === 'clear') return control.reason ?? 'ended'
   // An edit can prepare a successor while the last serving picture is held.
-  if (control.kind === 'preparing' && !holding) return 'preparing'
+  if (control?.kind === 'preparing' && !holding) return 'preparing'
   return null
 }
 
 export function createProgress() {
-  let scope: Pick<Opening, 'view' | 'revision'> | undefined
+  let scope: ViewRevision | undefined
   let limits: PresentationLimits | undefined
+  let firstMs = 0
   let blocked: GiveBack | null = null
   let waiting: number | undefined
   let advanced: number | undefined
@@ -47,19 +48,24 @@ export function createProgress() {
   }
 
   function control(message: Control) {
-    const next = message.kind === 'open' ? message : message.kind === 'preparing' ? message.scope : undefined
-    if (message.kind === 'open') limits = message.viewer?.limits
+    const next = message.kind === 'open' ? message : message.kind === 'preparing' ? message.scope : message.makeRoom
+    if (message.kind === 'open') {
+      limits = message.viewer?.limits
+      firstMs = limits?.firstMs ?? 0
+    } else if (message.kind === 'clear' && message.makeRoom) firstMs = message.makeRoom.firstMs
     if (next && (scope?.view !== next.view || scope.revision !== next.revision)) {
       scope = next
       blocked = null
       reset()
+      return true
     }
+    return false
   }
 
   function check(tick: Tick, now: number) {
     if (blocked || !limits) return blocked
     const { outcome, picture } = tick
-    if (waiting !== undefined && now - waiting > limits.firstMs) {
+    if (waiting !== undefined && now - waiting > firstMs) {
       blocked = 'first'
       return blocked
     }
@@ -84,5 +90,10 @@ export function createProgress() {
     return blocked
   }
 
-  return { control, reset, check, blocked: () => blocked, firstMs: () => limits?.firstMs ?? 0 }
+  return {
+    control, reset, check,
+    expire() { blocked = 'first' },
+    blocked: () => blocked,
+    firstMs: () => firstMs,
+  }
 }

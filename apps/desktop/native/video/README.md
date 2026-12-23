@@ -314,7 +314,7 @@ and no usable picture is `none`.
 
 [Eligibility](../../src/renderer/render/native/ownership.ts) is checked on
 ticks and through subscriptions, including when visibility or export stops
-presentation. Pixi keeps composing until the first exact or late picture.
+presentation. Normally Pixi keeps composing until the first exact or late picture.
 The presenter copies that bitmap into a reusable composition-sized canvas
 with replacement blending, preserving transparent pixels. It adds one
 sprite immediately above the compositor and below editor overlays. Pixi
@@ -340,6 +340,65 @@ moving sound and persistent perceptible audio lead warrant giving up.
 These failures block only that view and revision, including subsequent
 seeks. A new revision or view gets another attempt.
 
+### Making room for the first picture
+
+A denial for sessions, coded area, buffer bytes or ledger memory can mean
+Pixi holds the capacity the viewer needs. Main includes `makeRoom` in
+that denial's `clear`, with the view, revision and first-picture limit.
+Thread denials and refusals leave Pixi running. Only the watched editor's
+main frame can return `nativeViewer:yielded` with the matching view and
+revision.
+
+A paused, eligible Pixi preview can yield once per view and revision.
+A denial during play waits for a pause while the denial stands. The page
+renders the compositor stage into one RGBA8 texture at the preview's
+backing resolution. That costs one extra scene render and four bytes per
+backing pixel, with no CPU readback. The sprite sits below the live editor
+overlays. Only then does suspension close the decoder sessions. The close
+calls precede the yield report on the editor's IPC channel.
+
+A Windows shared preview can wake admission on session or area release,
+and later when Chromium drops the last import holding buffer bytes. The
+report also wakes a ledger-only denial, including copy-back and software
+decoding. Whichever wake starts the retry replaces the denied attempt
+and emits `preparing` synchronously. A report that arrives second can
+still identify the yield for that revision, but cannot wake the attempt
+again. Other ledger-only releases still have no governor notification.
+
+The first-picture deadline runs from the snapshot, including preparation
+and any play or seek. A current picture replaces the snapshot in the same
+tick. On timeout, another denial, refusal, failure or lost eligibility,
+Pixi borrows the snapshot until the new scene is ready.
+
+If the same revision is denied again after a yield, main omits
+`makeRoom` across edits of that view. Offers resume on a new view, a
+picture from a serving attempt, or a preview or buffer reservation
+returned by another user of the budget. `serving` alone precedes the
+first decoder request and can still lead straight to denial. The engine's
+own returns, including rollbacks and loans from retiring workers, never
+restore offers. A predecessor's return can still wake admission. A
+session and its last imported texture count as one release even when
+the texture outlives the retry. Raising a setting alone sends no wake.
+The page also keeps its limit of one yield per view and revision.
+
+### Returning decoder credits
+
+When a view ends with decoder credits outstanding, main stops observations
+and holds the page's `clear` until the governor has the last decoder back
+or its worker settles. The page keeps the last picture during preparation.
+A fresh preparation, detach or replacement cancels the pending message.
+Detaching a live project can issue its own clear after retirement.
+Navigation and quit stop observations silently because a clear would
+reopen Pixi decoders in a departing document during cleanup. With no
+project attached there is nothing to clear. With no decoder loans an
+attached project's clear is immediate.
+
+The worker's existing 30-second retirement limit and 60-second graph
+deadline through `Parked` bound a stalled park. On shutdown the deadline
+to `Bye` is 35 seconds. On failure the supervisor escalates termination
+after two seconds and settles after confirmed exit and pipe drain. Main
+doesn't return credits on a timeout or add another timer.
+
 ### Other readers and limits
 
 The colour picker borrows Pixi for a frozen composite or a tap on a filter
@@ -359,10 +418,12 @@ Screen ownership leaves the observation and worker lifetimes alone. A long
 stay at reduced resolution or in a Group can retain worker resources.
 Parking would need an explicit page request, retirement of loans and
 decoder credits in main, and a fresh epoch and observation on return.
-Capacity denial leaves Pixi drawing. A decoder hand-over would need
-main to identify a transferable denial and reserve the retry, the page to
-freeze a picture and yield its decoders, and main to confirm their actual
-retirement before retrying. Cancellation or refusal would restore Pixi.
+In this direction the engine can still hold the full decoder budget when
+a crop or nested composition returns the screen to Pixi. Pixi can lose
+hardware admission and fall back to software. First measure how often
+Pixi's hardware opens are refused while the worker retains credits, and
+the time from give-back to the first bound Pixi frame, by lane, against
+the same edit with the viewer off.
 
 On close or replacement, the live page can briefly reopen Pixi decoders
 for the outgoing project on `ended` and releases them again as it switches.
@@ -376,6 +437,24 @@ For the [Electron specs and pixel comparison](../../../../docs/conformance.md#na
 build the E2E app and run `npx playwright test native-viewer --workers=1`
 under each viewer value. The benchmark can sample `nativeVideoScreen()` for
 owner, reason, displayed position and identity, tick and outcome counts,
-give-backs by reason and Pixi's unchanged owner composite count. Record
+give-backs by reason and Pixi's unchanged owner composite count. During a
+handover the owner is `yielded`. Read `yields`, `taken`, `yieldGiveBacks`
+by reason, `snapshotMs` (page time to create the texture and submit the
+render, excluding GPU completion) and `yieldToPictureMs` (through the
+successful replacement). Record
 transport, post-break wait, progress, lag in time, and decoder occupancy
 on each machine before revisiting the lead and deadlines.
+
+The handover spec generates a UHD H.264 clip with FFmpeg and opens a
+paused project. Removing a neutral unsupported effect lets the worker
+request the clip while Pixi already has it. On a Windows D3D11VA machine,
+`performance_policy.decoder_limit = 1` sets `preview_gpu_sessions` to one
+in both viewer modes. On macOS and Linux the spec observes each producer
+alone and asks the app for the clip's decoder reservation. It sets
+`resource_policy.memory_mib` so the work allowance fits each solo ledger
+total but falls below the engine's editor reservations plus Pixi's decoder.
+It skips with the measured constraint if those claims or memory pressure
+leave no such target. A decoder limit of zero exercises a denied retry and
+a subsequent edit with the same live Pixi session. Once the engine draws
+under a larger budget the overlap can yield again. The spec restores the
+settings.

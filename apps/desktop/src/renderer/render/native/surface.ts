@@ -1,7 +1,7 @@
 import { Sprite, Texture, type Application } from 'pixi.js'
 import type { PictureIdentity } from '../../../shared/nativeViewer'
 import type { Compositor } from '../Compositor'
-import { UnbindingImageSource } from '../unbindOnDestroy'
+import { UnbindingImageSource, unbindingRenderTexture } from '../unbindOnDestroy'
 import { previewRenderFailures } from '../previewPresentation'
 
 function drawable(bitmap: ImageBitmap) {
@@ -24,10 +24,6 @@ function drawable(bitmap: ImageBitmap) {
         ctx.drawImage(next, 0, 0)
         source.update()
       },
-      destroy() {
-        sprite.destroy()
-        texture!.destroy(true)
-      },
     }
   } catch (error) {
     if (texture) texture.destroy(true)
@@ -37,7 +33,7 @@ function drawable(bitmap: ImageBitmap) {
 }
 
 export function createSurface(app: Application, compositor: Compositor, failed: () => void) {
-  let image: ReturnType<typeof drawable> | undefined
+  let image: ReturnType<typeof drawable> | { sprite: Sprite } | undefined
   let picture: PictureIdentity | null = null
   let pixiPosition: number | undefined
 
@@ -45,12 +41,45 @@ export function createSurface(app: Application, compositor: Compositor, failed: 
     const old = image
     image = undefined
     picture = null
-    old?.destroy()
+    old?.sprite.destroy(true)
+  }
+
+  function display(sprite: Sprite) {
+    if (sprite.parent === app.stage) return
+    app.stage.addChildAt(sprite, app.stage.getChildIndex(compositor.stage) + 1)
+    compositor.stage.visible = false
+    compositor.setSuspended(true)
+  }
+
+  function freeze() {
+    const start = performance.now()
+    const { width, height } = app.screen
+    const target = unbindingRenderTexture({ width, height, resolution: app.renderer.resolution })
+    let sprite: Sprite
+    try {
+      // Overlays stay live above the viewer. Only the scene being suspended belongs in the texture.
+      app.renderer.render({ container: compositor.stage, target, clear: true, clearColor: [0, 0, 0, 0] })
+      sprite = new Sprite(target)
+    } catch (error) {
+      target.destroy(true)
+      throw error
+    }
+    const elapsed = performance.now() - start
+    discard()
+    image = { sprite }
+    try { display(sprite) }
+    catch (error) {
+      discard()
+      compositor.stage.visible = true
+      compositor.setSuspended(false)
+      throw error
+    }
+    return elapsed
   }
 
   function show(next: PictureIdentity, bitmap: ImageBitmap) {
     if (picture?.id !== next.id) {
-      if (image && image.width === bitmap.width && image.height === bitmap.height) image.update(bitmap)
+      if (image && 'update' in image && image.width === bitmap.width && image.height === bitmap.height) image.update(bitmap)
       else {
         const replacement = drawable(bitmap)
         discard()
@@ -58,12 +87,7 @@ export function createSurface(app: Application, compositor: Compositor, failed: 
       }
       picture = next
     }
-    const sprite = image!.sprite
-    if (sprite.parent !== app.stage) {
-      app.stage.addChildAt(sprite, app.stage.getChildIndex(compositor.stage) + 1)
-      compositor.stage.visible = false
-      compositor.setSuspended(true)
-    }
+    display(image!.sprite)
   }
 
   function release(exporting: boolean) {
@@ -74,7 +98,8 @@ export function createSurface(app: Application, compositor: Compositor, failed: 
 
   previewRenderFailures.set(app, failed)
   return {
-    show, release,
+    show, freeze, release,
+    hasImage: () => !!image,
     picture: () => picture,
     positionUs: () => picture ? Number(picture.positionUs) : pixiPosition,
     // CompositionNode holds a populated scene until every incoming clip

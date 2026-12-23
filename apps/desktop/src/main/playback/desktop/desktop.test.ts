@@ -294,6 +294,56 @@ test.each(['before', 'during', 'after', 'later'])('only the Pixi return (%s clea
   expect(events.at(-1)).toMatchObject({ kind: 'staged', revision: scope.revision })
 })
 
+test.each(['sessions', 'area', 'bytes', 'resource', 'threads', 'refused'] as const)(
+  'a %s denial offers the matching retry only for capacity Pixi can hold', async admissionDenied => {
+    const { app, workers, control } = fixture({
+      viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+    })
+    app.editorLoaded()
+    await flush()
+    const worker = workers[0]
+    worker.serve()
+    const scope = worker.scope()
+    const identity = { view: String(scope.view), revision: String(scope.revision) }
+    worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied } } })
+    const transferable = admissionDenied !== 'threads' && admissionDenied !== 'refused'
+    expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'denied',
+      ...(transferable && { makeRoom: { ...identity, firstMs: viewer.page.limits.firstMs } }) })
+    app.yielded(identity)
+    await flush()
+    expect(worker.stages).toHaveLength(transferable ? 2 : 1)
+    app.quit()
+  })
+
+test.each(['release', 'report', 'detach'] as const)('a %s before a yield report consumes the denial once', async first => {
+  const create = vi.spyOn(attachment, 'createDocument')
+  const { app, workers, buffers } = fixture({
+    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+  })
+  const wake = vi.spyOn(create.mock.results[0].value, 'capacityChanged')
+  app.editorLoaded()
+  await flush()
+  const worker = workers[0]
+  worker.serve()
+  const scope = worker.scope()
+  const identity = { view: String(scope.view), revision: String(scope.revision) }
+  app.yielded(identity)
+  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'resource' } } })
+  for (const invalid of [null, {}, { ...identity, view: '0' }, { ...identity, revision: '0' },
+    { ...identity, view: scope.view }, { ...identity, extra: true }]) app.yielded(invalid)
+  expect(wake).not.toHaveBeenCalled()
+  if (first === 'detach') app.editorGone()
+  if (first === 'release') buffers.release(buffers.reserve('motif', 1))
+  if (first === 'report') app.yielded(identity)
+  await flush()
+  app.yielded(identity)
+  await flush()
+  expect(wake).toHaveBeenCalledTimes(first === 'detach' ? 0 : 1)
+  expect(worker.stages).toHaveLength(first === 'detach' ? 1 : 2)
+  expect(worker.last).toMatchObject({ view: scope.view, revision: scope.revision })
+  app.quit()
+})
+
 test('the retired launch cannot wake a replacement with its own scene returns', async () => {
   const { app, workers, launches, events, settings } = fixture()
   app.editorLoaded()
@@ -683,7 +733,9 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
       } })
       expect(events.at(-1)?.kind).toBe(outcome)
     }
-    expect(control).toHaveBeenLastCalledWith(outcome === 'end' ? { kind: 'clear' } : { kind: 'clear', reason: outcome })
+    const makeRoom = { view: String(worker.last.view), revision: String(worker.last.revision), firstMs: viewer.page.limits.firstMs }
+    expect(control).toHaveBeenLastCalledWith(outcome === 'end' ? { kind: 'clear' }
+      : { kind: 'clear', reason: outcome, ...(outcome === 'denied' && { makeRoom }) })
     if (outcome === 'refused' || outcome === 'denied') expect(release).not.toHaveBeenCalled()
     app.acknowledge!(held.picture.id)
     expect(release).toHaveBeenCalledOnce()
@@ -740,4 +792,249 @@ test('GPU loss replaces the shared view and its pools without reopening the proj
     grant.fixed.release()
     grant.outputs.lease.release()
   }
+})
+
+async function handoverFixture() {
+  const f = fixture({
+    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+  })
+  f.app.editorLoaded()
+  await flush()
+  const edit = async () => {
+    f.project.edit(p => { rootComposition(p).width++ })
+    await flush()
+  }
+  function deny() {
+    f.workers.at(-1)!.serve()
+    return endDenied()
+  }
+  function endDenied() {
+    const worker = f.workers.at(-1)!
+    const scope = worker.scope()
+    worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'sessions' } } })
+    return { view: String(scope.view), revision: String(scope.revision) }
+  }
+  return { ...f, edit, deny, endDenied, clears: () => f.control.mock.calls.flatMap(([m]) => m.kind === 'clear' ? [m] : []) }
+}
+
+test.each(['return', 'settle', 'edit', 'navigation', 'replacement', 'detach'] as const)(
+  'decoder credits gate the outgoing clear through %s', async path => {
+    const { workers, launches, clears, edit, app, preview } = await handoverFixture()
+    const worker = workers[0]
+    worker.serve()
+    const scope = worker.scope()
+    const borrow = () => accepted(launches[0].governor.capacity({ ...capacity, scope, slots: [capacity.slots[0]] }))[0]
+    const first = borrow()
+    const last = borrow()
+    await edit()
+    worker.send({ kind: 'Refused', body: { ...refused, scope: worker.scope(), previousSceneUsable: true } })
+    expect(worker.park).toHaveBeenCalledOnce()
+    expect(clears()).toEqual([])
+    first.release()
+    await flush()
+    expect(clears()).toEqual([])
+    if (path === 'edit') await edit()
+    if (path === 'navigation') app.editorGone()
+    if (path === 'detach' || path === 'replacement') app.workspaceChanging()
+    if (path === 'replacement') app.workspaceOpened()
+    expect(clears()).toEqual([])
+    if (path === 'settle') {
+      worker.send({ kind: 'Settled', archive: { exit: { kind: 'clean', code: 0 }, attempts: [], stderr: '', retained: [] } })
+      expect(clears()).toEqual([{ kind: 'clear', reason: 'refused' }])
+    }
+    last.release()
+    await flush()
+    expect(preview.snapshot().sessions.used).toBe(0)
+    expect(clears()).toEqual(path === 'return' || path === 'settle' ? [{ kind: 'clear', reason: 'refused' }]
+      : path === 'detach' ? [{ kind: 'clear' }] : [])
+    app.quit()
+  })
+
+test('a plan denial with no decoder credits clears immediately', async () => {
+  const { workers, clears, app } = await handoverFixture()
+  const worker = workers[0]
+  worker.send({ kind: 'Refused', body: { ...refused, scope: worker.scope(), reason: { admissionDenied: 'resource' } } })
+  expect(clears()).toEqual([{ kind: 'clear', reason: 'denied', makeRoom: expect.any(Object) }])
+  app.quit()
+})
+
+test.each(['edit', 'release', 'picture', 'view', 'late buffer'] as const)(
+  'a denied yield suppresses further offers across edits until capacity changes (%s)', async evidence => {
+    const { workers, app, buffers, preview, clears, edit, deny } = await handoverFixture()
+    const session = preview.reserve('pixi', { width: 32, height: 32 })!
+    const scope = deny()
+    if (evidence === 'late buffer') {
+      preview.release(session, true)
+      await flush()
+    }
+    app.yielded(scope)
+    if (evidence !== 'late buffer') preview.release(session)
+    await flush()
+    expect(deny()).toEqual(scope)
+    expect(clears().at(-1)).toEqual({ kind: 'clear', reason: 'denied' })
+    if (evidence === 'late buffer') buffers.release(session.bufferLease)
+    if (evidence === 'release') buffers.release(buffers.reserve('motif', 1))
+    await flush()
+    await edit()
+    if (evidence === 'picture') {
+      const worker = workers[0]
+      worker.serve()
+      worker.send({ kind: 'Picture', body: { ...picture, scope: worker.scope() }, release: vi.fn() })
+      await edit()
+    }
+    if (evidence === 'view') {
+      app.workspaceChanging()
+      app.workspaceOpened()
+      await flush()
+    }
+    const next = deny()
+    expect(next).not.toEqual(scope)
+    if (evidence === 'edit' || evidence === 'late buffer') {
+      expect(clears().at(-1)).toEqual({ kind: 'clear', reason: 'denied' })
+    } else {
+      expect(clears().at(-1)?.makeRoom).toMatchObject(next)
+    }
+    app.quit()
+  })
+
+async function blockedView() {
+  const f = await handoverFixture()
+  const scope = f.deny()
+  f.app.yielded(scope)
+  await flush()
+  expect(f.deny()).toEqual(scope)
+  expect(f.clears().at(-1)).toEqual({ kind: 'clear', reason: 'denied' })
+  f.control.mockClear()
+  return { ...f, scope }
+}
+
+test.each(['output', 'decoder', 'retiring worker'])(
+  'returning an earlier engine loan after the next plan keeps yields blocked (%s)', async source => {
+    const { app, workers, launches, edit, deny, clears } = await blockedView()
+    await edit()
+    const first = workers[0].scope()
+    const previous = launches[0].governor
+    const grant = accepted(previous.plan({ ...plan, scope: first }, new Map()))
+    workers[0].serve()
+    const decoder = source === 'decoder'
+      ? accepted(previous.capacity({ ...capacity, scope: first, slots: [capacity.slots[0]] }))[0] : undefined
+    grant.fixed.release()
+    if (decoder) grant.outputs.lease.release()
+    if (source === 'retiring worker') {
+      app.filesChanged()
+      await flush()
+      expect(workers[0].shutdown).toHaveBeenCalled()
+    } else await edit()
+    const scope = workers.at(-1)!.scope()
+    const next = accepted(launches.at(-1)!.governor.plan({ ...plan, scope }, new Map()))
+    if (decoder) decoder.release()
+    else grant.outputs.lease.release()
+    await flush()
+    deny()
+    expect(clears().at(-1)).toEqual({ kind: 'clear', reason: 'denied' })
+    app.quit()
+    next.fixed.release()
+    next.outputs.lease.release()
+  })
+
+test('rolling back the first decoder when the second is denied keeps yields blocked', async () => {
+  const { app, workers, launches, settings, preview, edit, endDenied, clears } = await blockedView()
+  await edit()
+  const { governor } = launches[0]
+  const scope = workers[0].scope()
+  const grant = accepted(governor.plan({ ...plan, scope }, new Map()))
+  workers[0].serve()
+  settings.preview_gpu_sessions = 1
+  const returned = vi.fn()
+  const stop = preview.onRelease(returned)
+  const slot = capacity.slots[0]
+  expect(governor.capacity({ ...capacity, scope, slots: [slot, { ...slot, slot: 1 }] })).toMatchObject({ reason: 'sessions' })
+  expect(returned).toHaveBeenCalledOnce()
+  stop()
+  endDenied()
+  expect(clears().at(-1)).toEqual({ kind: 'clear', reason: 'denied' })
+  app.quit()
+  grant.fixed.release()
+  grant.outputs.lease.release()
+})
+
+test.each(['preview', 'buffer'])('a foreign %s return restores offers through a restaged denial and the next edit', async source => {
+  const { scope, app, preview, buffers, workers, edit, deny, clears } = await blockedView()
+  const previous = workers[0].scope()
+  const session = source === 'preview' ? preview.reserve('pixi', { width: 32, height: 32 }) : null
+  if (source === 'preview') preview.release(session, true)
+  else buffers.release(buffers.reserve('motif', 1))
+  await flush()
+  expect(workers[0].scope().session).not.toBe(previous.session)
+  expect(deny()).toEqual(scope)
+  expect(clears().at(-1)?.makeRoom).toMatchObject(scope)
+  await edit()
+  const next = deny()
+  expect(next).not.toEqual(scope)
+  expect(clears().at(-1)?.makeRoom).toMatchObject(next)
+  app.quit()
+  buffers.release(session?.bufferLease)
+})
+
+test('a stale yield report neither wakes nor suppresses the newer revision', async () => {
+  const create = vi.spyOn(attachment, 'createDocument')
+  const { app, edit, deny, clears } = await handoverFixture()
+  const wake = vi.spyOn(create.mock.results[0].value, 'capacityChanged')
+  const old = deny()
+  await edit()
+  app.yielded(old)
+  expect(wake).not.toHaveBeenCalled()
+  const current = deny()
+  expect(current).not.toEqual(old)
+  expect(clears().at(-1)?.makeRoom).toMatchObject(current)
+  app.quit()
+})
+
+test.each(['refused', 'failed'] as const)('a yield ending as %s leaves the next edit eligible', async reason => {
+  const { app, workers, edit, deny, clears } = await handoverFixture()
+  app.yielded(deny())
+  await flush()
+  const worker = workers[0]
+  if (reason === 'failed') worker.send({ kind: 'Exit', exit: { kind: 'runtime', code: 1 } })
+  else worker.send({ kind: 'Refused', body: { ...refused, scope: worker.scope() } })
+  expect(clears().at(-1)).toEqual({ kind: 'clear', reason })
+  await edit()
+  const next = deny()
+  expect(clears().at(-1)?.makeRoom).toMatchObject(next)
+  app.quit()
+})
+
+test.each(['worker exit with credits', 'navigation', 'quit'])('observations stop without an immediate clear on %s', async path => {
+  const create = vi.spyOn(attachment, 'createDocument')
+  const { app, workers, launches, tick, clears } = await handoverFixture()
+  const observe = vi.spyOn(create.mock.results[0].value, 'observe')
+  const worker = workers[0]
+  worker.serve()
+  expect(observe).toHaveBeenCalledOnce()
+  observe.mockClear()
+  if (path === 'worker exit with credits') {
+    const scope = worker.scope()
+    const [loan] = accepted(launches[0].governor.capacity({ ...capacity, scope, slots: [capacity.slots[0]] }))
+    worker.send({ kind: 'Exit', exit: { kind: 'runtime', code: 1 } })
+    tick(1, 1n)
+    expect(clears()).toEqual([])
+    loan.release()
+    await flush()
+    expect(clears()).toEqual([{ kind: 'clear', reason: 'failed' }])
+    app.quit()
+  } else {
+    if (path === 'navigation') app.editorGone()
+    else app.quit()
+    tick(1, 1n)
+    expect(clears()).toEqual([])
+  }
+  expect(observe).not.toHaveBeenCalled()
+})
+
+test('a second detach has no attached project to clear', async () => {
+  const { app, clears } = await handoverFixture()
+  app.workspaceChanging()
+  expect(clears()).toEqual([{ kind: 'clear' }])
+  app.workspaceChanging()
+  expect(clears()).toEqual([{ kind: 'clear' }])
 })

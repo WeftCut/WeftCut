@@ -1,4 +1,5 @@
 import { posix, win32 } from 'node:path'
+import type { Denial } from '../worker'
 import { probeDefaults } from '../../decodeProbeProcess'
 import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
 
@@ -72,6 +73,9 @@ const outputs = leadFrames + 1
 const generations = 2
 const pictures = outputs * generations
 export const viewer = {
+  canMakeRoom(reason: Denial['reason']) {
+    return reason === 'sessions' || reason === 'area' || reason === 'bytes' || reason === 'resource'
+  },
   policy: { ...inspection.policy, leadFrames },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
   page: {

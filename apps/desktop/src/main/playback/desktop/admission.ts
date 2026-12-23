@@ -1,7 +1,13 @@
 import { createDesktopGovernor, inspectionOutputs, type OutputProvider } from '../governor'
 import type { Governor, Launch } from '../worker'
 import type { Desktop } from '.'
+import type { DecoderCredits } from './handover'
 import { inspection, viewer } from './policy'
+
+// A worker can retire after its replacement has subscribed to the same
+// budgets. Session numbers are local to a launch.
+type Owner = { worker: symbol, session: bigint }
+const owners = new WeakMap<object, Owner>()
 
 // A retry needs the same scene and decoder loans again. Exclude their
 // returns by identity before coalescing, so an unrelated return in the
@@ -9,10 +15,18 @@ import { inspection, viewer } from './policy'
 export function admission(
   { preview, buffers, resources }: Desktop['budgets'], transport: Launch['transport'], notify: () => void,
   outputs: OutputProvider = inspectionOutputs, luid?: string | null,
+  credits?: DecoderCredits,
 ) {
-  const owners = new WeakMap<object, bigint>()
+  const worker = Symbol()
   let latest = 0n
-  let allocating: bigint
+  let allocating: Owner
+
+  function wakes(lease: object, buffer?: object) {
+    const owner = owners.get(lease)
+    if (!owner) credits?.released(lease, buffer)
+    return owner?.worker !== worker || owner.session !== latest
+  }
+
   const governor = createDesktopGovernor({
     resources, transport, outputs,
     policy: () => outputs.kind === 'inspection' ? inspection.governor
@@ -25,7 +39,7 @@ export function admission(
         return lease
       },
       onRelease: notify => buffers.onRelease(lease => {
-        if (owners.get(lease) !== latest) notify(lease)
+        if (wakes(lease)) notify(lease)
       }),
     },
     preview: {
@@ -33,13 +47,18 @@ export function admission(
       reserveDetailed(...args) {
         const lease = preview.reserveDetailed(...args)
         if (!('reason' in lease)) {
+          credits?.acquired(lease)
           owners.set(lease, allocating)
           owners.set(lease.bufferLease, allocating)
         }
         return lease
       },
+      release(lease, retain) {
+        preview.release(lease, retain)
+        if (lease) credits?.returned(lease)
+      },
       onRelease: notify => preview.onRelease(lease => {
-        if (owners.get(lease) !== latest) notify(lease)
+        if (wakes(lease, lease.bufferLease)) notify(lease)
       }),
     },
   })
@@ -56,7 +75,7 @@ export function admission(
   const questions: Governor = {
     plan(quote, existing) {
       latest = quote.scope.session
-      allocating = latest
+      allocating = { worker, session: latest }
       const answer = governor.plan(quote, existing)
       permanent = 'reason' in answer && answer.reason === 'refused'
       awaiting = 'reason' in answer
@@ -67,9 +86,9 @@ export function admission(
       return answer
     },
     capacity(question) {
-      allocating = question.scope.session
+      allocating = { worker, session: question.scope.session }
       const answer = governor.capacity(question)
-      if (allocating === latest && !Array.isArray(answer)) awaiting = true
+      if (allocating.session === latest && !Array.isArray(answer)) awaiting = true
       return answer
     },
   }
