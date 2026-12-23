@@ -127,10 +127,12 @@ The ledger calls its original `release()` exactly once.
   lease and one output-set lease. The ledger allocates reservation IDs and
   a proposed generation. Use Ready's actual generation for pictures.
 - Fresh decoder credits arise only in `capacity(question)`. Supply one
-  lease per slot in question order or deny the whole batch. The ledger
-  issues increasing IDs across both lanes. Retired returns each credit
-  at its final holder. A fixed reservation lasts until Ended, including
-  when its retirement notice arrives earlier.
+  lease per slot in question order or deny the whole batch. The
+  [desktop governor](../governor/README.md#decoder-credits) owns the
+  charges for each transport. The ledger issues increasing IDs across
+  both lanes. Retired returns each credit at its final holder.
+  A fixed reservation lasts until Ended, including when its retirement
+  notice arrives earlier.
 - An incompatible plan grant returns its loans before DenyPlan. The
   `resource` denial detail names the failed check. An unencodable grant
   also returns its loans immediately. Withdrawn

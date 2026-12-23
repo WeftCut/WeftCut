@@ -36,6 +36,9 @@ Pass one `GovernorOptions` object.
 - Return current settings from `policy()` on every question. Keep the
   budget settings getters live too. A lower limit leaves existing loans
   intact and applies to new admissions.
+- Desktop admission uses `track` to record each committed reservation
+  until its charges return and `wakes` to filter returns by owner before
+  notifications coalesce.
 
 | Policy field | Meaning and range |
 | --- | --- |
@@ -84,26 +87,40 @@ claims use zero threads and round up to whole MiB.
 | `outputBytes` | GPU buffers, `preview` | `N × outputBytes` on every route | Output set |
 | `outputBytes` on the byte route | Resource ledger | `2 × N × outputBytes` for worker packets and main views | Output set |
 | Output size, format and adapter | Output provider | One complete set | Output set |
-| Slot `width`, `height` and `codedPixels` | Preview decoder budget | One session and `A = width × height` pixels | Decoder credit |
-| Slot `inputBytes` | Preview decoder budget through shared GPU buffers | `4A × ceil(inputBytes / (4A))` bytes | Decoder credit |
-| Slot area and storage kind | Resource ledger via `previewDecoderMiB` | 64 MiB plus 64 bytes per pixel for copy or 24 for shared | Decoder credit |
 | `retained` | Existing decoder reservations | No additional charge for an approved transfer | Original credit |
 | `spareBytes` | Same decoder authorities | Actual slot demand only when a spare is borrowed | Spare credit |
 | `candidatePeakBytes` and total `codedPixels` | Existing and new reservations | Aggregate estimates, no separate charge | Underlying leases |
 | Slot count and `preparationPossible` | Thread policy | Foreground maxima and spare permission | Grant |
 
-The preview budget represents 1 through 16 RGBA-equivalent slots. A demand
-outside that range receives a `bytes` denial. Fixed charges last through
-Ended. Decoder credits return at final retirement. Withdrawal unwinds a
-provisional answer. On process loss the worker settles its ownership after
-confirmed exit and pipe drain. Reader holds still apply.
+### Decoder credits
+
+Each slot holds a pool of `4A × ceil(inputBytes / (4A))` bytes, where
+`A = width × height = codedPixels`. This rounds up to whole RGBA surfaces.
+The buffer budget also reserves the pool's memory on the ledger. The
+separate decoder estimate comes from [`previewDecoderMiB`](../../previewGpuBudget.ts).
+
+| Transport | Input pool | Preview sessions and coded area | Decoder memory on the ledger |
+| --- | --- | --- | --- |
+| `planes` | GPU buffers, kind `preview` | Neither. The user's decoder limit does not apply. | `previewDecoderMiB(A, 'copy')` |
+| `shared-d3d11` | Same GPU buffers through the preview budget | One session and `A` pixels, subject to both live limits | `previewDecoderMiB(A, 'shared')` |
+
+Only the shared preview authority limits the pool to 1 through 16
+surfaces. Planes require a nonempty pool. Both routes keep the area
+and actual pool size for retained credits. The engine's foreground
+ceiling applies on both routes.
+
+Fixed charges last through Ended. Decoder credits return at final
+retirement. Withdrawal unwinds a provisional answer. On process loss
+the worker settles its ownership after confirmed exit and pipe drain.
+Reader holds still apply.
 
 ## Denials and retry
 
 The wire reasons are `sessions`, `area`, `bytes`, `resource`, `threads` and
 `refused`. Limit details name the condition and show `asked`, `held` and
-`limit` in the relevant units. Preview budget denials identify the slot
-and input bytes. Invalid dimensions are shown as width and height.
+`limit` in the relevant units. Only shared textures can be denied `sessions`
+or `area`. Preview budget denials identify the slot and input bytes.
+Planes refuse inconsistent dimensions or an empty pool.
 Ledger failures include the error. A transport mismatch names both
 transports. Provider denials preserve the provider's detail.
 

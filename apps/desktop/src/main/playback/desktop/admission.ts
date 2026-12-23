@@ -31,45 +31,13 @@ export function admission(
   }
 
   const governor = createDesktopGovernor({
-    resources, transport, outputs,
+    resources, transport, outputs, preview, buffers, wakes,
     policy: () => outputs.kind === 'inspection' ? inspection.governor
       : { ...inspection.governor, outputCount: viewer.outputCount },
-    buffers: {
-      ...buffers,
-      reserve(...args) {
-        const lease = buffers.reserve(...args)
-        if (lease) {
-          owners.set(lease, allocating)
-          credits?.storage(lease.bytes)
-        }
-        return lease
-      },
-      release(lease) {
-        buffers.release(lease)
-        if (lease) credits?.storage(-lease.bytes)
-      },
-      onRelease: notify => buffers.onRelease(lease => {
-        if (wakes(lease)) notify(lease)
-      }),
-    },
-    preview: {
-      ...preview,
-      reserveDetailed(...args) {
-        const lease = preview.reserveDetailed(...args)
-        if (!('reason' in lease)) {
-          credits?.acquired(lease)
-          owners.set(lease, allocating)
-          owners.set(lease.bufferLease, allocating)
-        }
-        return lease
-      },
-      release(lease, retain) {
-        preview.release(lease, retain)
-        if (lease) credits?.returned(lease)
-      },
-      onRelease: notify => preview.onRelease(lease => {
-        if (wakes(lease, lease.bufferLease)) notify(lease)
-      }),
+    track(held) {
+      if (held.buffer) owners.set(held.buffer, allocating)
+      if (held.decoder?.session) owners.set(held.decoder.session, allocating)
+      return credits?.acquired(held)
     },
   })
   // A release can beat the denial reply by a pipe turn. Remember it until

@@ -50,6 +50,7 @@ The launch function fills in the rest of the supervisor host and returns
 the worker unchanged. Pass every event to the supplied callback, even
 during launch and shutdown. A replacement can overlap a retiring process.
 Keep each launch's reservations until the supervisor releases them.
+See the [governor's decoder credits by transport](../governor/README.md#decoder-credits).
 
 ## Delivery
 

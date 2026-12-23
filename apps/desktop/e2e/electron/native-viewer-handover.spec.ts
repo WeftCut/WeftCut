@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { previewDecoderMiB } from '../../src/main/previewGpuBudget'
 import type { AppSettings, AppSettingsPatch } from '../../src/shared/app-settings'
 import { slowReasons, type ViewRevision } from '../../src/shared/nativeViewer'
-import { PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
+import { MIB, PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { RESOURCE_MEMORY_RANGE, WORK_FRACTION, type ResourceHolder } from '../../src/shared/resource-policy'
 import { importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
@@ -13,7 +13,13 @@ import { interiorTolerance, waitForEngine, waitForPixi, waitForProject } from '.
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
 const timeout = 90_000
-const windows = process.platform === 'win32'
+const pixiShared = process.platform === 'win32'
+const shared = pixiShared && mode === 'viewer'
+const width = 3840
+const height = 2160
+// Fit Pixi's two shared surfaces on Windows copy and the small composition,
+// while leaving the UHD planes input pool too large even without Pixi.
+const smallPoolMiB = 80
 type Budget = {
   preview: { sessions: { used: number }, codedPixelArea: { used: number } }
   buffers: { preview_bytes: number }
@@ -22,7 +28,10 @@ type Budget = {
 }
 type Journal = Budget & {
   lastRequest?: { session: string, sequence: number }
-  events: (ViewRevision & { kind: string, cause?: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision } & Partial<Budget>)[]
+  events: (ViewRevision & Partial<Budget> & {
+    kind: string, cause?: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision
+    asked?: number, held?: number, limit?: number, editor?: number, blocked?: boolean
+  })[]
 }
 
 async function inspect(app: ElectronApplication): Promise<Journal> {
@@ -40,6 +49,14 @@ async function settled(app: ElectronApplication) {
     return journal.holders.every(h => h.kind !== 'editor' || h.threads === 0)
   }, { timeout }).toBe(true)
   return journal
+}
+
+async function engineBudget(app: ElectronApplication) {
+  const engine = await settled(app)
+  expect(engine.preview.sessions.used).toBe(Number(shared))
+  expect(engine.preview.codedPixelArea.used).toBe(shared ? width * height : 0)
+  expect(engine.buffers.preview_bytes).toBeGreaterThan(0)
+  return engine
 }
 
 function editor(holders: ResourceHolder[]) {
@@ -107,7 +124,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
   const mediaAbsPath = join(parentFolder, 'blue.mp4')
   // Two solid interiors keep the sample stable under scaling and distinct after a flip.
   execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
-    'color=c=blue:size=3840x2160:rate=10:duration=20', '-vf', 'lutyuv=y=32:u=240:v=118,drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=white:t=fill',
+    `color=c=blue:size=${width}x${height}:rate=10:duration=20`, '-vf', 'lutyuv=y=32:u=240:v=118,drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=white:t=fill',
     '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast', '-g', '10',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', mediaAbsPath])
 
@@ -121,17 +138,18 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
   try {
     await waitForHook(page, 'nativeVideoScreen')
     original = await invokeCmd<AppSettings>(page, 'app_settings_get')
-    await settings({ build_quick_proxies_on_import: false, ...generous })
+    await settings({ build_quick_proxies_on_import: false, ...generous,
+      performance_policy: { ...generous.performance_policy, ...(pixiShared && !shared && { buffer_frames: 2 }) } })
     const name = 'HandOver'
     await newProject(page, { parentFolder, name, canvas: { width: 320, height: 180, fpsNum: 30, fpsDen: 1 } })
     const { layerId } = await importAndPlaceMedia(page, { mediaAbsPath }, { timeout })
     const projectId = await page.evaluate(() => window.__weftcutTest!.projectStoreSummary()!.project_id)
     await waitForProject(page, projectId, timeout)
     await waitForEngine(page, timeout)
-    const engine = await settled(app)
-    expect(engine.preview.sessions.used).toBe(1)
-    expect(engine.buffers.preview_bytes).toBeGreaterThan(0)
-    const decoder = windows ? 0 : Math.ceil(await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
+    const engine = await engineBudget(app)
+    expect((await screen()).picture?.transport).toBe(shared ? 'shared-d3d11' : 'planes')
+    const decoder = Math.ceil(pixiShared ? previewDecoderMiB(width * height, 'shared')
+      : await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
     const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: 'brightness' })
     const flip = (flip_h: boolean) => invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_h } })
     let effectId = await warm()
@@ -146,7 +164,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       const fails = scenario === 'too small'
       const active = await page.evaluate(id => window.__weftcutTest!.activeClipProbe(id)!, layerId)
       const held = await settled(app)
-      if (windows) {
+      if (pixiShared) {
         expect(active.hwLane).toBe('d3d11va')
         expect((await gpu()).slotVram.usedBytes).toBeGreaterThan(0)
         expect(held.preview.sessions.used).toBe(1)
@@ -154,8 +172,10 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
         expect(['native-gpu', 'sw']).toContain(active.sourceKind)
         expect(held.preview.sessions.used).toBe(0)
       }
-      const memory_mib = windows || fails ? RESOURCE_MEMORY_RANGE.max : await memoryTarget(page, engine, held, decoder)
-      await settings({ resource_policy: { memory_mib }, performance_policy: { decoder_limit: fails ? 0 : windows ? 1 : null } })
+      const memory_mib = shared || fails ? RESOURCE_MEMORY_RANGE.max : await memoryTarget(page, engine, held, decoder)
+      const decoder_limit = shared ? Number(!fails) : null
+      const gpu_buffer_mib = fails && !shared ? smallPoolMiB : generous.performance_policy.gpu_buffer_mib
+      await settings({ resource_policy: { memory_mib }, performance_policy: { decoder_limit, gpu_buffer_mib } })
       const before = await screen()
       if (scenario === 'playing') {
         await page.evaluate(() => window.__weftcutTest!.transportPlay())
@@ -188,13 +208,14 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       const attempts = events.filter(e => e.view === last.view && e.revision === last.revision)
       const report = events.findLast(e => e.kind === 'yielded' && e.scope?.view === last.view && e.scope.revision === last.revision)
       const denied = attempts.findIndex(e => e.kind === 'denied')
-      expect(attempts[denied]?.reason).toMatchObject({ admissionDenied: windows || fails ? 'sessions' : 'resource' })
+      const admissionDenied = shared ? 'sessions' : fails ? 'bytes' : 'resource'
+      expect(attempts[denied]?.reason).toMatchObject({ admissionDenied })
       const retry = attempts.slice(denied + 1).map(e => e.kind)
       if (!fails) {
         expect(retry).toContain('staged')
         expect(retry.indexOf('serving')).toBeGreaterThan(retry.indexOf('staged'))
         expect(report).toBeDefined()
-        if (windows) expect(report!.preview!.sessions.used).toBe(0)
+        if (pixiShared) expect(report!.preview!.sessions.used).toBe(0)
         else expect(editor(held.holders) - editor(report!.holders!)).toBeGreaterThanOrEqual(decoder)
         expect(after.picture).toMatchObject({ view: last.view, revision: last.revision })
         expect(observed.frozen).toBe(after.ownerCompositeCount)
@@ -207,9 +228,10 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
         continue
       }
       expect(report).toBeUndefined()
-      expect(events).toContainEqual(expect.objectContaining({
-        kind: 'offerSkipped', scope: { view: last.view, revision: last.revision }, reason: 'sessions', limit: 0,
-      }))
+      const skipped = events.findLast(e => e.kind === 'offerSkipped' && e.scope?.view === last.view && e.scope.revision === last.revision)!
+      expect(skipped).toMatchObject({ reason: admissionDenied, blocked: false, limit: shared ? 0 : smallPoolMiB * MIB })
+      expect(skipped.asked!).toBeGreaterThan(skipped.limit!)
+      expect(skipped.asked!).toBeGreaterThan(skipped.limit! - (skipped.held! - skipped.editor!))
       const liveBeforeEdit = held.lastRequest!
       await flip(true)
       await expect.poll(async () => (await inspect(app)).events.some(e =>
@@ -276,6 +298,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       if (original) await settings({ playback_resolution: original.playback_resolution,
         build_quick_proxies_on_import: original.build_quick_proxies_on_import,
         performance_policy: { decoder_limit: original.performance_policy?.decoder_limit ?? null,
+          buffer_frames: original.performance_policy?.buffer_frames ?? null,
           gpu_buffer_mib: original.performance_policy?.gpu_buffer_mib ?? null },
         resource_policy: { memory_mib: original.resource_policy?.memory_mib ?? null } })
     } finally { await app.close() }
@@ -300,8 +323,7 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
     if (entry === 'crop') await page.evaluate(id => window.__weftcutTest!.revealLayer({ layerId: id }), layerId)
     await waitForEngine(page, timeout)
     const before = await screen()
-    const engine = await settled(app)
-    expect(engine.preview.sessions.used).toBe(1)
+    const engine = await engineBudget(app)
     const original = (await pixel())!
     const samples = await monitor(page)
     if (playing) {
@@ -325,10 +347,11 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
     expect(playing ? [reason, ...slowReasons] : [reason]).toContain(parked.reason)
     expect(parked.preview!.sessions.used).toBe(0)
     if (parked.reason === reason) {
-      if (windows) {
+      if (pixiShared) {
         expect(await page.evaluate(id => window.__weftcutTest!.activeClipProbe(id)?.hwLane, layerId)).toBe('d3d11va')
-      } else {
-        const charge = Math.ceil(previewDecoderMiB(engine.preview.codedPixelArea.used, 'copy'))
+      }
+      if (!shared) {
+        const charge = Math.ceil(previewDecoderMiB(width * height, 'copy'))
         expect(editor(engine.holders) - editor(parked.holders!)).toBeGreaterThanOrEqual(charge)
       }
     }

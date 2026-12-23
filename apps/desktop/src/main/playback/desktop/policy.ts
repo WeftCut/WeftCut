@@ -36,8 +36,8 @@ export const inspection = {
     gpuTimeoutMs: 10_000n, // Bound a stalled readback even on software adapters.
   },
   governor: {
-    // Two foreground owners allow overlap at cuts. Leave session admission
-    // to the live preview budget, including a configured zero.
+    // Two foreground owners allow overlap at cuts. The engine ceiling
+    // leaves the live session limit (including zero) to shared textures.
     decoderThreads: 2, maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
     allowSpare: false, outputCount: 1, // Synchronous inspection destination.
     storage: { planes: 'copy', 'shared-d3d11': 'shared' },

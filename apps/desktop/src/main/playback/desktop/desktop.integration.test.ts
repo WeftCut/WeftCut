@@ -7,7 +7,7 @@ import { rootComposition } from '../../state/model'
 import type { DocumentEvent } from '../document'
 import { random, Script, timeline } from '../document/testing/fixture'
 import { setup } from '../governor/testing/budgets'
-import { startWorker, type Archive } from '../worker'
+import { startWorker, type Archive, type Lease } from '../worker'
 import { pageConditions, slowReasons } from '../../../shared/nativeViewer'
 import { createClock } from '../../../renderer/render/native/clock'
 import { timeUsAtFrame } from '../../state/snap'
@@ -39,6 +39,7 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     const lines: string[] = []
     const parked: string[] = []
     const clears: number[] = []
+    const decoders = new Set<Lease>()
     let plannedWidth = 0
     const pick = random(seed)
     const { p, first, other } = timeline()
@@ -111,11 +112,21 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       resolve: async () => ({ ok: false, lane: null, device: null, reason: 'software' }),
       epochBase: 1n << 63n,
       control(message) {
-        if (message.kind === 'clear' && message.reason === 'parked') clears.push(snapshot().preview.sessions.used)
+        if (message.kind === 'clear' && message.reason === 'parked') clears.push(decoders.size)
         clock.control(message)
         if (message.kind === 'open') tick()
       },
       start(options) {
+        const capacity = options.governor.capacity
+        options.governor.capacity = question => {
+          const answer = capacity(question)
+          if (Array.isArray(answer)) for (const loan of answer) {
+            decoders.add(loan)
+            const release = loan.release.bind(loan)
+            loan.release = () => { release(); decoders.delete(loan) }
+          }
+          return answer
+        }
         // A sampled Progress can miss the last report before idle.
         const worker = startWorker(expiry ? { ...options, launch: { ...options.launch, progressUs: 0n } } : options)
         const observe = worker.observe.bind(worker)
@@ -202,6 +213,8 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     host.editorLoaded()
     open()
     await inspect(0)
+    expect(decoders.size).toBeGreaterThan(0)
+    expect(snapshot().preview).toEqual(before.preview)
     const servingLines = lines.filter(line => line.includes('"kind":"serving"'))
     expect(servingLines).toHaveLength(1)
     const report = JSON.parse(servingLines[0].slice('[native-video] '.length))
@@ -254,7 +267,7 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
         await until(() => parked.slice(receipts).includes(revision))
         await turn()
         expect(clears.slice(deliveries)).toEqual([0])
-        expect(snapshot().preview.sessions.used).toBe(0)
+        expect(decoders.size).toBe(0)
         const publications = loans.length
         if (action === 'condition') {
           for (let i = pick(4) + 1; i > 0; i--) { edit(); await turn() }

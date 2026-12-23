@@ -343,9 +343,10 @@ seeks. A new revision or view gets another attempt.
 A denial for sessions, coded area, buffer bytes or ledger memory can mean
 Pixi holds the capacity the viewer needs. Main offers `makeRoom` in
 the denial's `clear` only if `asked ≤ limit − (held − editor)`. The
-denial supplies the request, usage and limit. Main sums the current
-`editor` ledger holders for memory. For sessions, area and preview
-bytes it subtracts engine loans across launches from the live totals.
+denial supplies the request, usage and limit. Main subtracts engine
+holdings across launches from the live totals for `editor` ledger
+memory, sessions, coded area and preview bytes. See the governor's
+[decoder credits by transport](../../src/main/playback/governor/README.md#decoder-credits).
 Retired imports can keep some bytes charged. A later slot can still fail.
 
 The offer names the view, revision and first-picture limit. Thread
@@ -488,15 +489,17 @@ on each machine before revisiting the lead and deadlines.
 
 The handover spec generates a UHD H.264 clip with FFmpeg and opens a
 paused project. Removing a neutral unsupported effect lets the worker
-request the clip while Pixi already has it. On a Windows D3D11VA machine,
-`performance_policy.decoder_limit = 1` sets `preview_gpu_sessions` to one
-in both viewer modes. On macOS and Linux the spec observes each producer
-alone and asks the app for the clip's decoder reservation. It sets
-`resource_policy.memory_mib` so the work allowance fits each solo ledger
-total but falls below the engine's editor reservations plus Pixi's decoder.
-It skips with the measured constraint if those claims or memory pressure
-leave no such target. A decoder limit of zero keeps the same live Pixi
-session through denial and a subsequent edit without a yield. Once the engine draws
+request the clip while Pixi already has it. For shared textures, the spec
+sets `performance_policy.decoder_limit` to one. For planes, it observes
+each producer alone and sets `resource_policy.memory_mib` so the work
+allowance fits each solo ledger total but falls below the engine's
+editor reservations plus Pixi's decoder. Windows copy still has a
+D3D11VA Pixi decoder. The spec skips with the measured constraint if
+the claims or memory pressure leave no such target.
+
+To keep the same live Pixi session through denial and an edit without a
+yield, the spec sets a zero session limit for shared textures or a GPU
+buffer limit below the planes input pool. Once the engine draws
 under a larger budget the overlap can yield again. With room for one set
 of decoders the spec enters half resolution and crop editing, compares
 flipped interiors against Pixi after parked edits, and checks continued

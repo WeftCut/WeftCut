@@ -14,11 +14,16 @@ test.each([0, 2, 3, 4, 5, 6, 101, 'signal', 'io', 'protocol', 'deadline'])(
     const { child, app, clock } = r
     r.serve()
     expect(child.of('DenyPlan')).toEqual([])
+    const ready = snapshot()
     child.send('Capacity', capacity)
+    const foreground = snapshot()
     child.send('Capacity', { ...capacity, request: 3n, spare: true, slots: capacity.slots.slice(1) })
     expect(r.failures()).toEqual([])
     const live = snapshot()
-    expect(live.preview.sessions.used).toBe(capacity.slots.length + 1)
+    expect(live.preview).toEqual(before.preview)
+    expect(foreground.buffers.preview_bytes).toBeGreaterThan(ready.buffers.preview_bytes)
+    expect(live.buffers.preview_bytes).toBeGreaterThan(foreground.buffers.preview_bytes)
+    expect(live.held).toBeGreaterThan(foreground.held)
     if (end === 'io') child.stdout.emit('error', Error('pipe'))
     else if (end === 'protocol') child.stdout.write(Buffer.alloc(24))
     else if (end === 'deadline') {

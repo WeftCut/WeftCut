@@ -1,8 +1,15 @@
 import { expect, test, vi } from 'vitest'
+import type { Holdings } from '../governor'
+import { accepted, setup } from '../governor/testing/budgets'
+import { capacity, plan } from '../worker/testing/scripted'
+import { admission } from './admission'
 import { createHandover } from './handover'
 import { viewer } from './policy'
 
-const credit = () => ({ sessionId: 'slot', codedPixelArea: 1, bufferLease: { kind: 'preview' as const, bytes: 4 } })
+const credit = (shared = false): Holdings => ({
+  decoder: { storage: shared ? 'shared' : 'copy', area: 1, session: shared ? {} : undefined },
+  buffer: { kind: 'preview', bytes: 4 }, mib: 2,
+})
 const scope = { view: '1', revision: '2' }
 const denial = { kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: viewer.page.limits.firstMs } } as const
 
@@ -10,12 +17,12 @@ test('a picture cannot cancel a clear waiting for credits', async () => {
   const send = vi.fn()
   const handover = createHandover(send)
   const worker = handover.worker(1n)
-  const loan = credit()
-  worker.acquired(loan)
+  const release = worker.acquired(credit())
   handover.clear(denial)
   handover.picture()
   expect(send).not.toHaveBeenCalled()
-  worker.returned(loan)
+  release()
+  expect(send).not.toHaveBeenCalled()
   await Promise.resolve()
   expect(send).toHaveBeenCalledWith(denial)
 })
@@ -37,15 +44,53 @@ test.each([0, 1])('settling worker %i leaves the other credits outstanding and c
   const send = vi.fn()
   const handover = createHandover(send)
   const workers = [handover.worker(1n), handover.worker(2n)]
-  const loans = [credit(), credit()]
-  workers.forEach((worker, i) => worker.acquired(loans[i]))
+  const releases = workers.map((worker, i) => worker.acquired(credit(i === 1)))
   handover.clear(denial)
   workers[first].settled()
   expect(send).not.toHaveBeenCalled()
   const other = 1 - first
-  workers[other].returned(loans[other])
+  releases[other]()
   await Promise.resolve()
   expect(send).toHaveBeenCalledWith(denial)
   workers[other].settled()
   expect(send).toHaveBeenCalledOnce()
+})
+
+test('shared admission excludes only actual engine holdings across transports and retired output sets', async () => {
+  const { options, preview, buffers, snapshot } = setup()
+  const before = snapshot()
+  const send = vi.fn()
+  const gate = createHandover(send)
+  const retiring = gate.worker(1n)
+  const planes = admission(options, 'planes', vi.fn(), undefined, undefined, retiring)
+  const grant = accepted(planes.plan(plan, new Map()))
+  const [copy] = accepted(planes.capacity({ ...capacity, slots: [capacity.slots[0]] }))
+  const shared = admission(options, 'shared-d3d11', vi.fn(), undefined, undefined, gate.worker(2n))
+  const [texture] = accepted(shared.capacity({ ...capacity, slots: [capacity.slots[0]] }))
+  const pixi = preview.reserve('pixi', { width: 2, height: 3 }, 1)!
+  const skipped = vi.fn()
+  function check() {
+    for (const [reason, editor] of [['sessions', 1], ['area', pixi.codedPixelArea], ['bytes', pixi.bufferLease.bytes]] as const) {
+      const amounts = { asked: editor + 1, held: editor, limit: editor }
+      gate.offer(scope, reason, amounts, { budgets: options, offerSkipped: skipped })
+      expect(skipped).toHaveBeenLastCalledWith(scope, reason, amounts, editor, false)
+    }
+  }
+  check()
+  gate.clear(denial)
+  copy.release()
+  grant.fixed.release()
+  retiring.settled()
+  check()
+  expect(send).not.toHaveBeenCalled()
+  texture.release()
+  await Promise.resolve()
+  expect(send).toHaveBeenCalledExactlyOnceWith(denial)
+  expect(buffers.snapshot().preview_bytes).toBe(pixi.bufferLease.bytes + Number(plan.outputBytes))
+  grant.outputs.lease.release()
+  check()
+  planes.unsubscribe()
+  shared.unsubscribe()
+  preview.release(pixi)
+  expect(snapshot()).toEqual(before)
 })

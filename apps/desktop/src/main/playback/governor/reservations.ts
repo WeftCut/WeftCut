@@ -1,4 +1,5 @@
 import { MIB } from '../../../shared/performance-settings'
+import type { GpuBufferLease } from '../../gpuBufferBudget'
 import type { Denial, Grant, Lease } from '../worker'
 import type { GovernorOptions } from '.'
 
@@ -24,12 +25,12 @@ export function limit(reason: Denial['reason'], name: string, asked: Amount | st
 // Waking on it would turn a failed multi-slot retry into a busy loop.
 const cancelled = new WeakSet<object>()
 
-export function subscribe({ preview, buffers, resources }: GovernorOptions, notify: (cause: Wake) => void) {
+export function subscribe({ preview, buffers, resources, wakes }: GovernorOptions, notify: (cause: Wake) => void) {
   let active = true
   let queued: Wake | undefined
   let stopLedger: (() => void) | undefined
-  function released(cause: Wake, lease?: object) {
-    if (lease && cancelled.has(lease)) return
+  function released(cause: Wake, lease?: object, buffer?: object) {
+    if (lease && (cancelled.has(lease) || wakes?.(lease, buffer) === false)) return
     // A ledger drop also restores offers. A session can return its buffer first.
     if (queued) {
       if (cause === 'ledger' || queued === 'buffers') queued = cause
@@ -43,7 +44,7 @@ export function subscribe({ preview, buffers, resources }: GovernorOptions, noti
       if (active && cause) notify(cause)
     })
   }
-  const stopPreview = preview.onRelease(lease => released('preview', lease))
+  const stopPreview = preview.onRelease(lease => released('preview', lease, lease.bufferLease))
   const stopBuffers = buffers.onRelease(lease => released('buffers', lease))
   function ledger(enabled: boolean) {
     stopLedger?.()
@@ -57,17 +58,35 @@ export function subscribe({ preview, buffers, resources }: GovernorOptions, noti
   }
 }
 
-export class Reservation implements Lease {
-  private readonly releases: (() => void)[] = []
-  private readonly charges: object[] = []
+export interface Holdings {
+  buffer?: GpuBufferLease
+  decoder?: { area: number, storage: 'shared' | 'copy', session?: object }
+  mib: number
+}
 
-  hold(release: () => void, ...charges: object[]) {
+export class Reservation implements Lease {
+  readonly held: Holdings = { mib: 0 }
+  private readonly releases: (() => void)[] = []
+
+  hold(release: () => void, mib = 0) {
     this.releases.push(release)
-    this.charges.push(...charges)
+    this.held.mib += Math.ceil(mib)
+  }
+
+  pool(buffer: GpuBufferLease, release: () => void) {
+    this.held.buffer = buffer
+    this.hold(release, buffer.bytes / MIB)
+  }
+
+  commit(track: GovernorOptions['track']) {
+    const returned = track?.(this.held)
+    if (returned) this.releases.unshift(returned)
   }
 
   cancel() {
-    for (const charge of this.charges) cancelled.add(charge)
+    const { buffer, decoder } = this.held
+    if (buffer) cancelled.add(buffer)
+    if (decoder?.session) cancelled.add(decoder.session)
     this.release()
   }
 
@@ -80,7 +99,7 @@ export class Reservation implements Lease {
 }
 
 export function transaction<T extends Lease[] | Grant>(
-  acquire: (open: () => Reservation) => T | Denial,
+  { track }: GovernorOptions, acquire: (open: () => Reservation) => T | Denial,
 ): T | Denial {
   const loans: Reservation[] = []
   let committed = false
@@ -90,7 +109,9 @@ export function transaction<T extends Lease[] | Grant>(
       loans.push(loan)
       return loan
     })
-    committed = !('reason' in result)
+    if ('reason' in result) return result
+    for (const loan of loans) loan.commit(track)
+    committed = true
     return result
   } catch (error) {
     return { reason: 'resource', detail: String(error) }
@@ -112,7 +133,7 @@ export function memoryBytes(options: GovernorOptions, loan: Reservation, bytes: 
 
 export function memory(options: GovernorOptions, loan: Reservation, mib: number) {
   if (!mib) return
-  try { loan.hold(options.resources.reserve(0, mib)) }
+  try { loan.hold(options.resources.reserve(0, mib), mib) }
   catch (error) { return resourceFailure(options, mib, error) }
 }
 
@@ -122,7 +143,7 @@ export function gpu(options: GovernorOptions, loan: Reservation, bytes: bigint) 
   try {
     const lease = Number.isSafeInteger(Number(bytes)) && buffers.reserve('preview', Number(bytes))
     if (lease) {
-      loan.hold(() => buffers.release(lease), lease)
+      loan.pool(lease, () => buffers.release(lease))
       return
     }
     const { used_bytes, limit_bytes } = buffers.snapshot()

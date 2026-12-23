@@ -396,8 +396,10 @@ selects a stale frame and so reads as zero drops.
 - **A machine with no GPU** runs the bench only to check its plumbing: pass the
   E2E driver's `WEFTCUT_E2E_GL` switches and raise `--quiet-cpu`. The report
   records both, and its numbers describe the software rasteriser.
-- For admission expectations read `window.api.previewGpu.budget()`
-  (`sessions`, `codedPixelArea`); main's reservation stays authoritative.
+- For engine admission compare the denial and budget snapshots with the
+  [governor's decoder credits by transport](../apps/desktop/src/main/playback/governor/README.md#decoder-credits).
+  For Pixi shared textures read `window.api.previewGpu.budget()`.
+  Main's reservation stays authoritative.
 
 Read the report in order: verdict and limiting reason → tick p50 vs p99 (p99
 many times p50 = stalled, not overloaded) → `rafInterval` vs `rafLag` and the

@@ -1,9 +1,9 @@
 import { MIB } from '../../../shared/performance-settings'
-import { previewDecoderMiB, type PreviewGpuBudgetLease } from '../../previewGpuBudget'
+import { previewDecoderMiB } from '../../previewGpuBudget'
 import type { Body } from '../wire'
 import type { Lease } from '../worker'
 import type { GovernorOptions } from '.'
-import { limit, memory, resourceFailure, transaction } from './reservations'
+import { gpu, limit, memory, resourceFailure, transaction, type Holdings, type Reservation } from './reservations'
 
 // Session IDs share a namespace across overlapping worker processes.
 let session = 0n
@@ -16,7 +16,7 @@ function validArea(slot: Slot) {
 
 export function decoderLoans(options: GovernorOptions) {
   const { preview } = options
-  const live = new WeakMap<Lease, { session: PreviewGpuBudgetLease, storage: 'copy' | 'shared' }>()
+  const live = new WeakMap<Lease, Holdings>()
 
   function retained(p: Body<'Planned'>, existing: ReadonlyMap<bigint, Lease>, storage: 'copy' | 'shared') {
     const approved = new Set<bigint>()
@@ -24,43 +24,53 @@ export function decoderLoans(options: GovernorOptions) {
       const loan = existing.get(credit)
       const held = loan && live.get(loan)
       const demand = p.slots[slot]
-      if (held && held.storage === storage && demand?.slot === slot && validArea(demand)
-        && demand.codedPixels <= BigInt(held.session.codedPixelArea)
-        && demand.inputBytes <= BigInt(held.session.bufferLease.bytes)) approved.add(credit)
+      if (held?.buffer && held.decoder?.storage === storage && demand?.slot === slot && validArea(demand)
+        && demand.codedPixels <= BigInt(held.decoder.area)
+        && demand.inputBytes <= BigInt(held.buffer.bytes)) approved.add(credit)
     }
     return [...approved]
   }
 
+  function pool(loan: Reservation, slot: Slot, storage: 'copy' | 'shared') {
+    const shared = options.transport === 'shared-d3d11'
+    if (!validArea(slot)) {
+      const detail = `Invalid ${slot.width}x${slot.height} area`
+      if (!shared) return { reason: 'refused' as const, detail }
+      const { used, max } = preview.snapshot().codedPixelArea
+      return limit('area', detail, slot.codedPixels, used, max)
+    }
+    const rgba = slot.codedPixels * 4n
+    const size = (slot.inputBytes + rgba - 1n) / rgba
+    const bytes = size * rgba
+    if (!shared) {
+      if (!bytes) return { reason: 'refused' as const, detail: `Empty input pool for slot ${slot.slot}` }
+      loan.held.decoder = { area: Number(slot.codedPixels), storage }
+      return gpu(options, loan, bytes)
+    }
+    let result
+    try { result = preview.reserveDetailed(`playback-${++session}`, slot, Number(size)) }
+    catch (error) { return resourceFailure(options, Number(bytes) / MIB, error) }
+    if ('reason' in result) {
+      return limit(result.reason, `slot ${slot.slot} inputBytes=${slot.inputBytes} ${result.reason}`,
+        result.reason === 'bytes' ? bytes : result.asked, result.held, result.limit)
+    }
+    loan.held.decoder = { area: result.codedPixelArea, storage, session: result }
+    loan.pool(result.bufferLease, () => preview.release(result))
+  }
+
   function capacity(q: Body<'Capacity'>) {
-    return transaction<Lease[]>(open => {
+    return transaction<Lease[]>(options, open => {
       const policy = options.policy()
       if (q.spare && !policy.allowSpare) return limit('refused', 'spare', 1, 0, 0)
       const storage = policy.storage[options.transport]
       const loans: Lease[] = []
       for (const slot of q.slots) {
-        if (!validArea(slot)) {
-          const { used, max } = preview.snapshot().codedPixelArea
-          return limit('area', `Invalid ${slot.width}x${slot.height} area`, slot.codedPixels, used, max)
-        }
-        const rgba = slot.codedPixels * 4n
-        const size = (slot.inputBytes + rgba - 1n) / rgba
-        // The pool bound is enforced by the preview authority before allocation.
-        const pool = Number(size)
-        let result
-        try { result = preview.reserveDetailed(`playback-${++session}`, slot, pool) }
-        catch (error) { return resourceFailure(options, Number(size * rgba) / MIB, error) }
-        if ('reason' in result) {
-          return limit(result.reason, `slot ${slot.slot} inputBytes=${slot.inputBytes} ${result.reason}`,
-            result.reason === 'bytes' ? size * rgba : result.asked, result.held, result.limit)
-        }
         const loan = open()
-        loan.hold(() => {
-          live.delete(loan)
-          preview.release(result)
-        }, result, result.bufferLease)
-        const denial = memory(options, loan, previewDecoderMiB(result.codedPixelArea, storage))
+        const denial = pool(loan, slot, storage)
+          ?? memory(options, loan, previewDecoderMiB(Number(slot.codedPixels), storage))
         if (denial) return denial
-        live.set(loan, { session: result, storage })
+        live.set(loan, loan.held)
+        loan.hold(() => live.delete(loan))
         loans.push(loan)
       }
       return loans

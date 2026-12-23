@@ -1,5 +1,4 @@
 import { expect, test, vi } from 'vitest'
-import * as governors from '../governor'
 import { accepted, setup } from '../governor/testing/budgets'
 import { capacity, next, plan, scope } from '../worker/testing/scripted'
 import { admission } from './admission'
@@ -7,7 +6,7 @@ import { outputProvider } from './outputs'
 import { viewer } from './policy'
 
 function fixture() {
-  const { options, buffers, limits, settings } = setup()
+  const { options, buffers, limits } = setup()
   const notify = vi.fn()
   const host = admission(options, plan.transport, notify)
   function deny(session: bigint) {
@@ -22,7 +21,7 @@ function fixture() {
     expect(held).toBeTruthy()
     buffers.release(held)
   }
-  return { host, notify, settings, deny, release }
+  return { host, notify, limits, buffers, deny, release }
 }
 
 test('an early release wakes the denied plan once and cannot wake its denied retry', async () => {
@@ -41,12 +40,13 @@ test('an early release wakes the denied plan once and cannot wake its denied ret
 })
 
 test('a retiring decoder denial cannot hold back a release after the replacement was refused', async () => {
-  const { host, notify, settings, deny, release } = fixture()
+  const { host, notify, limits, buffers, deny, release } = fixture()
   accepted(host.plan(plan, new Map()))
   deny(next.session)
   host.finished(next.session)
-  settings.preview_gpu_sessions = 0
-  expect(host.capacity(capacity)).toMatchObject({ reason: 'sessions' })
+  limits.bytes = 0
+  expect(host.capacity(capacity)).toMatchObject({ reason: 'bytes' })
+  limits.bytes = 1 + buffers.snapshot().used_bytes
   host.finished(scope.session)
   release()
   await Promise.resolve()
@@ -105,16 +105,32 @@ test('a viewer denied at the set limit can retry when a predecessor returns its 
   expect(snapshot()).toEqual(before)
 })
 
-test('the governor preview wrapper retains imported buffer bytes through session release', () => {
-  const { options, buffers, preview } = setup()
-  const create = vi.spyOn(governors, 'createDesktopGovernor')
-  const host = admission(options, plan.transport, vi.fn())
-  const wrapped = create.mock.calls[0][0].preview
-  const lease = preview.reserve('decoder', { width: 32, height: 32 })!
-  wrapped.release(lease, true)
-  expect(preview.snapshot().sessions.used).toBe(0)
-  expect(buffers.snapshot().used_bytes).toBe(lease.bufferLease.bytes)
-  buffers.release(lease.bufferLease)
+test.each(['planes', 'shared-d3d11'] as const)('%s ignores its own late decoder but wakes on a retiring worker with the same session', async transport => {
+  const { options, limits, buffers, snapshot } = setup()
+  const before = snapshot()
+  const notify = vi.fn()
+  function open(wake: typeof notify) {
+    const host = admission(options, transport, wake)
+    const grant = accepted(host.plan({ ...plan, transport }, new Map()))
+    const [loan] = accepted(host.capacity({ ...capacity, slots: [capacity.slots[0]] }))
+    grant.fixed.release()
+    grant.outputs.lease.release()
+    return { host, loan }
+  }
+  const retiring = open(vi.fn())
+  retiring.host.unsubscribe()
+  const { host, loan } = open(notify)
+  limits.memory = snapshot().held
+  expect(host.capacity(capacity)).toMatchObject({ reason: 'resource' })
+  host.denied('resource')
+  host.finished(scope.session)
+  loan.release()
+  await Promise.resolve()
+  expect(notify).not.toHaveBeenCalled()
+  retiring.loan.release()
+  await Promise.resolve()
+  expect(notify.mock.calls).toEqual([[transport === 'planes' ? 'buffers' : 'preview']])
+  expect(buffers.snapshot()).toEqual(before.buffers)
   host.unsubscribe()
 })
 

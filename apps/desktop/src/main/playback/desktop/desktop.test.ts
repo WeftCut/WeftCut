@@ -276,8 +276,7 @@ test('a plan denial records the governor numbers and retries on a real release',
 })
 
 test.each(['before', 'during', 'after', 'later'])('only the Pixi return (%s cleanup) wakes a decoder denial', async timing => {
-  const { app, launches, workers, settings, log, preview, events } = fixture()
-  settings.preview_gpu_sessions = 2
+  const { app, launches, workers, limits, buffers, log, preview, events } = fixture()
   const held = preview.reserve('pixi', { width: 32, height: 32 })!
   app.editorLoaded()
   await flush()
@@ -288,6 +287,7 @@ test.each(['before', 'during', 'after', 'later'])('only the Pixi return (%s clea
   worker.serve()
   const slot = { ...capacity.slots[0], width: 32, height: 32, codedPixels: 1024n, inputBytes: 8192n }
   const [decoder] = accepted(governor.capacity({ ...capacity, scope, slots: [slot] }))
+  limits.bytes = buffers.snapshot().used_bytes
   const denial = governor.capacity({ ...capacity, scope })
   if (Array.isArray(denial)) throw Error('expected a denial')
   expect(log.failure).toHaveBeenCalledWith(expect.stringContaining(denial.detail))
@@ -463,64 +463,77 @@ test('after a failed yield, jobs draining behind the reopened Pixi decoder bring
   grant.outputs.lease.release()
 })
 
-test.each(['sessions', 'area', 'bytes'] as const)(
-  '%s offers count only foreign preview loans and include an exact fit', async reason => {
-    for (const fits of [false, true]) {
-      const skipped = vi.fn()
-      const { app, workers, launches, limits, settings, preview, buffers, control, listeners } = fixture({
-        viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() }, offerSkipped: skipped,
-      })
-      const slot = { ...capacity.slots[0], width: 8, height: 8, codedPixels: 64n, inputBytes: 256n }
-      const pixi = preview.reserve('pixi', slot, 1)!
-      const motif = buffers.reserve('motif', 1)!
-      app.editorLoaded()
-      await flush()
-      const worker = workers[0]
-      const { governor } = launches[0]
-      const scope = worker.scope()
-      const grant = accepted(governor.plan({ ...plan, scope }, new Map()))
-      worker.serve()
-      const question = { ...capacity, scope, slots: [slot] }
-      const [own] = accepted(governor.capacity(question))
-      const [held, editor] = {
-        sessions: [preview.snapshot().sessions.used, 1],
-        area: [preview.snapshot().codedPixelArea.used, pixi.codedPixelArea],
-        bytes: [buffers.snapshot().used_bytes, pixi.bufferLease.bytes],
-      }[reason]
-      const limit = fits ? held : held - 1
-      if (reason === 'sessions') settings.preview_gpu_sessions = limit
-      if (reason === 'area') settings.preview_gpu_pixel_area = limit
-      if (reason === 'bytes') limits.bytes = limit
-      expect(governor.capacity(question)).toMatchObject({ reason })
-      grant.fixed.release()
-      worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: reason } } })
-      own.release()
-      grant.outputs.lease.release()
-      await flush()
-      expect(listeners.size).toBe(0)
-      if (fits) {
-        expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ makeRoom: expect.any(Object) }))
-        expect(skipped).not.toHaveBeenCalled()
-      } else {
-        expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'denied' })
-        expect(skipped).toHaveBeenCalledWith(expect.anything(), reason, { asked: editor, held, limit }, editor, false)
-      }
-      app.quit()
-      preview.release(pixi)
-      buffers.release(motif)
+test.each([
+  ['shared-d3d11', 'sessions'], ['shared-d3d11', 'area'], ['shared-d3d11', 'bytes'],
+  ['planes', 'bytes'], ['planes', 'resource'],
+] as const)('%s %s offers count only foreign claims and include an exact fit', async (transport, reason) => {
+  for (const fits of [false, true]) {
+    const skipped = vi.fn()
+    const shared = transport === 'shared-d3d11'
+    const { app, workers, launches, limits, settings, preview, buffers, control, resources, background } = fixture({
+      viewer: { ...device(), shared, send: vi.fn(), texture: vi.fn() }, offerSkipped: skipped,
+      resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
+    })
+    const slot = { ...capacity.slots[0], width: 8, height: 8, codedPixels: 64n, inputBytes: 256n }
+    const decoder = Math.ceil(previewDecoderMiB(Number(slot.codedPixels), 'copy'))
+    const pixiMiB = decoder - 1
+    const pixi = reason === 'resource' ? null : preview.reserve('pixi', slot, 1)
+    const release = pixi ? () => preview.release(pixi) : resources.reserve(0, pixiMiB)
+    const motif = reason === 'bytes' ? buffers.reserve('motif', 1) : null
+    background(1)
+    app.editorLoaded()
+    await flush()
+    const worker = workers[0]
+    const { governor } = launches[0]
+    const scope = worker.scope()
+    const grant = accepted(governor.plan({ ...plan, scope, transport, requireHardware: shared }, new Map()))
+    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    const question = { ...capacity, scope, slots: [slot] }
+    const [own] = accepted(governor.capacity(question))
+    const [held, asked] = {
+      sessions: [preview.snapshot().sessions.used, 1],
+      area: [preview.snapshot().codedPixelArea.used, Number(slot.codedPixels)],
+      bytes: [buffers.snapshot().used_bytes, Number(slot.inputBytes)],
+      resource: [resources.snapshot().reserved_mib + Math.ceil(Number(slot.inputBytes) / MIB), decoder],
+    }[reason]
+    const editor = reason === 'resource' ? pixiMiB : asked
+    const limit = held + asked - editor - Number(!fits)
+    if (reason === 'sessions') settings.preview_gpu_sessions = limit
+    if (reason === 'area') settings.preview_gpu_pixel_area = limit
+    if (reason === 'bytes') limits.bytes = limit
+    if (reason === 'resource') limits.memory = limit
+    expect(governor.capacity(question)).toMatchObject({ reason })
+    worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: reason } } })
+    expect(control).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'clear' }))
+    own.release()
+    await flush()
+    if (fits) {
+      expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ makeRoom: expect.any(Object) }))
+      expect(skipped).not.toHaveBeenCalled()
+    } else {
+      expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'denied' })
+      expect(skipped).toHaveBeenCalledWith(expect.anything(), reason, { asked, held, limit }, editor, false)
     }
-  })
+    app.quit()
+    grant.fixed.release()
+    grant.outputs.lease.release()
+    release()
+    buffers.release(motif)
+  }
+})
 
 test.each(['sessions', 'area', 'bytes', 'resource', 'threads', 'refused'] as const)(
   'a %s denial without a matching budget decision cannot offer a yield', async admissionDenied => {
+    const shared = admissionDenied === 'sessions' || admissionDenied === 'area'
     const { app, workers, control } = fixture({
-      viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+      viewer: { ...device(), shared, send: vi.fn(), texture: vi.fn() },
+      resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
     })
     app.editorLoaded()
     await flush()
     const worker = workers[0]
-    worker.serve()
     const scope = worker.scope()
+    worker.send({ kind: 'Ready', body: { ...ready, scope, transport: worker.config.transport } })
     const identity = { view: String(scope.view), revision: String(scope.revision) }
     worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied } } })
     expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'denied' })
@@ -559,7 +572,7 @@ test.each(['release', 'report', 'detach'] as const)('a %s before a yield report 
 })
 
 test('the retired launch cannot wake a replacement with its own scene returns', async () => {
-  const { app, workers, launches, events, settings } = fixture()
+  const { app, workers, launches, events, limits } = fixture()
   app.editorLoaded()
   await flush()
   app.filesChanged()
@@ -570,17 +583,17 @@ test('the retired launch cannot wake a replacement with its own scene returns', 
   const { governor } = launches[1]
   const grant = accepted(governor.plan({ ...plan, scope }, new Map()))
   worker.serve()
-  settings.preview_gpu_sessions = 0
-  expect(governor.capacity({ ...capacity, scope })).toMatchObject({ reason: 'sessions' })
+  limits.bytes = 0
+  expect(governor.capacity({ ...capacity, scope })).toMatchObject({ reason: 'bytes' })
   grant.fixed.release()
   grant.outputs.lease.release()
-  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'sessions' } } })
+  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'bytes' } } })
   await flush()
   expect(events.at(-1)?.kind).toBe('denied')
 })
 
 test.each(['plan', 'decoder'])('a return during a successful %s grant cannot wake a later denial', async phase => {
-  const { app, workers, launches, events, buffers, settings } = fixture()
+  const { app, workers, launches, events, buffers, limits } = fixture()
   app.editorLoaded()
   await flush()
   const worker = workers[0]
@@ -592,12 +605,12 @@ test.each(['plan', 'decoder'])('a return during a successful %s grant cannot wak
   const loans = phase === 'decoder' ? accepted(governor.capacity({ ...capacity, scope, slots: [slot] })) : []
   buffers.release(buffers.reserve('motif', 1))
   await flush()
-  settings.preview_gpu_sessions = loans.length
-  expect(governor.capacity({ ...capacity, scope })).toMatchObject({ reason: 'sessions' })
+  limits.bytes = buffers.snapshot().used_bytes
+  expect(governor.capacity({ ...capacity, scope })).toMatchObject({ reason: 'bytes' })
   for (const loan of loans) loan.release()
   grant.fixed.release()
   grant.outputs.lease.release()
-  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'sessions' } } })
+  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'bytes' } } })
   await flush()
   expect(events.at(-1)?.kind).toBe('denied')
 })
@@ -1022,7 +1035,7 @@ async function handoverFixture() {
   function endDenied() {
     const worker = f.workers.at(-1)!
     const scope = worker.scope()
-    worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'sessions' } } })
+    worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'bytes' } } })
     return { view: String(scope.view), revision: String(scope.revision) }
   }
   return { ...f, edit, deny: f.denyPlan, endDenied, offerSkipped,
@@ -1031,7 +1044,7 @@ async function handoverFixture() {
 
 test.each(['return', 'settle', 'edit', 'navigation', 'replacement', 'detach'] as const)(
   'decoder credits gate the outgoing clear through %s', async path => {
-    const { workers, launches, clears, edit, app, preview } = await handoverFixture()
+    const { workers, launches, clears, edit, app, resources } = await handoverFixture()
     const worker = workers[0]
     worker.serve()
     const scope = worker.scope()
@@ -1056,7 +1069,7 @@ test.each(['return', 'settle', 'edit', 'navigation', 'replacement', 'detach'] as
     }
     last.release()
     await flush()
-    expect(preview.snapshot().sessions.used).toBe(0)
+    expect(resources.snapshot().reserved_mib).toBe(0)
     expect(clears()).toEqual(path === 'return' || path === 'settle' ? [{ kind: 'clear', reason: 'refused' }]
       : path === 'detach' ? [{ kind: 'clear' }] : [])
     app.quit()
@@ -1150,17 +1163,17 @@ test.each(['output', 'decoder', 'retiring worker'])(
   })
 
 test('rolling back the first decoder when the second is denied keeps yields blocked', async () => {
-  const { app, workers, launches, settings, preview, edit, endDenied, clears } = await blockedView()
+  const { app, workers, launches, limits, buffers, edit, endDenied, clears } = await blockedView()
   await edit()
   const { governor } = launches[0]
   const scope = workers[0].scope()
   const grant = accepted(governor.plan({ ...plan, scope }, new Map()))
   workers[0].serve()
-  settings.preview_gpu_sessions = 1
-  const returned = vi.fn()
-  const stop = preview.onRelease(returned)
   const slot = capacity.slots[0]
-  expect(governor.capacity({ ...capacity, scope, slots: [slot, { ...slot, slot: 1 }] })).toMatchObject({ reason: 'sessions' })
+  limits.bytes = buffers.snapshot().used_bytes + Number(slot.codedPixels * 4n)
+  const returned = vi.fn()
+  const stop = buffers.onRelease(returned)
+  expect(governor.capacity({ ...capacity, scope, slots: [slot, { ...slot, slot: 1 }] })).toMatchObject({ reason: 'bytes' })
   expect(returned).toHaveBeenCalledOnce()
   stop()
   endDenied()
@@ -1254,7 +1267,7 @@ test('a second detach has no attached project to clear', async () => {
 test.each(['credits', 'settle', 'resume', 'repark', 'replacement'] as const)(
   'a page park gates clear and stops the clock through %s', async order => {
     const create = vi.spyOn(attachment, 'createDocument')
-    const { workers, launches, app, clears, tick, preview, epoch, control, events, log } = await handoverFixture()
+    const { workers, launches, app, clears, tick, resources, epoch, control, events, log } = await handoverFixture()
     const observe = vi.spyOn(create.mock.results[0].value, 'observe')
     const worker = workers[0]
     worker.serve()
@@ -1296,7 +1309,7 @@ test.each(['credits', 'settle', 'resume', 'repark', 'replacement'] as const)(
     }
     loans[1].release()
     await flush()
-    expect(preview.snapshot().sessions.used).toBe(0)
+    expect(resources.snapshot().reserved_mib).toBe(0)
     const cancelled = order === 'resume' || order === 'replacement'
     expect(clears()).toEqual(cancelled ? [] : [{ kind: 'clear', reason: 'parked' }])
     expect(events.filter(e => e.kind === 'parked')).toHaveLength(Number(!cancelled))

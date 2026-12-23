@@ -13,6 +13,7 @@ Pixi presents the preview in every mode.
 [createPlayback](index.ts) owns one [document attachment](../document/README.md).
 For each launch it pairs a [worker](../worker/README.md) with a fresh
 [governor](../governor/README.md) on the application's shared budgets.
+See [decoder credits by transport](../governor/README.md#decoder-credits).
 Inspection decodes and composes with a synchronous inspection destination.
 The worker publishes source selections without sending pixels.
 

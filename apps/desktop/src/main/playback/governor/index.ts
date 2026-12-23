@@ -4,9 +4,9 @@ import type { PreviewGpuBudgetController } from '../../previewGpuBudget'
 import type { Body } from '../wire'
 import type { Denial, Governor, Grant, Lease, Outputs } from '../worker'
 import { decoderLoans } from './decoders'
-import { gpu, limit, memoryBytes, subscribe, transaction, type Wake } from './reservations'
+import { gpu, limit, memoryBytes, subscribe, transaction, type Holdings, type Wake } from './reservations'
 
-export { denialAmounts, type Amounts, type Wake } from './reservations'
+export { denialAmounts, type Amounts, type Holdings, type Wake } from './reservations'
 
 type Quote = Body<'Planned'>
 
@@ -36,6 +36,10 @@ export interface GovernorOptions {
   /** Match the worker launch. Capacity questions omit the transport. */
   transport: Quote['transport']
   outputs: OutputProvider
+  /** Record committed charges until the last release in this reservation. */
+  track?(held: Holdings): (() => void) | undefined
+  /** Filter returns by owner before coalescing notifications. */
+  wakes?(lease: object, buffer?: object): boolean
   /** Read current policy for every question. The thread and active limits
    * are maxima. Enabling preparation permits one additional owner thread. */
   policy(): {
@@ -59,7 +63,7 @@ export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor
   const provider = options.outputs
 
   function plan(p: Quote, existing: ReadonlyMap<bigint, Lease>) {
-    return transaction<Grant>(open => {
+    return transaction<Grant>(options, open => {
       const policy = options.policy()
       const slots = p.slots.length
       const count = policy.outputCount

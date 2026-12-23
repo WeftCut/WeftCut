@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { PERFORMANCE_DEFAULTS } from '../../../shared/performance-settings'
 import { viewerIpc } from '../../../shared/nativeViewer'
 import { app } from 'electron'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -66,6 +67,7 @@ test('packaging and the switch gate the module, subscriptions and launches befor
   expect(spies.loaded).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
   expect(editor.eventNames()).toEqual([])
+  expect(editor.ipc.eventNames()).toEqual([])
   expect(subscribe).not.toHaveBeenCalled()
   expect(spies.spawn).not.toHaveBeenCalled()
   await boot(false, '1')
@@ -265,6 +267,33 @@ async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn()) {
   return { editor, frame, host, worker, settings, limits, options, background }
 }
 
+test.each([['copy', 'planes'], ['viewer', 'shared-d3d11']] as const)(
+  'only shared textures stop at the default preview session limit in %s mode', async (mode, transport) => {
+    const { editor, host, worker, options } = await windowsEditor(mode)
+    expect(host.launch.transport).toBe(transport)
+    const scope = worker.scope()
+    const limit = PERFORMANCE_DEFAULTS.preview_gpu_sessions
+    const codedPixels = 1920n * 1080n
+    const slots = Array.from({ length: limit + 1 }, (_, slot) => ({
+      slot, width: 1920, height: 1080, codedPixels, inputBytes: codedPixels * 8n,
+    }))
+    const grant = accepted(host.governor.plan({ ...plan, scope, slots, transport, requireHardware: worker.last.requireHardware }, new Map()))
+    expect(grant.maxActiveDecoders).toBe(slots.length)
+    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    const result = host.governor.capacity({ ...capacity, scope, slots })
+    if (transport === 'planes') {
+      expect(result).toHaveLength(slots.length)
+      expect(options.preview.snapshot()).toMatchObject({ sessions: { used: 0 }, codedPixelArea: { used: 0 } })
+      for (const loan of accepted(result)) loan.release()
+    } else {
+      expect(result).toMatchObject({ reason: 'sessions', detail: expect.stringContaining(
+        `slot ${limit} inputBytes=${slots[limit].inputBytes} sessions asked=1 held=${limit} limit=${limit}`) })
+    }
+    grant.fixed.release()
+    grant.outputs.lease.release()
+    editor.emit('destroyed')
+  })
+
 test('one sampler follows observed decreases from first subscription to last unsubscribe', async () => {
   const { editor } = await windowsEditor('copy')
   const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
@@ -306,7 +335,7 @@ test('one sampler follows observed decreases from first subscription to last uns
   editor.emit('destroyed')
 })
 
-test('the sampler ignores batch rollback, Ended and the last reader of the denied output set', async () => {
+test('the sampler ignores batch rollback, a late decoder, Ended and the last reader of the denied output set', async () => {
   const { editor, worker, host, limits, options, background } = await windowsEditor('copy')
   const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
   options.resources.onRelease = desktop.budgets.resources.onRelease
@@ -318,14 +347,19 @@ test('the sampler ignores batch rollback, Ended and the last reader of the denie
   background(2)
   const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
   worker.serve()
-  limits.memory = options.resources.snapshot().reserved_mib + 1
   const one = { ...capacity.slots[0], width: 1, height: 1, codedPixels: 1n, inputBytes: 4n }
+  const [decoder] = accepted(host.governor.capacity({ ...capacity, scope, slots: [{ ...one, slot: 1 }] }))
+  limits.memory = options.resources.snapshot().reserved_mib + 1
   expect(host.governor.capacity({ ...capacity, scope, slots: [one] })).toMatchObject({ reason: 'resource' })
   await sample()
   expect(snapshot).not.toHaveBeenCalled()
   grant.fixed.release()
   worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { admissionDenied: 'resource' } } })
   await sample()
+  expect(snapshot).toHaveReturnedWith(expect.objectContaining({ reserved_mib: options.resources.snapshot().reserved_mib }))
+  decoder.release()
+  await sample()
+  expect(worker.stages).toHaveLength(1)
   grant.outputs.lease.release()
   await sample()
   expect(worker.stages).toHaveLength(1)
@@ -378,15 +412,16 @@ test.each(['ledger', 'preview', 'buffers'] as const)('the journal records only a
 
 test('a local sessions denial cannot borrow earlier memory numbers from the same session', async () => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, worker, host, limits, options } = await windowsEditor('copy')
+  const { editor, worker, host, limits, options } = await windowsEditor('viewer')
   vi.spyOn(await import('../../resources'), 'resourceSnapshot').mockImplementation(() => ({
     active: 0, waiting: 0, cpu_threads: 0, ...options.resources.snapshot(),
   }))
   const scope = worker.scope()
   const slot = { ...capacity.slots[0], width: 1, height: 1, codedPixels: 1n, inputBytes: 4n }
   const pixi = options.preview.reserve('pixi', slot, 1)!
-  const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
-  worker.serve()
+  const transport = host.launch.transport
+  const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
+  worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
   // One Pixi session would cover the one-MiB shortfall if the units were mixed.
   limits.memory = options.resources.snapshot().reserved_mib
   expect(host.governor.capacity({ ...capacity, scope, slots: [slot] })).toMatchObject({ reason: 'resource' })
@@ -404,12 +439,13 @@ test('a local sessions denial cannot borrow earlier memory numbers from the same
 })
 
 test('only the watched editor main frame can report a yield', async () => {
-  const { editor, frame, worker, host, settings, options } = await windowsEditor('copy')
+  const { editor, frame, worker, host, settings, options } = await windowsEditor('viewer')
   const mainFrame = {}
   frame.mockReturnValue(mainFrame)
   const scope = worker.scope()
-  const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
-  worker.serve()
+  const transport = host.launch.transport
+  const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
+  worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
   settings.preview_gpu_sessions = 1
   const pixi = options.preview.reserve('pixi', { width: 1, height: 1 }, 1)
   expect(host.governor.capacity({ ...capacity, scope })).toMatchObject({ reason: 'sessions' })
@@ -539,21 +575,24 @@ test('only the watched main frame can park and the journal samples each transiti
 
 test('the playback journal snapshots each decoder capacity denial at answer time and skips grants', async () => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, host, worker, settings, limits } = await windowsEditor('copy')
+  const { editor, host, worker, options, limits } = await windowsEditor('copy')
   const snapshot = vi.spyOn(await import('../../resources'), 'resourceSnapshot')
   const ledger = (mib: number) => ({
     active: 1, waiting: 0, reserved_mib: mib, cpu_threads: 0, holders: [{ kind: 'proxy', mib, threads: 1 }],
   })
-  const preview = (await import('../../previewGpuBudget')).previewGpuBudget.snapshot()
-  const buffers = (await import('../../gpuBufferBudget')).gpuBufferBudget.snapshot()
+  vi.spyOn((await import('../../previewGpuBudget')).previewGpuBudget, 'snapshot').mockImplementation(options.preview.snapshot)
+  vi.spyOn((await import('../../gpuBufferBudget')).gpuBufferBudget, 'snapshot').mockImplementation(options.buffers.snapshot)
+  const preview = options.preview.snapshot()
   const question = { ...capacity, scope: worker.scope(), slots: [capacity.slots[0]] }
   snapshot.mockReturnValue(ledger(3))
-  settings.preview_gpu_sessions = 1
   const [lease] = accepted(host.governor.capacity(question))
   expect(snapshot).not.toHaveBeenCalled()
   const first = performance.timeOrigin + performance.now()
-  const sessions = host.governor.capacity(question)
-  expect(sessions).toMatchObject({ reason: 'sessions', detail: expect.stringContaining('asked=1 held=1 limit=1') })
+  const held = options.buffers.snapshot().used_bytes
+  limits.bytes = held
+  const buffers = options.buffers.snapshot()
+  const bytes = host.governor.capacity(question)
+  expect(bytes).toMatchObject({ reason: 'bytes', detail: expect.stringContaining(`asked=${held} held=${held} limit=${held}`) })
   lease.release()
   editor.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
   editor.emit('did-finish-load')
@@ -572,9 +611,9 @@ test('the playback journal snapshots each decoder capacity denial at answer time
   })
   expect(rows('playback')).toEqual([
     { kind: 'capacityDenied', atMs: first, worker: String(host.launch.worker), scope: wire(question.scope),
-      denial: sessions, preview, buffers, reservedMiB: 3, holders: ledger(3).holders },
+      denial: bytes, preview, buffers, reservedMiB: 3, holders: ledger(3).holders },
     { kind: 'capacityDenied', atMs: second, worker: String(next.launch.worker), scope: wire(replacement.scope()),
-      denial: resource, preview, buffers, reservedMiB: 7, holders: ledger(7).holders },
+      denial: resource, preview, buffers: options.buffers.snapshot(), reservedMiB: 7, holders: ledger(7).holders },
   ])
   expect(rows()).toEqual([])
   editor.emit('destroyed')
@@ -582,14 +621,14 @@ test('the playback journal snapshots each decoder capacity denial at answer time
 
 test.each([['1', '1'], ['0', 'viewer']] as const)('build %s mode %s takes no capacity journal snapshot', async (build, mode) => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', build)
-  const { editor, host, settings } = await windowsEditor(mode)
+  const { editor, host, limits } = await windowsEditor(mode)
   const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
   expect(desktop.capacityDenied).toBeUndefined()
   expect(desktop.wake).toBeUndefined()
   expect(desktop.offerSkipped).toBeUndefined()
   const snapshot = vi.spyOn(await import('../../resources'), 'resourceSnapshot')
-  settings.preview_gpu_sessions = 0
-  expect(host.governor.capacity(capacity)).toMatchObject({ reason: 'sessions' })
+  limits.bytes = 0
+  expect(host.governor.capacity(capacity)).toMatchObject({ reason: 'bytes' })
   expect(snapshot).not.toHaveBeenCalled()
   editor.emit('destroyed')
 })
@@ -639,7 +678,7 @@ test('viewer evidence retains a whole window independently of the short journal 
   worker.send({ kind: 'Ended', body: { ...ended, scope, reason: 'shutdown' } })
   worker.send({ kind: 'Failure', reason: { kind: 'boundary' } })
   worker.send({ kind: 'Invalid', body: { ...invalid, scope } })
-  const planDenial = { reason: 'area', detail: 'Coded area asked=4 held=2 limit=5' } as const
+  const planDenial = { reason: 'bytes', detail: 'GPU bytes asked=4 held=2 limit=5' } as const
   worker.send({ kind: 'Refused', body: { ...refused, scope }, planDenial })
   worker.send({ kind: 'Exit', exit: { kind: 'runtime', code: 1 } })
   const data = inspect('playback')

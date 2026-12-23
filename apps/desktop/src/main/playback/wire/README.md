@@ -100,6 +100,8 @@ All protocol option fields require explicit nulls. U and I are bigint in memory.
 
 ## Controller ledger
 
+For desktop capacity decisions see the [governor’s decoder credits by transport](../governor/README.md#decoder-credits).
+
 - **Graph.** Use separate increasing positive Stage and Park commands. Track
   one candidate and one serving scope. Block Stage until Ready or finalization
   and all Park receipts. Match command, view, revision, output, hardware

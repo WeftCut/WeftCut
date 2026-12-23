@@ -1,6 +1,5 @@
 import type { Control, ViewRevision } from '../../../shared/nativeViewer'
-import type { PreviewGpuBudgetLease } from '../../previewGpuBudget'
-import type { Amounts } from '../governor'
+import type { Amounts, Holdings } from '../governor'
 import type { Denial } from '../worker'
 import type { Desktop } from '.'
 import { viewer } from './policy'
@@ -12,9 +11,7 @@ function matches(scope: ViewRevision | undefined, value: ViewRevision) {
 }
 
 export interface DecoderCredits {
-  storage(bytes: number): void
-  acquired(lease: PreviewGpuBudgetLease): void
-  returned(lease: PreviewGpuBudgetLease): void
+  acquired(loan: Holdings): () => void
   settled(): void
   released(lease: object, buffer?: object): void
 }
@@ -25,12 +22,12 @@ export function createHandover(send: (message: Clear) => void) {
   let denied = false
   let yielded = false
   let blocked = false
-  let storageBytes = 0
-  const credits = new Map<PreviewGpuBudgetLease, bigint>()
+  const loans = new Map<Holdings, bigint>()
   const retiring = new WeakSet<object>()
 
   function flush() {
-    if (!pending || credits.size) return
+    if (!pending) return
+    for (const loan of loans.keys()) if (loan.decoder) return
     const { message, beforeSend } = pending
     pending = undefined
     if (message.makeRoom) {
@@ -56,17 +53,21 @@ export function createHandover(send: (message: Clear) => void) {
   }
 
   function editorShare(reason: Denial['reason'], { preview, buffers, resources }: Desktop['budgets']) {
+    const held = [...loans.keys()]
     switch (reason) {
-      case 'resource':
-        return resources.snapshot().holders?.reduce((sum, h) => h.kind === 'editor' ? sum + h.mib : sum, 0) ?? 0
+      case 'resource': {
+        // The ledger groups engine and Pixi reservations under the same editor.
+        const editor = resources.snapshot().holders?.reduce((sum, h) => h.kind === 'editor' ? sum + h.mib : sum, 0) ?? 0
+        return editor - held.reduce((sum, loan) => sum + loan.mib, 0)
+      }
       case 'sessions':
-        return preview.snapshot().sessions.used - credits.size
+        return preview.snapshot().sessions.used - held.filter(loan => loan.decoder?.session).length
       case 'area':
-        return preview.snapshot().codedPixelArea.used - [...credits.keys()].reduce((sum, lease) => sum + lease.codedPixelArea, 0)
+        return preview.snapshot().codedPixelArea.used - held.reduce((sum, { decoder }) => sum + (decoder?.session ? decoder.area : 0), 0)
       case 'bytes':
         // Retired imports remain in preview_bytes until Chromium's last
         // reference drops, so this is an upper bound on a yield.
-        return buffers.snapshot().preview_bytes - storageBytes - [...credits.keys()].reduce((sum, lease) => sum + lease.bufferLease.bytes, 0)
+        return buffers.snapshot().preview_bytes - held.reduce((sum, loan) => sum + (loan.buffer?.bytes ?? 0), 0)
     }
   }
 
@@ -74,7 +75,7 @@ export function createHandover(send: (message: Clear) => void) {
     supersede,
     newView() { blocked = false },
     ledgerReleased() { blocked = false },
-    offer(scope: ViewRevision, reason: Denial['reason'], amounts: Amounts | undefined, desktop: Desktop): Clear {
+    offer(scope: ViewRevision, reason: Denial['reason'], amounts: Amounts | undefined, desktop: Pick<Desktop, 'budgets' | 'offerSkipped'>): Clear {
       if (yielded) blocked = true
       let editor: number | undefined
       if (amounts && (!blocked || desktop.offerSkipped)) {
@@ -106,13 +107,15 @@ export function createHandover(send: (message: Clear) => void) {
     },
     worker(worker: bigint): DecoderCredits {
       return {
-        storage(bytes) { storageBytes += bytes },
-        acquired(lease) { credits.set(lease, worker) },
-        returned(lease) {
-          if (credits.delete(lease) && pending) queueMicrotask(flush)
+        acquired(loan) {
+          loans.set(loan, worker)
+          return () => {
+            if (loans.delete(loan) && loan.decoder && pending) queueMicrotask(flush)
+          }
         },
         settled() {
-          for (const [lease, owner] of credits) if (owner === worker) credits.delete(lease)
+          // Reader-held output storage can outlive its worker.
+          for (const [loan, owner] of loans) if (owner === worker && loan.decoder) loans.delete(loan)
           flush()
         },
         released(lease, buffer) {
