@@ -1,10 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 
-async function policy(mode: string | undefined, lead?: string, build = '1') {
+async function policy(mode: string | undefined, lead?: string, build = '1', software?: string, decoder?: string) {
   vi.resetModules()
   vi.stubEnv('WEFTCUT_E2E_BUILD', build)
   vi.stubEnv('WEFTCUT_NATIVE_VIDEO', mode)
   vi.stubEnv('WEFTCUT_E2E_VIDEO_LEAD', lead)
+  vi.stubEnv('WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', software)
+  vi.stubEnv('WEFTCUT_E2E_VIDEO_DECODER_THREADS', decoder)
   return import('./policy')
 }
 
@@ -33,5 +36,47 @@ test('invalid viewer leads fail at launch and only E2E viewer modes read the ove
     expect(other.viewer.policy).toEqual(defaults.policy)
     expect(other.viewer.page).toEqual(defaults.page)
     expect(other.viewer.launch('planes')).toEqual(defaults.launch('planes'))
+  }
+})
+
+test('the software range follows the worker factory and its media limit', async () => {
+  const { threadLimits } = await policy('viewer')
+  const factory = readFileSync('native/host/src/decoder.rs', 'utf8')
+  expect(factory).toMatch(/\(1\.\.=stream::MAX_SOFTWARE_THREADS\)\s*\.contains\(&software_threads\)/)
+  const media = readFileSync('native/media/src/software.rs', 'utf8')
+  const maximum = media.match(/const MAX_SOFTWARE_THREADS:\s*u32\s*=\s*(\d+);/)
+  expect(threadLimits.softwareThreads.max).toBe(Number(maximum?.[1]))
+})
+
+test('the decoder thread range ends at the live decoder ceiling', async () => {
+  const { threadLimits, inspection } = await policy('viewer')
+  expect(threadLimits.decoderThreads.max).toBe(inspection.governor.maxActiveDecoders)
+})
+
+test('each E2E viewer thread override accepts its endpoints and rejects non-decimal and out-of-range values', async () => {
+  const { threadLimits } = await policy('viewer')
+  for (const [key, { max, variable }] of Object.entries(threadLimits)) {
+    const software = key === 'softwareThreads'
+    const load = (mode: string, value: string) =>
+      policy(mode, undefined, '1', software ? value : undefined, software ? undefined : value)
+    for (const mode of ['viewer', 'copy']) {
+      for (const n of [1, max]) {
+        const { viewer, inspection } = await load(mode, String(n))
+        expect(software ? viewer.launch('planes').softwareThreads : inspection.governor.decoderThreads).toBe(n)
+      }
+      for (const value of ['', '-1', '0', String(max + 1), '1.5', '1.0', '1e1', '0x2', ' 3', 'x'])
+        await expect(load(mode, value)).rejects.toThrow(`${variable} must be an integer from 1 to ${max}`)
+    }
+  }
+})
+
+test('outside E2E viewer modes even malformed thread overrides are ignored', async () => {
+  const defaults = await policy('viewer')
+  for (const [mode, build] of [['viewer', '0'], ['copy', '0'], ['1', '1'], [undefined, '1'], ['other', '1']]) {
+    for (const raw of ['4', 'bad']) {
+      const other = await policy(mode, undefined, build, raw, raw)
+      expect(other.viewer.launch('planes')).toEqual(defaults.viewer.launch('planes'))
+      expect(other.inspection.governor).toEqual(defaults.inspection.governor)
+    }
   }
 })

@@ -52,6 +52,8 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 | `--route hw,sw,webcodecs,engine,engine-copy` | `hw,sw,webcodecs` | see route pinning |
 | `--memory-mib N` | automatic | Pin the cooperative memory target for every route to an integer from 1024 through 262144 MiB. Keep pinned and automatic comparisons separate. |
 | `--lead N` | viewer policy | Engine cells only. Accepts 0, 1 or 2 frames. Run separate tags for each lead. Read the actual `routeProof.leadFrames` in the cell. |
+| `--software-threads N` | 1 | Codec threads per software decoder, from 1 through 16. Hardware decoders ignore this launch argument. |
+| `--decoder-threads N` | 2 | Foreground decoder owner thread ceiling per scene, from 1 through 32. The governor grants at most one per decoder slot. |
 | `--max-tracks N` | 8 | sweeps 1..N, stops after 2 consecutive non-smooth cells |
 | `--tracks 1,3,5` | — | explicit list; disables the early stop |
 | `--window-s` / `--warmup-s` | 20 / 5 | measured window and warm-up |
@@ -66,6 +68,24 @@ Each cell is its own app launch over a throwaway `--user-data-dir` (a sticky
 per-source downgrade cannot leak), ~60–100 s per cell. Reports go to
 `apps/desktop/e2e/bench-results/playback-perf-<date>-<sha>[-<tag>].json`,
 rewritten after every cell.
+
+The two thread flags set measurement conditions for an E2E Viewer launch.
+They leave user settings unchanged. Use only `engine` and `engine-copy`
+in the sweep. A Pixi route or an invalid count exits with code 2 before
+launch. For example, to measure four codec threads per software decoder
+and up to three owners per scene, run
+
+```sh
+npm run bench:playback -- --route engine-copy --software-threads 4 --decoder-threads 3 --tag four-by-three
+```
+
+The report keeps requested counts in `config`. The columns beside the lead
+show `routeProof.softwareThreads` from the serving worker's launch and
+`routeProof.decoderThreads` from its plan grant. The latter must equal
+the smaller of the requested ceiling and `routeProof.slots`. For example,
+a one-slot plan gets one owner even with a ceiling of three. The engine
+may start fewer threads than granted. Missing or mismatched evidence for
+a requested count invalidates the cell.
 
 Run a separate software engine cell with `WEFTCUT_FORCE_HW_LANE=software`
 and its own tag. Unset that variable for automatic hardware resolution.

@@ -8,7 +8,7 @@ import { RESOURCE_MEMORY_RANGE } from "../../src/shared/resource-policy.ts";
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode,
   startVisibleFrameSampler, windowError, routeUnsettled, workerSample, workerMetrics, workerReport,
-  settleFailure, servingPid, memoryPinError, memoryTarget,
+  settleFailure, pinEngine, threadTargets, memoryPinError, memoryTarget,
   collectEngineWindow, copyPathStages, joinPictureStages,
   engineOpeningError, enginePinError, enginePlan, engineRoute, engineUnavailable, engineWindow, engineCounters, engineDrift,
 } from "./playback-perf-measure.mjs";
@@ -673,8 +673,8 @@ test("an out-of-range lead is refused in preflight", async (t) => {
   assert.match(await runCli(t, ["--route", "engine", "--lead", "3"], 2), /--lead.*0, 1 or 2/);
 });
 
-test("the sweep prints observed transport, each planned lane and lead even for a failed window", async (t) => {
-  const routeProof = { ...plan, leadFrames: 0 };
+test("the sweep prints the observed delivery, lead and thread counts even for a failed window", async (t) => {
+  const routeProof = { ...plan, leadFrames: 0, softwareThreads: 4, decoderThreads: 1 };
   const cells = [
     { tracks: 1, kind: "ok", routeProof, verdict: { pass: true }, metrics: { cpu: {} }, gpu: {},
       nativeMode: "viewer", perClip: [], engineStats: engineCounters(totals(0, 1), totals(0, 2)) },
@@ -684,8 +684,11 @@ test("the sweep prints observed transport, each planned lane and lead even for a
   t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
     ? JSON.stringify({ legs: [{ route: "engine-copy", label: "leg", cells }] }) : read(file, ...args));
   const table = await runCli(t, ["--report", "report.json"], 0);
-  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| planes \| sw, sw \| 0/);
-  assert.match(table, /invalid .*planes \| sw, sw \| 0 \| route drift: waits moved/);
+  assert.match(table, /lead \| software threads \| decoder threads \| error/);
+  const rows = table.split("\n").filter((line) => line.startsWith("|")).slice(0, 4);
+  for (const row of rows) assert.equal(row.split("|").length, rows[0].split("|").length);
+  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| planes \| sw, sw \| 0 \| 4 \| 1/);
+  assert.match(table, /invalid .*planes \| sw, sw \| 0 \| 4 \| 1 \| route drift: waits moved/);
   assert.doesNotMatch(table, /ring fate absent/);
 });
 
@@ -848,8 +851,8 @@ test("memory pin checks the reported target and requires an effective work share
 test("worker resource attribution follows the serving launch even with a later guard", () => {
   const events = [{ kind: "spawned", worker: "2", pid: 41 }, { kind: "spawned", worker: "1", pid: 73 },
     { kind: "Exit", worker: "2", pid: 73 }, plan];
-  assert.equal(servingPid(events, plan), 41);
-  const pid = servingPid(events.slice(1), plan);
+  assert.equal(pinEngine({ events }, plan, {}).routeProof.pid, 41);
+  const { pid } = pinEngine({ events: events.slice(1) }, plan, {}).routeProof;
   assert.equal(pid, null);
   assert.deepEqual(workerReport({ ...plan, pid }, { samples: 3 }), { worker: null, workerError: "no PID recorded for serving worker 2" });
   assert.equal(workerReport({ ...plan, pid: 41 }, null).worker, null);
@@ -1160,4 +1163,93 @@ test("the stage table reuses worker timing when reprinting a report without pipe
   const table = output.split("### Copy path stages")[1].split("###")[0];
   assert.match(table, /readback \| pipe \| main/);
   assert.match(table, /planes \| — \| 20 \| 1 \| 94\.25 \| 9\.00 \| 40\.00 \| 1\.25 \/ 2\.50 \/ 8\.75 \|  \| 3\.00/);
+});
+
+for (const [flag, max] of [["--software-threads", 16], ["--decoder-threads", 32]]) {
+  for (const raw of [undefined, "0", String(max + 1), "-1", "1.5", "1e1", "x"]) {
+    test(`${flag} rejects ${raw ?? "a missing argument"} before launch`, async (t) => {
+      const args = ["--route", "engine,engine-copy", flag];
+      if (raw !== undefined) args.push(raw);
+      assert.match(await runCli(t, args, 2), new RegExp(`${flag}.*integer from 1 to ${max}`));
+    });
+  }
+  for (const route of ["sw", "engine,hw", "webcodecs,engine-copy"]) {
+    test(`${flag} rejects a sweep including Pixi (${route})`, async (t) => {
+      assert.match(await runCli(t, ["--route", route, flag, "1"], 2), new RegExp(`${flag}.*engine`));
+    });
+  }
+}
+
+test("both engine routes pass thread preflight together before the build check", async (t) => {
+  const exists = fs.existsSync;
+  t.mock.method(fs, "existsSync", (file) => !file.endsWith("index.js") && exists(file));
+  const args = ["--route", "engine,engine-copy", "--software-threads", "4", "--decoder-threads", "3"];
+  assert.match(await runCli(t, args, 2), /no built app/);
+});
+
+test("thread flags set independent engine launch variables and keep the numeric requests", async () => {
+  assert.deepEqual(await threadTargets([], false), { requested: {}, env: {} });
+  const software = await threadTargets(["--software-threads", "1"], true);
+  assert.deepEqual(software, { requested: { softwareThreads: 1 }, env: { WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS: "1" } });
+  const decoder = await threadTargets(["--decoder-threads", "1"], true);
+  assert.deepEqual(decoder, { requested: { decoderThreads: 1 }, env: { WEFTCUT_E2E_VIDEO_DECODER_THREADS: "1" } });
+  const both = await threadTargets(["--decoder-threads", "32", "--software-threads", "16"], true);
+  assert.deepEqual(both.requested, { softwareThreads: 16, decoderThreads: 32 });
+  for (const [route, mode] of [["engine", "viewer"], ["engine-copy", "copy"]]) {
+    assert.deepEqual(engineRoute(route, "win32", "0", undefined, both).env, {
+      WEFTCUT_NATIVE_VIDEO: mode, WEFTCUT_E2E_VIDEO_LEAD: "0",
+      WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS: "16", WEFTCUT_E2E_VIDEO_DECODER_THREADS: "32",
+    });
+  }
+});
+
+test("the serving launch and granted plan prove the cell independently of clip count and later attempts", () => {
+  const { journal, capture } = engineFixture();
+  journal.leadFrames = 0;
+  journal.events.unshift({ kind: "spawned", worker: "1", pid: 7, softwareThreads: 1 },
+    { kind: "spawned", worker: plan.worker, pid: 8, softwareThreads: 4 });
+  journal.events.push({ kind: "spawned", worker: "3", pid: 9, softwareThreads: 5 },
+    { ...plan, scope: { ...scope, session: "4" }, decoderThreads: 1 });
+  for (const [slots, granted] of [[0, 0], [1, 1], [5, 3]]) {
+    journal.events[2] = { ...plan, slots, decoderThreads: granted };
+    const serving = enginePlan(journal.events, capture.startScreen.submitted, layers);
+    for (const requested of [{}, { softwareThreads: 4 }, { decoderThreads: 3 }, { softwareThreads: 4, decoderThreads: 3 }]) {
+      const cell = pinEngine(journal, serving, requested);
+      assert.equal(cell.kind, "ok");
+      assert.deepEqual(cell.routeProof, { ...plan, pid: 8, leadFrames: 0, softwareThreads: 4, slots, decoderThreads: granted });
+    }
+  }
+});
+
+test("thread mismatches invalidate the cell and retain the actual launch and grant", () => {
+  const journal = { events: [{ kind: "spawned", worker: plan.worker, softwareThreads: 4 }] };
+  const actual = { ...plan, slots: 3, decoderThreads: 2 };
+  const pin = (requested, quote = actual) => {
+    const cell = pinEngine(journal, quote, requested);
+    assert.equal(cell.kind, "invalid");
+    assert.equal(cell.routeProof.decoderThreads, quote.decoderThreads ?? null);
+    return cell.error;
+  };
+  assert.match(pin({ decoderThreads: 1 }), /decoder threads requested 1 .*expected 1.*granted 2/);
+  assert.match(pin({ decoderThreads: 7 }), /decoder threads requested 7 .*expected 3.*granted 2/);
+  assert.match(pin({ softwareThreads: 6 }), /software threads requested 6.*launched with 4/);
+  const both = pin({ softwareThreads: 6, decoderThreads: 7 });
+  assert.match(both, /requested 6.*launched with 4/);
+  assert.match(both, /requested 7.*granted 2/);
+  for (const slots of [undefined, -1, 2.5])
+    assert.match(pin({ decoderThreads: 2 }, { ...actual, slots }), /without a slot count/);
+  assert.match(pin({ decoderThreads: 2 }, { ...actual, decoderThreads: undefined }), /granted unknown/);
+  journal.events = [];
+  assert.match(pin({ softwareThreads: 4 }), /launched with unknown/);
+});
+
+test("loading the desktop policy preserves the app launch environment", async (t) => {
+  const env = { ...process.env };
+  delete env.NODE_ENV;
+  t.mock.property(process, "env", env);
+  await threadTargets(["--software-threads", "2"], true);
+  assert.equal(env.NODE_ENV, undefined);
+  env.NODE_ENV = "";
+  await threadTargets(["--decoder-threads", "2"], true);
+  assert.equal(env.NODE_ENV, "");
 });

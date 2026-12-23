@@ -50,7 +50,7 @@ import { benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode, routeUnsettled,
   collectEngineWindow, engineOpeningError, enginePinError, enginePlan, engineRoute, startVisibleFrameSampler, windowError,
-  memoryPinError, memoryTarget, pathTimes, servingPid, settleFailure, workerMetrics, workerReport, workerSample,
+  memoryPinError, memoryTarget, pathTimes, pinEngine, settleFailure, threadTargets, workerMetrics, workerReport, workerSample,
 } from "./playback-perf-measure.mjs";
 import { electronBinPath } from "../lib/electron-bin.mjs";
 
@@ -171,7 +171,7 @@ function routeSpec(route) {
     const lane = hardwareLane();
     return { ...spec, env: { WEFTCUT_FORCE_HW_LANE: lane }, hwLane: lane };
   }
-  if (isEngine(route)) return engineRoute(route, process.platform, LEAD, process.env.WEFTCUT_FORCE_HW_LANE);
+  if (isEngine(route)) return engineRoute(route, process.platform, LEAD, process.env.WEFTCUT_FORCE_HW_LANE, threads);
   return spec;
 }
 
@@ -206,9 +206,11 @@ if (REPORT_ONLY) {
 }
 
 // ── Preconditions ───────────────────────────────────────────────────────────
-let memoryMiB;
-try { memoryMiB = memoryTarget(argv.includes("--memory-mib") ? arg("memory-mib", "") : undefined); }
-catch (error) {
+let memoryMiB, threads;
+try {
+  memoryMiB = memoryTarget(argv.includes("--memory-mib") ? arg("memory-mib", "") : undefined);
+  threads = await threadTargets(argv, ROUTES.every(isEngine));
+} catch (error) {
   console.error(`[playback-perf] ${error.message}`);
   process.exit(2);
 }
@@ -845,7 +847,7 @@ async function runCell(leg, tracks, memory) {
     const deadline = Date.now() + 120_000;
     let pre = null;
     const inspect = async () => JSON.parse(await app.evaluate(({ app }) => app.nativeVideoInspection("playback")));
-    let settled, leadFrames, pid;
+    let settled;
     if (nativeOnly) {
       for (;;) {
         const screen = await page.evaluate(() => window.__weftcutTest.nativeVideoScreen?.());
@@ -853,21 +855,22 @@ async function runCell(leg, tracks, memory) {
         const current = !engineOpeningError(screen);
         if (expired || current) {
           const journal = await inspect();
-          leadFrames = journal.leadFrames;
-          if (current) settled = enginePlan(journal.events, screen.submitted, placed.layerIds);
-          if (settled) {
-            pid = servingPid(journal.events, settled);
+          const plan = current && enginePlan(journal.events, screen.submitted, placed.layerIds);
+          if (plan) {
+            const pin = pinEngine(journal, plan, threads.requested);
+            if (pin.kind === "invalid") return { ...pin, tracks, routePure: false };
+            settled = pin.routeProof;
             break;
           }
           if (expired) {
             const inspection = JSON.parse(await app.evaluate(({ app }) => app.nativeVideoInspection()));
-            return { tracks, routeProof: { leadFrames }, ...settleFailure(journal, inspection, screen, settleStart) };
+            return { tracks, routeProof: { leadFrames: journal.leadFrames }, ...settleFailure(journal, inspection, screen, settleStart) };
           }
         }
         await sleep(250);
       }
       const error = enginePinError(settled, spec);
-      if (error) return { kind: "unavailable", tracks, error, routeProof: { ...settled, leadFrames } };
+      if (error) return { kind: "unavailable", tracks, error, routeProof: settled };
       pre = settled.clips;
     } else {
       for (let unsettled = null; ;) {
@@ -903,7 +906,7 @@ async function runCell(leg, tracks, memory) {
       ? { routeDrift: [], admissionSpills: [], unavailable: false } : checkRoute(pre, spec);
     const routePure = nativeOnly ? Object.keys(laneMixPre).length === 1 : pre.every((p) => p.sourceKind === spec.sourceKind);
     // A refused cell keeps what refused it: the probe rows and the lane's console lines.
-    const routeProof = nativeOnly ? { ...settled, leadFrames, pid }
+    const routeProof = nativeOnly ? settled
       : pre.map((p) => ({ layerId: p.layerId, sourceKind: p.sourceKind, hwLane: p.hwLane ?? null,
         builtFromKey: p.builtFromKey, hwDiagnostic: p.hwDiagnostic, hwFallbackCount: p.hwFallbackCount }));
     if (routeDrift.length || unavailable) {
@@ -917,7 +920,7 @@ async function runCell(leg, tracks, memory) {
         error: `${spec.hwLane} unavailable for this fixture (resolved ${pre.map((p) => p.sourceKind).join(", ")})` };
     }
 
-    if (nativeOnly) workerSampler = await startWorkerSampler(pid);
+    if (nativeOnly) workerSampler = await startWorkerSampler(settled.pid);
 
     // ── Quiet gate ─────────────────────────────────────────────────────────
     // Import kicks background work that would otherwise land inside the
@@ -1138,7 +1141,7 @@ async function runCell(leg, tracks, memory) {
     let engineStats = null;
     if (nativeOnly) {
       const result = await collectEngineWindow(page, inspect, visibleCapture, placed.layerIds, settled);
-      Object.assign(routeProof, result.plan, { startScreen, endScreen: visibleCapture.endScreen });
+      Object.assign(routeProof, { startScreen, endScreen: visibleCapture.endScreen });
       if (result.error) drift.push(result.error);
       if (drift.length) return { ...cellValidity(drift, null, screen), tracks, screen, routeProof, routePure: false };
       engineStats = result.stats;
@@ -1362,7 +1365,7 @@ if (REPLAY_AFTER_WARMUP)
 fs.mkdirSync(RESULTS_DIR, { recursive: true });
 const report = {
   env,
-  config: { memoryMiB, windowS: WINDOW_S, warmupS: WARMUP_S, maxTracks: MAX_TRACKS, compFps: COMP_FPS,
+  config: { memoryMiB, ...threads.requested, windowS: WINDOW_S, warmupS: WARMUP_S, maxTracks: MAX_TRACKS, compFps: COMP_FPS,
     dropBudget: DROP_BUDGET, presentFloor: PRESENT_FLOOR, tracks: EXPLICIT_TRACKS,
     playbackResolution: PLAYBACK_RESOLUTION, quietCpu: QUIET_CPU, glSwitches: GL_SWITCHES,
     replayUsed: REPLAY_AFTER_WARMUP, trace: TRACE, traceS: TRACE_S, uiProbe: UI_PROBE },
@@ -1446,13 +1449,14 @@ function printTables(report) {
   const target = report.config?.memoryMiB;
   if (target !== undefined) console.log(`\nMemory target ${target === null ? "automatic" : "pinned at " + target + " MiB"}`);
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | transport | planned lanes | lead | error |");
-  console.log("|" + "---|".repeat(47));
+  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | transport | planned lanes | lead | software threads | decoder threads | error |");
+  console.log("|" + "---|".repeat(49));
   for (const leg of report.legs) {
     for (const c of leg.cells) {
       const effectiveMiB = c.memory?.effective?.memory_mib ?? "—";
       const proof = c.routeProof;
-      const delivery = `${proof?.transport ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"}`;
+      const delivery = `${proof?.transport ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"} | ` +
+        `${proof?.softwareThreads ?? "—"} | ${proof?.decoderThreads ?? "—"}`;
       if (c.kind !== "ok") {
         console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} | ${effectiveMiB} |${" |".repeat(39)} ${delivery} | ${(c.error ?? "").replaceAll("|", "¦")} |`);
         continue;

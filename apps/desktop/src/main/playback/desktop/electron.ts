@@ -103,11 +103,14 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     }
     let read: MainStage['publication'] | undefined
     let pipeMs: number | undefined
+    // The ledger asks the governor before forwarding the same Planned body.
+    const grants = new WeakMap<object, number>()
     test.workerEvent = (worker, event) => {
       const { kind } = event
       if (kind === 'Planned') {
         const { scope, clips, transport } = event.body
-        record({ kind, scope, lanes: clips.map(c => c.decodePath.lane),
+        record({ kind, scope, slots: event.body.slots.length, decoderThreads: grants.get(event.body),
+          lanes: clips.map(c => c.decodePath.lane),
           worker, transport, clips: clips.map(({ clipIndex, layerId, decodePath }) =>
             ({ clipIndex, layerId, lane: decodePath.lane })) })
       }
@@ -140,10 +143,22 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
         read = publication
         pipeMs = elapsed
       }
-      return startWorker({ ...host, guard(pid) {
-        append(playback.events, { kind: 'spawned', worker: host.launch.worker, pid })
-        return host.guard!(pid)
-      } })
+      const { worker, softwareThreads } = host.launch
+      return startWorker({
+        ...host,
+        guard(pid) {
+          append(playback.events, { kind: 'spawned', worker, pid, softwareThreads })
+          return host.guard!(pid)
+        },
+        governor: {
+          ...host.governor,
+          plan(quote, existing) {
+            const answer = host.governor.plan(quote, existing)
+            if ('decoderThreads' in answer) grants.set(quote, answer.decoderThreads)
+            return answer
+          },
+        },
+      })
     }
     let lastRequest: { session: string, sequence: number } | undefined
     request = session => { lastRequest = { session, sequence: (lastRequest?.sequence ?? 0) + 1 } }

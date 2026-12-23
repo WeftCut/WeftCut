@@ -5,6 +5,7 @@ import { app } from 'electron'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { hardwareEnvironment, loadInspection } from '../../desktopEnvironment'
 import type { Host } from '../worker'
+import { startWorker } from '../worker/process'
 import { capacity, ended, invalid, picture, plan, progress, ready, refused } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { setup, accepted } from '../governor/testing/budgets'
@@ -646,8 +647,8 @@ test('the playback journal identifies each guarded PID even when launches spawn 
   expect(guard.mock.calls).toEqual([[41], [73]])
   const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
   expect(JSON.parse(inspect('playback')).events).toEqual(expect.arrayContaining([
-    { kind: 'spawned', worker: String(next.launch.worker), pid: 41, atMs: expect.any(Number) },
-    { kind: 'spawned', worker: String(host.launch.worker), pid: 73, atMs: expect.any(Number) },
+    { kind: 'spawned', worker: String(next.launch.worker), pid: 41, softwareThreads: next.launch.softwareThreads, atMs: expect.any(Number) },
+    { kind: 'spawned', worker: String(host.launch.worker), pid: 73, softwareThreads: host.launch.softwareThreads, atMs: expect.any(Number) },
   ]))
   editor.emit('destroyed')
 })
@@ -686,7 +687,7 @@ test('viewer evidence retains a whole window independently of the short journal 
   const id = String(host.launch.worker)
   expect(data.leadFrames).toBe(worker.last.policy.leadFrames)
   expect(data.events).toContainEqual({ kind: 'Planned', atMs, worker: id, scope: wire(scope), transport: plan.transport,
-    lanes: plan.clips.map(c => c.decodePath.lane),
+    slots: plan.slots.length, lanes: plan.clips.map(c => c.decodePath.lane),
     clips: plan.clips.map(c => ({ clipIndex: c.clipIndex, layerId: c.layerId, lane: c.decodePath.lane })) })
   expect(data.events).toContainEqual({ kind: 'Ended', atMs, worker: id, scope: wire(scope), reason: 'shutdown' })
   expect(data.events).toContainEqual({ kind: 'Failure', atMs, worker: id, reason: { kind: 'boundary' } })
@@ -866,4 +867,51 @@ test.each([['copy', 'planes'], ['viewer', 'shared-d3d11']] as const)(
     editor.emit('destroyed')
     grant.fixed.release()
     grant.outputs.lease.release()
+  })
+
+test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]] as const)(
+  '%s journal proves the worker argument and each slot-limited grant with overrides=%s', async (mode, override) => {
+    vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+    vi.stubEnv('WEFTCUT_NATIVE_VIDEO', mode)
+    vi.stubEnv('WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', override ? '4' : undefined)
+    vi.stubEnv('WEFTCUT_E2E_VIDEO_DECODER_THREADS', override ? '3' : undefined)
+    vi.resetModules()
+    vi.doUnmock('./electron')
+    const { editor, worker, host } = await windowsEditor(mode)
+    const spawn = vi.fn<NonNullable<Host['spawn']>>(() => { throw Error('intercepted') })
+    startWorker({ ...host, spawn, event: vi.fn() })
+    const args = spawn.mock.calls[0][1]
+    const software = args[args.indexOf('--software-threads') + 1]
+    expect(software).toBe(override ? '4' : '1')
+    host.guard!(41)
+    const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+    const events = () => JSON.parse(inspect('playback')).events
+    expect(events()).toContainEqual(expect.objectContaining({
+      kind: 'spawned', worker: String(host.launch.worker), softwareThreads: Number(software),
+    }))
+    for (const [index, count] of [5, 1, 0].entries()) {
+      const slots = Array.from({ length: count }, (_, slot) => ({ ...plan.slots[0], slot }))
+      const scope = { ...worker.scope(), session: BigInt(index + 1) }
+      const quote = { ...plan, scope, slots, transport: host.launch.transport, requireHardware: worker.last.requireHardware }
+      const grant = accepted(host.governor.plan(quote, new Map()))
+      expect(grant.decoderThreads).toBe(Math.min(count, override ? 3 : 2))
+      worker.send({ kind: 'Planned', body: quote })
+      expect(events().at(-1)).toMatchObject({
+        kind: 'Planned', worker: String(host.launch.worker), scope: { session: String(scope.session) },
+        slots: count, decoderThreads: grant.decoderThreads,
+      })
+      grant.fixed.release()
+      grant.outputs.lease.release()
+    }
+    // The journal's wrapper stays transparent: a retained credit still reaches the governor.
+    const slots = [plan.slots[0]]
+    const [loan] = accepted(host.governor.capacity({ ...capacity, slots }))
+    const quote = { ...plan, scope: { ...worker.scope(), session: 9n }, slots, transport: host.launch.transport,
+      requireHardware: worker.last.requireHardware, retained: [{ slot: slots[0].slot, owner: 1n, credit: 7n }] }
+    const kept = accepted(host.governor.plan(quote, new Map([[7n, loan]])))
+    expect(kept.retainedCredits).toEqual([7n])
+    kept.fixed.release()
+    kept.outputs.lease.release()
+    loan.release()
+    editor.emit('destroyed')
   })

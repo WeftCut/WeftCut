@@ -247,12 +247,41 @@ export function barrierCosts(perClip, wallS) {
   return { barrierWallShare: null, fenceSpinShare };
 }
 
-export function engineRoute(route, platform, lead, forcedLane) {
+// Main uses extensionless TypeScript imports. Vite resolves them but sets
+// NODE_ENV to development by default, which would leak into the app launch.
+async function desktopPolicy() {
+  const { runnerImport } = await import("vite");
+  const before = process.env.NODE_ENV;
+  try {
+    return (await runnerImport(new URL("../../src/main/playback/desktop/policy.ts", import.meta.url).href)).module;
+  } finally {
+    if (before === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = before;
+  }
+}
+
+export async function threadTargets(argv, engineOnly) {
+  const requested = {}, env = {};
+  let policy;
+  for (const [key, flag] of [["softwareThreads", "--software-threads"], ["decoderThreads", "--decoder-threads"]]) {
+    const index = argv.indexOf(flag);
+    if (index < 0) continue;
+    const raw = argv[index + 1] ?? "";
+    if (!engineOnly) throw Error(`${flag} requires engine routes only.`);
+    policy ??= await desktopPolicy();
+    const { variable, max } = policy.threadLimits[key];
+    requested[key] = policy.threadCount(flag, raw, max);
+    env[variable] = String(requested[key]);
+  }
+  return { requested, env };
+}
+
+export function engineRoute(route, platform, lead, forcedLane, threads) {
   const mode = route === "engine-copy" || platform !== "win32" ? "copy" : "viewer";
   return {
     label: "engine-" + mode, setting: "auto", nativeMode: mode,
     forcedLane: forcedLane === "software" ? "sw" : forcedLane,
-    env: { WEFTCUT_NATIVE_VIDEO: mode, ...(lead !== undefined && { WEFTCUT_E2E_VIDEO_LEAD: lead }) },
+    env: { WEFTCUT_NATIVE_VIDEO: mode, ...threads?.env, ...(lead !== undefined && { WEFTCUT_E2E_VIDEO_LEAD: lead }) },
   };
 }
 
@@ -280,9 +309,24 @@ export function memoryPinError({ requestedMiB, effective }) {
   return null;
 }
 
-export function servingPid(events, plan) {
+export function pinEngine({ events, leadFrames }, plan, requested) {
   const spawn = events.find((e) => e.kind === "spawned" && e.worker === plan.worker);
-  return spawn?.pid ?? null;
+  const softwareThreads = spawn?.softwareThreads ?? null;
+  const { slots, decoderThreads } = plan;
+  const routeProof = { ...plan, leadFrames, pid: spawn?.pid ?? null, softwareThreads, decoderThreads: decoderThreads ?? null };
+  const errors = [];
+  if (requested.softwareThreads !== undefined && softwareThreads !== requested.softwareThreads)
+    errors.push(`software threads requested ${requested.softwareThreads}, worker launched with ${softwareThreads ?? "unknown"}`);
+  if (requested.decoderThreads !== undefined) {
+    if (!Number.isInteger(slots) || slots < 0)
+      errors.push(`decoder threads requested ${requested.decoderThreads}, plan granted ${decoderThreads ?? "unknown"} without a slot count`);
+    else {
+      const expected = Math.min(slots, requested.decoderThreads);
+      if (decoderThreads !== expected)
+        errors.push(`decoder threads requested ${requested.decoderThreads} (${slots} slots, expected ${expected}), plan granted ${decoderThreads ?? "unknown"}`);
+    }
+  }
+  return { routeProof, ...cellValidity(errors) };
 }
 
 export function workerReport({ pid, worker }, reading) {

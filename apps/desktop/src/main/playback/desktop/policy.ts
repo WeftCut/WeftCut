@@ -2,6 +2,27 @@ import { posix, win32 } from 'node:path'
 import { probeDefaults } from '../../decodeProbeProcess'
 import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
 
+const e2eViewer = process.env.WEFTCUT_E2E_BUILD === '1'
+  && (process.env.WEFTCUT_NATIVE_VIDEO === 'viewer' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy')
+
+// policy.test.ts checks the software ceiling against DecoderFactory and weftcut_media.
+// A scene never runs more owner threads than it may have live decoders.
+export const threadLimits = {
+  softwareThreads: { variable: 'WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', max: 16 },
+  decoderThreads: { variable: 'WEFTCUT_E2E_VIDEO_DECODER_THREADS', max: PERFORMANCE_FIELDS.preview_gpu_sessions.max },
+}
+
+export function threadCount(name: string, raw: string, max: number) {
+  if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > max)
+    throw Error(`${name} must be an integer from 1 to ${max}`)
+  return Number(raw)
+}
+
+function threads({ variable, max }: { variable: string, max: number }, fallback: number) {
+  const raw = e2eViewer ? process.env[variable] : undefined
+  return raw === undefined ? fallback : threadCount(variable, raw, max)
+}
+
 export const inspection = {
   // D3D11VA needs a shared parent on Windows. Other systems use planes,
   // allowing a software compositor on machines without a GPU.
@@ -14,7 +35,7 @@ export const inspection = {
     // three control records. Keep one progress write and one pending at 10 Hz.
     lifecycle: 128, progress: 2, progressUs: 100_000n,
     // Allow several GPU waits to drain. Limit CPU competition with Pixi.
-    retirementMs: 30_000n, softwareThreads: 1,
+    retirementMs: 30_000n, softwareThreads: threads(threadLimits.softwareThreads, 1),
     // Match engine cursor::SeekPolicy::default and desktop GOP learning.
     seekSeedUs: 1_000_000n, seekMinUs: 250_000n, seekMaxUs: 3_000_000n, seekHistoryWeight: 3,
   },
@@ -38,7 +59,8 @@ export const inspection = {
   governor: {
     // Two foreground owners allow overlap at cuts. The engine ceiling
     // leaves the live session limit (including zero) to shared textures.
-    decoderThreads: 2, maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
+    decoderThreads: threads(threadLimits.decoderThreads, 2),
+    maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
     allowSpare: false, outputCount: 1, // Synchronous inspection destination.
     storage: { planes: 'copy', 'shared-d3d11': 'shared' },
   },
@@ -67,8 +89,7 @@ export function installation(dir: string, platform: NodeJS.Platform, environment
 // Allow two frame intervals for production, worker-to-main delivery and
 // page conversion. Benchmark the lead against late ticks on each route.
 let leadFrames = 2
-if (process.env.WEFTCUT_E2E_BUILD === '1'
-  && (process.env.WEFTCUT_NATIVE_VIDEO === 'viewer' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy')) {
+if (e2eViewer) {
   const lead = process.env.WEFTCUT_E2E_VIDEO_LEAD
   if (lead !== undefined) {
     if (!/^[012]$/.test(lead)) throw Error('WEFTCUT_E2E_VIDEO_LEAD must be 0, 1 or 2')
