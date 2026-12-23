@@ -1038,3 +1038,131 @@ test('a second detach has no attached project to clear', async () => {
   app.workspaceChanging()
   expect(clears()).toEqual([{ kind: 'clear' }])
 })
+
+test.each(['credits', 'settle', 'resume', 'repark', 'replacement'] as const)(
+  'a page park gates clear and stops the clock through %s', async order => {
+    const create = vi.spyOn(attachment, 'createDocument')
+    const { workers, launches, app, clears, tick, preview, epoch, control, events, log } = await handoverFixture()
+    const observe = vi.spyOn(create.mock.results[0].value, 'observe')
+    const worker = workers[0]
+    worker.serve()
+    const old = epoch()
+    observe.mockClear()
+    const borrow = () => accepted(launches[0].governor.capacity({ ...capacity, scope: worker.scope(), slots: [capacity.slots[0]] }))[0]
+    const loans = [borrow(), borrow()]
+    worker.observe.mockClear()
+    control.mockClear()
+    log.line.mockClear()
+    app.availability('crop')
+    app.availability('crop')
+    app.availability('effect')
+    expect(worker.park).toHaveBeenCalledOnce()
+    expect(log.line.mock.calls).toEqual([['[native-video] {"kind":"parked","view":"1","revision":"1","reason":"crop"}']])
+    tick(2, 1n)
+    await advance()
+    expect(observe).not.toHaveBeenCalled()
+    expect(worker.observe).not.toHaveBeenCalled()
+    expect(clears()).toEqual([])
+    loans[0].release()
+    await flush()
+    expect(clears()).toEqual([])
+    if (order === 'replacement') {
+      app.workspaceChanging()
+      app.workspaceOpened()
+      await flush()
+      expect(workers).toHaveLength(1)
+    }
+    if (order === 'resume' || order === 'repark' || order === 'replacement') {
+      app.availability('available')
+      await flush()
+      expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'preparing' }))
+      if (order === 'repark') app.availability('color')
+    }
+    if (order === 'settle') {
+      worker.send({ kind: 'Settled', archive: { exit: { kind: 'clean', code: 0 }, attempts: [], stderr: '', retained: [] } })
+      expect(clears()).toEqual([{ kind: 'clear', reason: 'parked' }])
+    }
+    loans[1].release()
+    await flush()
+    expect(preview.snapshot().sessions.used).toBe(0)
+    const cancelled = order === 'resume' || order === 'replacement'
+    expect(clears()).toEqual(cancelled ? [] : [{ kind: 'clear', reason: 'parked' }])
+    expect(events.filter(e => e.kind === 'parked')).toHaveLength(Number(!cancelled))
+    control.mockClear()
+    app.availability('available')
+    app.availability('available')
+    await flush()
+    expect(control.mock.calls.map(([message]) => message.kind)).toEqual(cancelled ? [] : ['preparing'])
+    workers.at(-1)!.serve()
+    expect(epoch()).toBeGreaterThan(old)
+    expect(workers.at(-1)!.observe).toHaveBeenCalledWith(expect.objectContaining({ epoch: epoch() }))
+    expect(log.line.mock.calls.filter(([s]) => s.includes('"kind":"resumed"'))).toHaveLength(order === 'repark' ? 2 : 1)
+    app.quit()
+  })
+
+test('a scoped slowdown requires exactly a live view, revision and slow reason', async () => {
+  const { workers, app, clears, edit } = await handoverFixture()
+  const worker = workers[0]
+  worker.serve()
+  const active = { view: '1', revision: '1', reason: 'stall' }
+  for (const invalid of [null, false, {}, 'stall', 'draw', 'none', 'denied', 'unknown', ['crop'],
+    { ...active, extra: true }, { ...active, revision: 1 }, { ...active, view: 1 }, { ...active, reason: 'export' },
+    { ...active, reason: 'available' }, { ...active, reason: 'none' }, { ...active, view: '01' }, { ...active, revision: '2' }]) {
+    app.availability(invalid)
+  }
+  expect(worker.park).not.toHaveBeenCalled()
+  app.availability(active)
+  app.availability(active)
+  expect(clears()).toEqual([{ kind: 'clear', reason: 'parked' }])
+  await edit()
+  worker.serve()
+  app.availability(active)
+  expect(worker.park).toHaveBeenCalledOnce()
+  app.quit()
+})
+
+test('the editor can park before a project opens and losing the editor resets that state', async () => {
+  const { workers, app, events, project } = await handoverFixture()
+  app.workspaceChanging()
+  app.availability('resolution')
+  app.workspaceOpened()
+  const count = events.length
+  project.edit(p => { rootComposition(p).width++ })
+  app.filesChanged()
+  await flush()
+  expect(events).toHaveLength(count)
+  app.editorGone()
+  app.editorLoaded()
+  await flush()
+  expect(workers).toHaveLength(2)
+  expect(events.at(-1)?.kind).toBe('staged')
+  app.quit()
+})
+
+test('parking a denied view blocks release retries and resumption preserves the failed yield mark', async () => {
+  const { app, workers, deny, clears } = await blockedView()
+  const count = workers[0].stages.length
+  app.availability('path')
+  app.yielded({ view: '1', revision: '1' })
+  await flush()
+  expect(workers[0].stages).toHaveLength(count)
+  app.availability('available')
+  await flush()
+  expect(workers[0].stages).toHaveLength(count + 1)
+  deny()
+  expect(clears().at(-1)).toEqual({ kind: 'clear', reason: 'denied' })
+  app.quit()
+})
+
+test('inspection ignores a page condition and keeps serving edits', async () => {
+  const { app, workers, project } = fixture()
+  app.editorLoaded()
+  await flush()
+  workers[0].serve()
+  app.availability('hidden')
+  project.edit(p => { rootComposition(p).width++ })
+  await flush()
+  expect(workers[0].park).not.toHaveBeenCalled()
+  expect(workers[0].stages).toHaveLength(2)
+  app.quit()
+})

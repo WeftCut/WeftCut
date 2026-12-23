@@ -91,6 +91,23 @@ Worker ownership ends independently of the page's selection. See the
   Each GPU process loss can trigger one replacement. Chromium bounds GPU
   restarts and the same set limit applies while previous workers retire.
 
+## Page handover
+
+Only the watched editor's main frame in a viewer mode can send
+`nativeViewer:availability`. The [contract](../../../shared/nativeViewer.ts)
+uses a string for lasting state and exactly `{ view, revision, reason }`
+for a slowdown. Only a listed page condition or `available` can change
+the lasting state. Only a progress failure can carry identifiers, which
+must equal the current decimal strings. Navigation, reload and renderer
+loss reset availability after detach.
+
+The [gate](handover.ts) tracks decoder loans across launches, including
+a project retiring during a parked replacement. A new view resets yield
+suppression. A resumed revision in the same view keeps it. A newer
+preparation cancels a queued clear. The E2E journal samples `parked`
+when the gate releases the clear and `resumed` just before preparation.
+The main log records the park request even if its clear is superseded.
+
 ## Clock and evidence
 
 [Main](playhead.ts) opens the clock on each serving scope with a first

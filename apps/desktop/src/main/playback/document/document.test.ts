@@ -3,7 +3,7 @@ import { classKeyOf, type HwLaneResolution } from '../../decode-capability'
 import { rootComposition as root, type MediaItem, type Project } from '../../state/model'
 import type { Body } from '../wire'
 import type { Archive, Spec } from '../worker'
-import { capacity, Clock, denial, ended, inspection, invalid, picture, plan, ready, refused, rig, sample, spec } from '../worker/testing/scripted'
+import { capacity, Clock, denial, ended, inspection, invalid, park, picture, plan, ready, refused, retired, rig, sample, spec } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { Preparation } from './prepare'
 import { projectPicture } from './project'
@@ -380,6 +380,7 @@ test('detach stops delivery synchronously, drops crossing pictures and returns e
   r.child.send('Capacity', { ...capacity, scope })
   expect(events.at(-1)).toMatchObject({ kind: 'serving', scope })
   expect(r.bank.loans.some(l => l.kind === 'credit')).toBe(true)
+  script.edit(p => { root(p).width++ })
   doc.detach()
   const count = events.length
   expect(r.child.of('Shutdown')).toHaveLength(1)
@@ -893,4 +894,132 @@ test('a finished producer with a queued edit spends no retry on the obsolete sta
   expect(runs).toHaveLength(3)
   expect(runs[2].child.of('Stage')[0].body).toEqual(queued)
   expect(events.filter(e => e.kind === 'failed' || e.kind === 'refused')).toEqual([])
+})
+
+test('parking aborts preparation, keeps the newest snapshot through reset and survives process loss', async () => {
+  const slow = pending<FileFacts>()
+  const probe = vi.fn((_path: string, _signal: AbortSignal) => slow.promise)
+  const { workers, first, doc, events, script, flush, stages } = setup({ probe })
+  await flush()
+  workers[0].serve()
+  script.edit(p => prefer(p, first))
+  await flush()
+  const revision = events.at(-1)!
+  doc.availability('monitor')
+  expect(probe.mock.calls[0][1].aborted).toBe(true)
+  expect(workers[0].park).toHaveBeenCalledOnce()
+  expect(events.at(-1)).toMatchObject({ ...revision, kind: 'parked', reason: 'monitor' })
+  const count = events.length
+  slow.resolve(facts)
+  script.edit(p => { root(p).width++ })
+  doc.reset()
+  expect(workers[0].shutdown).toHaveBeenCalledOnce()
+  script.edit(p => { root(p).height++ })
+  await flush()
+  expect(events).toHaveLength(count)
+  doc.availability('available')
+  await flush()
+  expect(stages()).toHaveLength(2)
+  const { width, height } = root(script.project)
+  expect(workers[1].last.project.compositions).toMatchObject({ [script.project.root_id]: { width, height } })
+  doc.availability('crop')
+  workers[1].send({ kind: 'Failure', reason: { kind: 'boundary' } })
+  doc.availability('available')
+  await flush()
+  expect(workers[2].last.revision).toBeGreaterThan(workers[1].last.revision)
+})
+
+test.each(['before', 'across', 'after'])('page edges coalesce %s the park receipt and never stage a parked edit', async timing => {
+  const { runs, doc, events, script, flush } = supervised()
+  await flush()
+  const { child, bank } = runs[0]
+  const { view, revision } = child.of('Stage')[0].body
+  const scope = { view, revision, session: 1n }
+  child.send('Planned', { ...plan, scope })
+  child.send('Ready', { ...ready, scope })
+  child.send('Capacity', { ...capacity, scope })
+  expect(doc.observe(sample)).toBe(true)
+  const count = events.length
+  doc.availability('crop')
+  doc.availability('export')
+  expect(doc.observe(sample)).toBe(false)
+  expect(child.of('Park').map(h => h.body.target)).toEqual([{ scope }])
+  function finish() {
+    child.send('Retired', { ...retired, scope })
+    child.send('Ended', { ...ended, scope })
+    child.send('Parked', { ...park, scope })
+    bank.check()
+    expect(runs[0].failures()).toEqual([])
+  }
+  if (timing === 'after') finish()
+  doc.availability('available')
+  if (timing === 'across') finish()
+  doc.availability('transform')
+  if (timing === 'before') finish()
+  script.edit(p => { root(p).width++ })
+  doc.capacityChanged()
+  await flush()
+  expect(events.slice(count).map(e => e.kind)).toEqual(['parked'])
+  expect(child.of('Stage')).toHaveLength(1)
+  doc.availability('available')
+  doc.availability('transform')
+  script.edit(p => { root(p).width++ })
+  doc.availability('available')
+  doc.availability('available')
+  await flush()
+  expect(events.slice(count).map(e => e.kind)).toEqual(['parked', 'resumed', 'preparing', 'staged'])
+  const next = child.of('Stage')[1].body
+  expect(next.revision).toBeGreaterThan(revision)
+  expect(next.project.compositions).toMatchObject({ [script.project.root_id]: { width: root(script.project).width } })
+})
+
+test('a late slowdown reconciles a pending edit and a current slowdown ends only its revision', async () => {
+  const { doc, workers, script, flush, events } = setup()
+  await flush()
+  const w = workers[0]
+  w.serve()
+  const slow = { view: String(w.last.view), revision: String(w.last.revision), reason: 'lag' } as const
+  script.edit(p => { root(p).width++ })
+  doc.availability(slow)
+  await flush()
+  expect(w.park).not.toHaveBeenCalled()
+  w.serve()
+  const scope = w.scope()
+  const current = { ...slow, revision: String(scope.revision) }
+  doc.availability({ ...current, view: '2' })
+  expect(doc.observe(sample)).toBe(true)
+  doc.availability(current)
+  doc.availability(current)
+  doc.availability('available')
+  doc.capacityChanged()
+  const release = vi.fn()
+  w.send({ kind: 'Picture', release, body: { ...picture, scope } })
+  w.send({ kind: 'Ended', body: { ...ended, scope } })
+  await flush()
+  expect(w.park).toHaveBeenCalledOnce()
+  expect(release).toHaveBeenCalledOnce()
+  expect(doc.observe(sample)).toBe(false)
+  expect(events.at(-1)).toEqual({ kind: 'parked', view: scope.view, revision: scope.revision, reason: 'lag' })
+  script.edit(p => { root(p).width++ })
+  await flush()
+  expect(w.last.revision).toBeGreaterThan(scope.revision)
+  expect(events.slice(-3).map(e => e.kind)).toEqual(['resumed', 'preparing', 'staged'])
+  const count = events.length
+  script.edit(p => { root(p).height++ })
+  await flush()
+  expect(events.slice(count).map(e => e.kind)).toEqual(['preparing', 'staged'])
+})
+
+test('parked commits schedule no projection and replacement cannot revive a detached project', async () => {
+  const { host, doc, script, events, flush } = setup()
+  await flush()
+  doc.availability('crop')
+  const defer = vi.spyOn(host, 'defer')
+  const count = events.length
+  script.edit(p => { root(p).width++ })
+  script.edit(() => {}, true)
+  doc.availability('available')
+  await flush()
+  expect(defer).not.toHaveBeenCalled()
+  expect(events).toHaveLength(count)
 })

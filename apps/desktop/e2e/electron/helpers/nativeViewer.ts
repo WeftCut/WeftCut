@@ -8,3 +8,22 @@ export async function waitForProject(page: Page, projectId: string, timeout: num
     return api.projectStoreSummary()?.project_id === id && !!api.previewResourceProbe?.()
   }, projectId, { timeout })
 }
+
+export function waitForEngine(page: Page, timeout: number) {
+  return page.waitForFunction(() => {
+    const api = window.__weftcutTest!
+    const screen = api.nativeVideoScreen!()
+    return !!api.previewResourceProbe() && screen?.owner === 'engine' && !screen.waitingForClear && !api.activeClipProbe()
+  }, undefined, { timeout })
+}
+
+// A reopened project can mount the preview more than once. The clip probe
+// throws between mounts.
+export function waitForPixi(page: Page, layerId: string, reason: string, timeout: number) {
+  return page.waitForFunction(({ layerId, reason }) => {
+    const api = window.__weftcutTest!
+    const screen = api.nativeVideoScreen!()
+    return !!api.previewResourceProbe() && screen?.owner === 'pixi' && screen.reason === reason
+      && api.activeClipProbe(layerId)?.spriteBound
+  }, { layerId, reason }, { timeout })
+}

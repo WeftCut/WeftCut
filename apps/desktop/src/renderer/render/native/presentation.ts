@@ -1,5 +1,5 @@
 import type { Application } from 'pixi.js'
-import type { Control, GiveBack, Screen, Tick, ViewRevision } from '../../../shared/nativeViewer'
+import type { Availability, ClockBridge, Control, GiveBack, PageCondition, Screen, SlowReason, Tick, ViewRevision } from '../../../shared/nativeViewer'
 import { useAppSettingsStore } from '../../settings/appSettingsStore'
 import { previewRenderTargetId, useCompositionAnchorStore } from '../../state/compositionAnchorStore'
 import { useCropEditingStore } from '../../state/cropEditingStore'
@@ -10,7 +10,7 @@ import { hasColorOverrides, subscribeColorOverrides } from '../colorOverrides'
 import { hasEffectOverrides, subscribeEffectOverrides } from '../effects/effectOverrides'
 import { useExportPreviewSuspension } from '../exportPreviewSuspension'
 import { hasTransformOverrides, subscribeTransformOverrides } from '../transformOverrides'
-import { createProgress, ineligible, type Inputs } from './ownership'
+import { createProgress, pageCondition, type Inputs } from './ownership'
 import type { Selection } from './selection'
 import { createSurface } from './surface'
 
@@ -50,7 +50,7 @@ export function stores(visible: () => boolean, monitor: () => boolean) {
   }
 }
 
-export function createPresentation(report?: (scope: ViewRevision) => void) {
+export function createPresentation(report: ClockBridge['yielded'], availability: (value: Availability) => void) {
   const progress = createProgress()
   let state: Control | undefined = { kind: 'clear' }
   let tick: Tick | null = null
@@ -58,21 +58,38 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
   const giveBacks: Screen['giveBacks'] = {}
   const yieldGiveBacks: Screen['yieldGiveBacks'] = {}
   let attempted = false
+  let unavailable = false
+  let retiring = false
+  let reports = 0
+  let waits = 0
+  let clearTimeouts = 0
   let yields = 0
   let taken = 0
   let snapshotMs: number | null = null
   let yieldToPictureMs: number | null = null
   let panel: ReturnType<typeof mount> | undefined
 
+  function control(message: Control) {
+    state = message
+    if (message.kind === 'clear') tick = null
+    const changed = progress.control(message)
+    if (message.kind === 'clear' || (changed && !unavailable)) retiring = false
+    if (changed) attempted = false
+    panel?.control(changed)
+  }
+
   function mount(app: Application, compositor: Compositor, inputs: ReturnType<typeof stores>, position: () => number,
     playing = () => false) {
     let pending: { scope: ViewRevision, start: number, deadline: number,
       timer: ReturnType<typeof setTimeout> } | undefined
+    let clearTimer: ReturnType<typeof setTimeout> | undefined
     let reason: Screen['reason'] = 'waiting'
+    const waitingForClear = () => retiring && reason === null
+    let condition: PageCondition | null | undefined
     let failedId: string | undefined
     let disposed = false
     const surface = createSurface(app, compositor, () => {
-      if (reason === null) drawFailed()
+      if (reason === null && !retiring) drawFailed()
     })
 
     function finish(outcome: GiveBack | 'taken') {
@@ -108,9 +125,23 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
       giveBack('draw', inputs.read().exporting)
     }
 
+    function slow(reason: SlowReason) {
+      const { view, revision } = progress.scope()
+      giveBack(reason, inputs.read().exporting)
+      reports++
+      availability({ view, revision, reason })
+    }
+
     function expire() {
+      clearTimeout(clearTimer)
       progress.expire()
-      giveBack('first', inputs.read().exporting)
+      slow('first')
+    }
+
+    function expireClear() {
+      clearTimeouts++
+      console.warn('[native-video] Park timed out. Pixi may fall back to software decoding.')
+      control({ kind: 'clear', reason: 'parked' })
     }
 
     function makeRoom({ view, revision }: ViewRevision) {
@@ -137,28 +168,51 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
     }
 
     function refresh() {
+      if (disposed) return false
       const s = inputs.read()
-      const unavailable = ineligible(s, state, reason === null, bridge.captureUs !== undefined)
-      if (unavailable) {
-        if (unavailable === 'denied' && state?.kind === 'clear' && state.makeRoom && report
-          && reason !== null && !progress.blocked() && !playing() && !attempted) {
-          makeRoom(state.makeRoom)
+      const mounting = condition === undefined
+      condition = pageCondition(s, bridge.captureUs !== undefined)
+      if (unavailable !== !!condition || (mounting && condition)) {
+        unavailable = !!condition
+        reports++
+        availability(condition ?? 'available')
+      }
+      const clear = state?.kind === 'clear' ? state : undefined
+      if (condition && !clear && !retiring) {
+        retiring = true
+        if (reason === null) {
+          waits++
+          const ms = progress.stallMs()
+          if (ms !== undefined) clearTimer = setTimeout(expireClear, ms)
+        }
+      }
+      if (waitingForClear()) {
+        // Export releases its own suspension synchronously, even if the park is still draining.
+        compositor.setSuspended(true)
+        return false
+      }
+      if (condition || clear) {
+        if (!condition && clear?.makeRoom && report && reason !== null && !progress.blocked() && !playing() && !attempted) {
+          makeRoom(clear.makeRoom)
           return false
         }
         progress.reset()
-        if (unavailable === 'preparing') reason = unavailable
-        else giveBack(unavailable, s.exporting)
+        giveBack(condition ?? clear?.reason ?? 'ended', s.exporting)
+        return false
+      }
+      if (reason !== null && state?.kind === 'preparing') {
+        reason = 'preparing'
         return false
       }
       if (reason !== null) reason = progress.blocked() ?? (failedId && failedId === tick?.picture?.id ? 'draw' : 'waiting')
-      return true
+      return !retiring && !progress.blocked()
     }
 
     function present(t: Tick, selected: Selection<ImageBitmap>, now: number) {
       if (!refresh()) return
       if (pending && now > pending.deadline) return expire()
-      const slow = progress.check(t, now)
-      if (slow) return giveBack(slow, false)
+      const blocked = progress.check(t, now)
+      if (blocked) return slow(blocked)
       if (selected.outcome === 'hold') return
       if (selected.outcome === 'none') {
         if (!pending) giveBack('none', false)
@@ -183,19 +237,21 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
         refresh()
         const start = performance.now()
         while (true) {
-          if (disposed || reason !== 'capture' || performance.now() - start >= progress.firstMs()) {
+          if (disposed || condition !== 'capture' || performance.now() - start >= progress.firstMs()) {
             throw Error('Preview capture unavailable')
           }
-          compositor.setAnchorTime(us)
-          compositor.compositeFrame(us)
-          // Active video frames can be ready while the scene still waits
-          // for a Motif. Never read the outgoing snapshot as the new scene.
-          if (!surface.hasImage() && compositor.captureReady()) return await read()
+          if (!waitingForClear()) {
+            compositor.setAnchorTime(us)
+            compositor.compositeFrame(us)
+            // Active video frames can be ready while the scene still waits
+            // for a Motif. Never read the outgoing snapshot as the new scene.
+            if (!surface.hasImage() && compositor.captureReady()) return await read()
+          }
           await new Promise(requestAnimationFrame)
         }
       } finally {
         bridge.captureUs = undefined
-        if (!disposed) refresh()
+        refresh()
       }
     }
 
@@ -209,11 +265,13 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
     return {
       present, captureAt,
       control(changed: boolean) {
-        if (pending && changed) giveBack('ended', inputs.read().exporting)
+        if (!retiring) clearTimeout(clearTimer)
+        if (pending && changed && !waitingForClear()) giveBack('ended', inputs.read().exporting)
         refresh()
       },
       snapshot(): Screen {
         return { owner: pending ? 'yielded' : reason === null ? 'engine' : 'pixi', reason, tick,
+          waitingForClear: waitingForClear(), waits, clearTimeouts, reports,
           yields, taken, yieldGiveBacks: { ...yieldGiveBacks }, snapshotMs, yieldToPictureMs,
           positionUs: surface.positionUs() ?? position(), picture: surface.picture(),
           ticks: { ...ticks }, giveBacks: { ...giveBacks },
@@ -221,6 +279,7 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
       },
       dispose() {
         disposed = true
+        clearTimeout(clearTimer)
         finish('ended')
         unsubscribe()
         delete compositor.viewer
@@ -240,13 +299,7 @@ export function createPresentation(report?: (scope: ViewRevision) => void) {
         panel = undefined
       }
     },
-    control(message: Control) {
-      state = message
-      if (message.kind === 'clear') tick = null
-      const changed = progress.control(message)
-      if (changed) attempted = false
-      panel?.control(changed)
-    },
+    control,
     begin: progress.reset,
     nested() { tick = null },
     present(t: Tick, selected: Selection<ImageBitmap>, now: number) {

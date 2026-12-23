@@ -1,31 +1,44 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
+import { previewDecoderMiB } from '../../src/main/previewGpuBudget'
 import type { AppSettings, AppSettingsPatch } from '../../src/shared/app-settings'
-import type { ViewRevision } from '../../src/shared/nativeViewer'
+import { slowReasons, type ViewRevision } from '../../src/shared/nativeViewer'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { RESOURCE_MEMORY_RANGE, WORK_FRACTION, type ResourceHolder } from '../../src/shared/resource-policy'
 import { importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { interiorTolerance, waitForProject } from './helpers/nativeViewer'
+import { interiorTolerance, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
 const timeout = 90_000
 const windows = process.platform === 'win32'
 type Budget = {
-  preview: { sessions: { used: number } }
+  preview: { sessions: { used: number }, codedPixelArea: { used: number } }
   buffers: { preview_bytes: number }
   reservedMiB: number
   holders: ResourceHolder[]
 }
 type Journal = Budget & {
   lastRequest?: { session: string, sequence: number }
-  events: (ViewRevision & { kind: string, reason?: { admissionDenied?: string }, scope?: ViewRevision } & Partial<Budget>)[]
+  events: (ViewRevision & { kind: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision } & Partial<Budget>)[]
 }
 
 async function inspect(app: ElectronApplication): Promise<Journal> {
   return JSON.parse(await app.evaluate(({ app }) =>
     (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection()))
+}
+
+// An import leaves editor jobs running for a moment. A job holds threads,
+// a decoder holds memory only, so a thread-free editor claim is decoders
+// and their buffers alone.
+async function settled(app: ElectronApplication) {
+  let journal!: Journal
+  await expect.poll(async () => {
+    journal = await inspect(app)
+    return journal.holders.every(h => h.kind !== 'editor' || h.threads === 0)
+  }, { timeout }).toBe(true)
+  return journal
 }
 
 function editor(holders: ResourceHolder[]) {
@@ -57,13 +70,17 @@ async function monitor(page: Page) {
     let frozen: number | undefined
     let firstPicture: number[] | undefined
     async function pixel() {
-      const { r, g, b, a } = await api.weftcutSampleComposite(160, 90)
+      const { r, g, b, a } = await api.weftcutSampleComposite(80, 90)
       if (a !== 255) empty = true
       return [r, g, b, a]
     }
     let before = await pixel()
     async function sample() {
-      const s = api.nativeVideoScreen!()!
+      const s = api.nativeVideoScreen!()
+      if (!s || !api.previewResourceProbe()) {
+        frame = requestAnimationFrame(sample)
+        return
+      }
       const rgba = await pixel()
       if (s.owner === 'pixi') before = rgba
       if (s.owner === 'engine') firstPicture ??= rgba
@@ -87,9 +104,9 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
   test.setTimeout(600_000)
   const parentFolder = tmpDir('viewer-handover-')
   const mediaAbsPath = join(parentFolder, 'blue.mp4')
-  // Limited-range BT.709 blue. The lavfi colour source alone uses BT.601.
+  // Two solid interiors keep the sample stable under scaling and distinct after a flip.
   execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
-    'color=c=blue:size=3840x2160:rate=10:duration=20', '-vf', 'lutyuv=y=32:u=240:v=118',
+    'color=c=blue:size=3840x2160:rate=10:duration=20', '-vf', 'lutyuv=y=32:u=240:v=118,drawbox=x=iw/2:y=0:w=iw/2:h=ih:color=white:t=fill',
     '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast', '-g', '10',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', mediaAbsPath])
 
@@ -108,37 +125,26 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
     await newProject(page, { parentFolder, name, canvas: { width: 320, height: 180, fpsNum: 30, fpsDen: 1 } })
     const { layerId } = await importAndPlaceMedia(page, { mediaAbsPath }, { timeout })
     const projectId = await page.evaluate(() => window.__weftcutTest!.projectStoreSummary()!.project_id)
-    const engineOwns = () => page.waitForFunction(() => {
-      const api = window.__weftcutTest!
-      return !!api.previewResourceProbe() && api.nativeVideoScreen!()?.owner === 'engine' && !api.activeClipProbe()
-    }, undefined, { timeout })
-    // The clip probe throws while no preview is mounted, and a reopened
-    // project can mount the preview more than once.
-    const waitForPixi = (reason: string) => page.waitForFunction(({ layerId, reason }) => {
-      const api = window.__weftcutTest!
-      return !!api.previewResourceProbe() && api.nativeVideoScreen!()?.reason === reason
-        && api.activeClipProbe(layerId)?.spriteBound
-    }, { layerId, reason }, { timeout })
     await waitForProject(page, projectId, timeout)
-    await engineOwns()
-    const engine = await inspect(app)
+    await waitForEngine(page, timeout)
+    const engine = await settled(app)
     expect(engine.preview.sessions.used).toBe(1)
     expect(engine.buffers.preview_bytes).toBeGreaterThan(0)
     const decoder = windows ? 0 : Math.ceil(await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
     const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: 'brightness' })
     const flip = (flip_h: boolean) => invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_h } })
     let effectId = await warm()
-    await waitForPixi('refused')
+    await waitForPixi(page, layerId, 'refused', timeout)
     await invokeCmd(page, 'project_save')
     await invokeCmd(page, 'project_close')
     await invokeCmd(page, 'project_open', { path: join(parentFolder, name) })
     await waitForProject(page, projectId, timeout)
     for (const scenario of ['paused', 'playing', 'too small', 'recovered'] as const) {
       if (scenario !== 'paused') effectId = await warm()
-      await waitForPixi('refused')
+      await waitForPixi(page, layerId, 'refused', timeout)
       const fails = scenario === 'too small'
       const active = await page.evaluate(id => window.__weftcutTest!.activeClipProbe(id)!, layerId)
-      const held = await inspect(app)
+      const held = await settled(app)
       if (windows) {
         expect(active.hwLane).toBe('d3d11va')
         expect((await gpu()).slotVram.usedBytes).toBeGreaterThan(0)
@@ -157,21 +163,22 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
       const samples = await monitor(page)
       await invokeCmd(page, 'remove_effect', { layerId, effectId })
       if (scenario === 'playing') {
-        await waitForPixi('denied')
+        await waitForPixi(page, layerId, 'denied', timeout)
         const denied = await screen()
         await page.waitForFunction(count => {
-          const probe = window.__weftcutTest!.previewResourceProbe()!
-          return probe.playing && probe.ownerCompositeCount > count
+          const probe = window.__weftcutTest!.previewResourceProbe()
+          return probe?.playing && probe.ownerCompositeCount > count
         }, denied.ownerCompositeCount, { timeout })
         expect((await screen()).yields).toBe(before.yields)
         await page.evaluate(() => window.__weftcutTest!.transportPause())
       }
       await page.waitForFunction(({ before, fails }) => {
-        const s = window.__weftcutTest!.nativeVideoScreen!()!
+        const s = window.__weftcutTest!.nativeVideoScreen!()
+        if (!s) return false
         return fails ? (s.yieldGiveBacks.denied ?? 0) > (before.yieldGiveBacks.denied ?? 0)
           : s.owner === 'engine' && s.taken > before.taken
       }, { before, fails }, { timeout })
-      if (fails) await waitForPixi('denied')
+      if (fails) await waitForPixi(page, layerId, 'denied', timeout)
       const after = await screen()
       const observed = await samples.evaluate(stop => stop())
       await samples.dispose()
@@ -184,7 +191,7 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
       if (windows) expect(report.preview!.sessions.used).toBe(0)
       else expect(editor(held.holders) - editor(report.holders!)).toBeGreaterThanOrEqual(decoder)
       const denied = attempts.findIndex(e => e.kind === 'denied')
-      expect(attempts[denied]?.reason?.admissionDenied).toBe(windows || fails ? 'sessions' : 'resource')
+      expect(attempts[denied]?.reason).toMatchObject({ admissionDenied: windows || fails ? 'sessions' : 'resource' })
       const retry = attempts.slice(denied + 1).map(e => e.kind)
       expect(retry).toContain('staged')
       expect(retry.indexOf('serving')).toBeGreaterThan(retry.indexOf('staged'))
@@ -196,6 +203,7 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
         const drift = observed.picture.map((value, i) => Math.abs(value - observed.before[i]))
         expect(Math.max(...drift)).toBeLessThanOrEqual(interiorTolerance)
         expect((await gpu()).slotVram.usedBytes).toBe(0)
+        if (scenario === 'paused') await pageParks(app, page, layerId, settings, flip)
         continue
       }
       expect(retry).toContain('denied')
@@ -209,7 +217,7 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
       await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), target)
       await page.waitForFunction(({ count, target }) => {
         const api = window.__weftcutTest!
-        return api.activeClipProbe()?.boundFramePtsUs === target && api.previewResourceProbe()!.ownerCompositeCount > count
+        return (api.previewResourceProbe()?.ownerCompositeCount ?? 0) > count && api.activeClipProbe()?.boundFramePtsUs === target
       }, { count: after.ownerCompositeCount, target }, { timeout })
       const live = (await inspect(app)).lastRequest!
       expect(live.sequence).toBeGreaterThan(reopened.sequence)
@@ -217,14 +225,104 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
       expect(await screen()).toMatchObject({ owner: 'pixi', yields: after.yields })
       await settings(generous)
       await flip(false)
-      await engineOwns()
+      await waitForEngine(page, timeout)
     }
   } finally {
     try {
-      if (original) await settings({ build_quick_proxies_on_import: original.build_quick_proxies_on_import,
+      if (original) await settings({ playback_resolution: original.playback_resolution,
+        build_quick_proxies_on_import: original.build_quick_proxies_on_import,
         performance_policy: { decoder_limit: original.performance_policy?.decoder_limit ?? null,
           gpu_buffer_mib: original.performance_policy?.gpu_buffer_mib ?? null },
         resource_policy: { memory_mib: original.resource_policy?.memory_mib ?? null } })
     } finally { await app.close() }
   }
 })
+
+async function pageParks(app: ElectronApplication, page: Page, layerId: string,
+  settings: (patch: AppSettingsPatch) => Promise<AppSettings>, flip: (value: boolean) => Promise<unknown>) {
+  const screen = () => page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!)
+  const pixel = () => page.evaluate(async () => {
+    const api = window.__weftcutTest!
+    if (!api.previewResourceProbe()) return null
+    const { r, g, b, a } = await api.weftcutSampleComposite(80, 90)
+    return [r, g, b, a]
+  })
+  const distance = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+  const crop = page.locator('[data-quick-action="editCrop"]')
+  for (const entry of ['resolution', 'crop', 'playing'] as const) {
+    // The crop command pauses transport. Change resolution for the moving handover.
+    const playing = entry === 'playing'
+    const reason = entry === 'crop' ? 'crop' : 'resolution'
+    if (entry === 'crop') await page.evaluate(id => window.__weftcutTest!.revealLayer({ layerId: id }), layerId)
+    await waitForEngine(page, timeout)
+    const before = await screen()
+    const engine = await settled(app)
+    expect(engine.preview.sessions.used).toBe(1)
+    const original = (await pixel())!
+    const samples = await monitor(page)
+    if (playing) {
+      await page.evaluate(() => window.__weftcutTest!.transportPlay())
+      await page.waitForFunction(() => window.__weftcutTest!.previewResourceProbe()?.playing, undefined, { timeout })
+    }
+    if (entry === 'crop') await crop.click()
+    else await settings({ playback_resolution: 'half' })
+    await waitForPixi(page, layerId, reason, timeout)
+    const pixi = await screen()
+    expect(pixi).toMatchObject({ owner: 'pixi', reason, waitingForClear: false })
+    if (!playing) expect(pixi).toMatchObject({ waits: before.waits + 1, reports: before.reports + 1 })
+    const { view, revision } = before.picture!
+    // Slow playback can give back before the setting changes. Pixi can then
+    // bind before the engine's last credit returns and the journal records it.
+    let parked!: Journal['events'][number]
+    await expect.poll(async () => {
+      parked = (await inspect(app)).events.findLast(e => e.kind === 'parked' && e.view === view && e.revision === revision)!
+      return parked
+    }, { timeout }).toBeDefined()
+    expect(playing ? [reason, ...slowReasons] : [reason]).toContain(parked.reason)
+    expect(parked.preview!.sessions.used).toBe(0)
+    if (parked.reason === reason) {
+      if (windows) {
+        expect(await page.evaluate(id => window.__weftcutTest!.activeClipProbe(id)?.hwLane, layerId)).toBe('d3d11va')
+      } else {
+        const charge = Math.ceil(previewDecoderMiB(engine.preview.codedPixelArea.used, 'copy'))
+        expect(editor(engine.holders) - editor(parked.holders!)).toBeGreaterThanOrEqual(charge)
+      }
+    }
+    if (playing) {
+      // The pixel reader forces a composite. Stop it before counting playback's own work.
+      expect((await samples.evaluate(stop => stop())).empty).toBe(false)
+      const count = (await screen()).ownerCompositeCount
+      await page.waitForFunction(count => {
+        const api = window.__weftcutTest!
+        const probe = api.previewResourceProbe()
+        return probe?.playing && probe.ownerCompositeCount > count && api.nativeVideoScreen!()?.owner === 'pixi'
+      }, count, { timeout })
+      await page.evaluate(() => window.__weftcutTest!.transportPause())
+    } else {
+      await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_v: entry === 'resolution' } })
+      await flip(entry === 'resolution')
+      await expect.poll(async () => {
+        const rgba = await pixel()
+        return rgba?.[3] === 255 && distance(rgba, original) > interiorTolerance
+      }, { timeout }).toBe(true)
+    }
+    const reference = (await pixel())!
+    if (entry === 'crop') await crop.click()
+    else await settings({ playback_resolution: 'full' })
+    await waitForEngine(page, timeout)
+    const after = await screen()
+    if (!playing) expect((await samples.evaluate(stop => stop())).empty).toBe(false)
+    await samples.dispose()
+    if (!playing) expect(after.reports).toBe(before.reports + 2)
+    expect(after.picture!.view).toBe(view)
+    expect(BigInt(after.picture!.revision)).toBeGreaterThan(BigInt(revision))
+    expect(BigInt(after.picture!.epoch)).toBeGreaterThan(BigInt(before.picture!.epoch))
+    expect(distance((await pixel())!, reference)).toBeLessThanOrEqual(interiorTolerance)
+    const { events } = await inspect(app)
+    const start = events.findLastIndex(e => e.kind === 'parked' && e.view === view && e.revision === revision)
+    const resume = events.findLastIndex(e => e.kind === 'resumed' && e.view === view && e.revision === after.picture!.revision)
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(resume).toBeGreaterThan(start)
+    expect(events.slice(start + 1, resume).filter(e => e.kind === 'preparing' || e.kind === 'staged')).toEqual([])
+  }
+}

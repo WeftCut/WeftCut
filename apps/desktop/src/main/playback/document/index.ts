@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import type { Availability } from '../../../shared/nativeViewer'
 import type { Project } from '../../state/model'
 import type { Body, Scope } from '../wire'
 import type { Event, Worker } from '../worker'
@@ -36,10 +37,13 @@ class View {
   private desired?: Attempt
   private process?: Process
   private unsubscribe?: () => void
-  private pending?: Project
+  private latest!: Project
+  private pending = false
+  private resuming = false
   private scheduled = false
 
-  constructor(private readonly host: DocumentHost, private readonly view: bigint, failed: Set<string>) {
+  constructor(private readonly host: DocumentHost, private readonly view: bigint, failed: Set<string>,
+    private readonly parked: () => boolean) {
     this.preparation = new Preparation(host, failed)
   }
 
@@ -55,7 +59,7 @@ class View {
   detach() {
     this.unsubscribe?.()
     this.unsubscribe = undefined
-    this.pending = undefined
+    this.pending = false
     this.desired?.abort.abort()
     this.desired = undefined
     this.retire()
@@ -68,8 +72,9 @@ class View {
   }
 
   private change(project: Project) {
-    this.pending = project
-    if (this.scheduled) return
+    this.latest = project
+    this.pending = true
+    if (this.parked() || this.scheduled) return
     this.scheduled = true
     this.host.defer(() => {
       this.scheduled = false
@@ -79,9 +84,11 @@ class View {
 
   // A worker reply or preparation completion can beat the scheduled turn.
   private reconcile() {
-    if (!this.pending || !this.unsubscribe) return
-    const projection = projectPicture(this.pending)
-    this.pending = undefined
+    // A retiring worker has no current attempt to defend. Its receipts
+    // must not split a burst of page changes into separate preparations.
+    if (!this.pending || this.parked() || (!this.desired && this.scheduled)) return
+    const projection = projectPicture(this.latest)
+    this.pending = false
     const current = this.desired
     if (current && isDeepStrictEqual(current.projection, projection)) return
     if (current && !current.scope && !current.abort.signal.aborted) {
@@ -95,6 +102,10 @@ class View {
     this.desired?.abort.abort()
     const attempt: Attempt = { projection, revision, abort: new AbortController() }
     this.desired = attempt
+    if (this.resuming) {
+      this.resuming = false
+      this.host.event({ kind: 'resumed', view: this.view, revision })
+    }
     this.host.event({ kind: 'preparing', view: this.view, revision })
     if (attempt.abort.signal.aborted) return
     void this.preparation.prepare(projection, attempt.abort.signal).then(prepared => {
@@ -164,11 +175,11 @@ class View {
     }
     this.reconcile()
     const attempt = this.desired
+    if (this.process === process && (e.kind === 'Exit' || e.kind === 'Failure')) return this.lost(process, e)
     if (!attempt || this.process !== process) {
       if (e.kind === 'Picture') e.release()
       return
     }
-    if (e.kind === 'Exit' || e.kind === 'Failure') return this.lost(process, e)
     const { revision, prepared } = attempt
     const { view } = this
     if (e.kind === 'Unsent') {
@@ -221,13 +232,32 @@ class View {
     }
   }
 
+  park(value: Exclude<Availability, 'available'>) {
+    if (typeof value === 'object') {
+      this.reconcile()
+      if (value.view !== String(this.view) || value.revision !== String(this.revision)) return
+    }
+    const attempt = this.desired
+    if (!attempt) return
+    this.desired = undefined
+    attempt.abort.abort()
+    this.process?.worker?.park()
+    this.resuming = true
+    this.host.event({ kind: 'parked', view: this.view, revision: attempt.revision,
+      reason: typeof value === 'string' ? value : value.reason })
+  }
+
+  resume() {
+    if (!this.unsubscribe) return
+    this.resuming = true
+    this.change(this.latest)
+  }
+
   reset() {
     if (!this.unsubscribe) return
-    const projection = this.pending ? projectPicture(this.pending) : this.desired?.projection
-    if (!projection) return
-    this.pending = undefined
     this.retire()
-    this.begin(projection, ++this.revision)
+    if (this.parked()) return
+    this.begin(projectPicture(this.latest), ++this.revision)
   }
 
   capacityChanged() {
@@ -245,15 +275,24 @@ export function createDocument(host: DocumentHost): DocumentAttachment {
   const failed = new Set<string>()
   let view = 0n
   let active: View | undefined
+  let parked = false
   return {
     attach(project) {
       active?.detach()
-      active = new View(host, ++view, failed)
+      active = new View(host, ++view, failed, () => parked)
       active.attach(project)
       return view
     },
     detach() { active?.detach(); active = undefined },
     reset() { active?.reset() },
+    availability(value) {
+      if (typeof value === 'string') {
+        if (parked === (value !== 'available')) return
+        parked = value !== 'available'
+        if (value === 'available') return active?.resume()
+      }
+      active?.park(value)
+    },
     capacityChanged() { active?.capacityChanged() },
     observe(sample) { return active?.observe(sample) ?? false },
   }

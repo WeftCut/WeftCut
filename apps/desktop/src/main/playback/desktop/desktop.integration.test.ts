@@ -8,6 +8,7 @@ import type { DocumentEvent } from '../document'
 import { random, Script, timeline } from '../document/testing/fixture'
 import { setup } from '../governor/testing/budgets'
 import { startWorker, type Archive } from '../worker'
+import { pageConditions, slowReasons } from '../../../shared/nativeViewer'
 import { createClock } from '../../../renderer/render/native/clock'
 import { timeUsAtFrame } from '../../state/snap'
 import { createPlayback } from '.'
@@ -36,6 +37,9 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     const failures: unknown[] = []
     const events: DocumentEvent[] = []
     const lines: string[] = []
+    const parked: string[] = []
+    const clears: number[] = []
+    let plannedWidth = 0
     const pick = random(seed)
     const { p, first, other } = timeline()
     const proxy = p.media_pool[first]
@@ -107,6 +111,7 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       resolve: async () => ({ ok: false, lane: null, device: null, reason: 'software' }),
       epochBase: 1n << 63n,
       control(message) {
+        if (message.kind === 'clear' && message.reason === 'parked') clears.push(snapshot().preview.sessions.used)
         clock.control(message)
         if (message.kind === 'open') tick()
       },
@@ -128,6 +133,8 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
         wake?.()
       },
       workerEvent(worker, event) {
+        if (event.kind === 'Parked') parked.push(String(event.body.scope.revision))
+        if (event.kind === 'Planned') plannedWidth = event.body.width
         if (event.kind === 'Picture') {
           const loan = { calls: 0, view: event.bytes, epoch: String(event.body.publication.epoch) }
           loans.push(loan)
@@ -223,11 +230,52 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       held()
     }
     const actions = ['edit', 'move', 'reload', 'late', 'never', 'change', 'close', 'move', 'burst']
+    if (deliver) actions.push('condition', 'slow')
     while (actions.length) {
       const action = actions.splice(pick(actions.length), 1)[0]
       if (readers.length >= viewer.outputCount || (readers.length && pick(2))) ack(pick(readers.length))
       const from = events.length
       position = timeUsAtFrame(++frame, num, den)
+      if (action === 'condition' || action === 'slow') {
+        while (readers.length) ack(0)
+        const last = events.findLast(e => e.kind === 'serving')!
+        const view = String(last.view)
+        const revision = String(last.revision)
+        const slow = { view, revision, reason: slowReasons[pick(slowReasons.length)] }
+        const deliveries = clears.length
+        const receipts = parked.length
+        if (action === 'slow') host.availability(slow)
+        else {
+          host.availability(pageConditions[pick(pageConditions.length)])
+          host.availability('available')
+          host.availability(pageConditions[pick(pageConditions.length)])
+        }
+        await until(() => parked.slice(receipts).includes(revision))
+        await turn()
+        expect(clears.slice(deliveries)).toEqual([0])
+        expect(snapshot().preview.sessions.used).toBe(0)
+        const publications = loans.length
+        if (action === 'condition') {
+          for (let i = pick(4) + 1; i > 0; i--) { edit(); await turn() }
+          host.availability('available')
+          host.availability('crop')
+          host.availability('available')
+        }
+        expect(loans).toHaveLength(publications)
+        expect(events.slice(from).map(e => e.kind).filter(k => k !== 'Settled')).toEqual(['parked'])
+        edit()
+        await inspect(from)
+        expect(events.slice(from).filter(e => e.kind === 'staged')).toHaveLength(1)
+        expect(plannedWidth).toBe(rootComposition(script!.project).width)
+        const next = events.findLast(e => e.kind === 'serving')!
+        expect(next.revision).toBeGreaterThan(last.revision)
+        host.availability(slow)
+        await turn()
+        expect(events.slice(from).filter(e => e.kind === 'parked')).toHaveLength(1)
+        expect(events.slice(from).filter(e => e.kind === 'resumed')).toHaveLength(1)
+        expect(clears.slice(deliveries)).toEqual([0])
+        continue
+      }
       if (action === 'move') tick()
       if (action === 'edit') edit()
       if (action === 'burst') {

@@ -4,6 +4,7 @@ export const viewerIpc = {
   message: 'nativeViewer:message',
   release: 'nativeViewer:release',
   yielded: 'nativeViewer:yielded',
+  availability: 'nativeViewer:availability',
   observe: 'nativeViewer:observe',
   summary: 'nativeViewer:summary',
   texture: 'nativeViewer:texture',
@@ -37,11 +38,20 @@ export interface PresentationLimits {
   lagWindowMs: number
 }
 
-export type ViewEnd = 'refused' | 'denied' | 'failed' | 'ended'
-export type GiveBack = ViewEnd | 'hidden' | 'export' | 'nested' | 'transform' | 'effect' | 'color'
-  | 'crop' | 'path' | 'monitor' | 'resolution' | 'decode' | 'capture' | 'draw' | 'first' | 'stall' | 'lag' | 'none'
+export const pageConditions = ['export', 'hidden', 'nested', 'capture', 'transform', 'effect', 'color',
+  'crop', 'path', 'monitor', 'resolution', 'decode'] as const
+export const slowReasons = ['first', 'stall', 'lag'] as const
+export type PageCondition = typeof pageConditions[number]
+export type SlowReason = typeof slowReasons[number]
+export type Availability = 'available' | PageCondition | (ViewRevision & { reason: SlowReason })
+export type ViewEnd = 'refused' | 'denied' | 'failed' | 'ended' | 'parked'
+export type GiveBack = ViewEnd | PageCondition | SlowReason | 'draw' | 'none'
 export interface Screen {
   owner: 'engine' | 'pixi' | 'yielded'
+  waitingForClear: boolean
+  waits: number
+  clearTimeouts: number
+  reports: number
   yields: number
   taken: number
   yieldGiveBacks: Partial<Record<GiveBack, number>>
@@ -88,6 +98,7 @@ declare global {
 export interface ClockBridge {
   connect(control: (message: Control) => void): void
   observe(sample: Observation): void
+  availability?(value: Availability): void
   yielded?(scope: ViewRevision): void
   summary?(opening: Opening, summary: Summary): void
 }

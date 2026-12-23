@@ -56,6 +56,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     }
     test.documentEvent = event => {
       if (event.kind === 'Picture') record({ kind: event.kind, body: event.body })
+      else if (event.kind === 'parked' || event.kind === 'resumed') record({ ...event, ...budgets() })
       else if (event.kind !== 'Settled') record(event)
     }
     test.workerEvent = (worker, event) => {
@@ -140,6 +141,9 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       })
       if (page && request) contents.ipc.on('decodeSession:cmd', (event, session: string, command: { type?: string }) => {
         if (current(event) && command?.type === 'request') request?.(session)
+      })
+      if (page) contents.ipc.on(viewerIpc.availability, (event, value: unknown) => {
+        if (current(event)) host.availability(value)
       })
       if (page) contents.ipc.on(viewerIpc.yielded, (event, scope: unknown) => {
         if (!current(event)) return

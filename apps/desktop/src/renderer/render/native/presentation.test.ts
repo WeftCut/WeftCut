@@ -15,7 +15,7 @@ import { setColorOverride } from '../colorOverrides'
 import { setEffectDisabled, setTransientOverrides, clearTransientOverrides } from '../effects/effectOverrides'
 import { useExportPreviewSuspension } from '../exportPreviewSuspension'
 import { clearTransformOverride, setTransformOverride } from '../transformOverrides'
-import { ineligible, type Inputs } from './ownership'
+import { pageCondition, type Inputs } from './ownership'
 import { createPresentation, stores } from './presentation'
 import { createSelection } from './selection'
 
@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.spyOn(console, 'info').mockImplementation(() => {})
 })
 
-function fixture() {
+function fixture(initial: Open = opening) {
   let fail = false
   const canvases: { pixel: string, width: number, height: number }[] = []
   const draws: string[] = []
@@ -100,7 +100,12 @@ function fixture() {
     },
   } as unknown as Compositor
   const report = vi.fn((_scope: { view: string, revision: string }) => ({ sessions, suspended, pixel: rendered() }))
-  const screen = createPresentation(report)
+  const availability = vi.fn()
+  const screen = createPresentation(report, availability)
+  function clear() {
+    queue.clear()
+    screen.control({ kind: 'clear', reason: 'parked' })
+  }
   const detach = screen.attach(app, compositor, {
     read,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn) },
@@ -116,7 +121,7 @@ function fixture() {
   function edit(newView = false) {
     if (newView) view++
     else revision++
-    screen.control({ ...opening, ...scope() })
+    screen.control({ ...initial, ...scope() })
     begin()
   }
   function deny() {
@@ -154,8 +159,9 @@ function fixture() {
     return screen.snapshot()!
   }
   function change(patch: Partial<Inputs> = {}) {
+    const exporting = inputs.exporting
     inputs = { ...normal, ...patch }
-    if (suspended && !inputs.exporting && screen.snapshot()?.reason === 'export') compositor.setSuspended(false)
+    if (suspended && !inputs.exporting && exporting) compositor.setSuspended(false)
     for (const notify of listeners) notify()
   }
   function rendered() {
@@ -182,7 +188,7 @@ function fixture() {
     expect(stage.children).toEqual([background, output, overlay])
   }
   edit()
-  return { tick, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue,
+  return { tick, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
     failRender() {
       renderFailed = true
       render.mockImplementationOnce(({ target }) => { frozen.set(target, 'failed'); throw Error('render') })
@@ -284,6 +290,7 @@ test('preparation without a selection cannot outlive the yield deadline even acr
   expect(f.snapshot().owner).toBe('yielded')
   vi.advanceTimersByTime(2)
   expect(f.snapshot()).toMatchObject({ owner: 'pixi', yieldGiveBacks: { first: 1 } })
+  expect(f.availability.mock.calls).toEqual([[{ view: '1', revision: '1', reason: 'first' }]])
   f.retry()
   f.arrive(0)
   expect(f.tick(0).owner).toBe('pixi')
@@ -314,6 +321,8 @@ test('capture cannot read the outgoing yield texture even if all active clips ha
   const read = vi.fn(async () => f.rendered())
   const capture = f.screen.captureAt(2, read)
   expect(read).not.toHaveBeenCalled()
+  expect(f.snapshot().waitingForClear).toBe(true)
+  f.clear()
   expect(f.snapshot().yieldGiveBacks).toEqual({ capture: 1 })
   expect(f.rendered()).toBe('pixi-1')
   f.ready(true)
@@ -357,12 +366,14 @@ test('the due picture replaces Pixi below overlays, survives breaks and bridges 
   expect(f.state()).toEqual({ sessions: false, suspended: true, composites: count })
   f.ready(false)
   f.change({ crop: true })
+  expect(f.state().composites).toBe(count)
+  f.clear()
   expect(f.state().composites).toBeGreaterThan(count)
   expect(f.rendered()).toBe(b.id)
   f.arrive(4)
   f.tick(4)
   expect(f.rendered()).toBe(b.id)
-  expect(f.snapshot()).toMatchObject({ positionUs: 2, picture: b, ticks: { none: 1, exact: 2, late: 1, hold: 2 } })
+  expect(f.snapshot()).toMatchObject({ positionUs: 2, picture: b, ticks: { none: 2, exact: 1, late: 1, hold: 2 } })
   f.ready(true)
   expect(f.tick(5).picture).toBeNull()
   expect(f.rendered()).toBe('pixi-5')
@@ -381,11 +392,14 @@ const changes: [string, Partial<Inputs>][] = [
 test.each(changes)('%s defers a standing denial and interrupts a yield without another tick', (reason, change) => {
   const f = fixture()
   f.change(change)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', waitingForClear: false, waits: 0 })
   f.deny()
   expect(f.report).not.toHaveBeenCalled()
   f.change()
   expect(f.snapshot().owner).toBe('yielded')
   f.change(change)
+  expect(f.snapshot()).toMatchObject({ owner: 'yielded', waitingForClear: true })
+  f.clear()
   expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason, yieldGiveBacks: { [reason]: 1 } })
   f.change()
   f.tick(1)
@@ -394,17 +408,32 @@ test.each(changes)('%s defers a standing denial and interrupts a yield without a
   f.dispose()
 })
 
-test.each(changes)('%s hands back before another tick and returns on a current selection', (reason, change) => {
+test.each(changes)('%s holds the picture until clear and reports only the two edges', (reason, change) => {
   const f = fixture()
   const a = f.arrive(1)
-  f.tick(1)
+  const count = f.tick(1).ownerCompositeCount
   f.change(change)
-  expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason, giveBacks: { [reason]: 1 } })
-  expect(f.state().suspended).toBe(reason === 'export')
-  if (reason !== 'export' && reason !== 'hidden') expect(f.rendered()).toBe('pixi-1')
-  f.change()
-  expect(f.tick(1).owner).toBe('engine')
+  f.change(change)
+  f.arrive(2)
+  expect(f.tick(2, limits.stallMs - 1)).toMatchObject({
+    owner: 'engine', picture: a, waitingForClear: true, waits: 1, reports: 1, ownerCompositeCount: count,
+  })
   expect(f.rendered()).toBe(a.id)
+  expect(f.state().sessions).toBe(false)
+  f.clear()
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', waitingForClear: false, reason, giveBacks: { [reason]: 1 } })
+  expect(f.state().suspended).toBe(reason === 'export')
+  if (reason !== 'export' && reason !== 'hidden') expect(f.rendered()).toBe('pixi-2')
+  f.change({ transform: true })
+  f.change({ monitor: true })
+  f.change()
+  f.change()
+  expect(f.availability.mock.calls).toEqual([[reason], ['available']])
+  expect(f.tick(2)).toMatchObject({ owner: 'pixi', reason: 'parked', reports: 2 })
+  f.edit()
+  const b = f.arrive(2)
+  expect(f.tick(2).owner).toBe('engine')
+  expect(f.rendered()).toBe(b.id)
   f.dispose()
 })
 
@@ -419,6 +448,21 @@ test.each(['refused', 'denied', 'failed', 'ended'] as const)('%s clears immediat
   f.edit(true)
   f.arrive(2)
   expect(f.tick(2).owner).toBe('engine')
+  f.dispose()
+})
+
+test('without limits a page keeps its picture through a prolonged hold and reports no slowdown', () => {
+  const { viewer: _viewer, ...withoutLimits } = opening
+  const f = fixture(withoutLimits)
+  const held = f.arrive(1)
+  f.tick(1, 0, false)
+  f.begin()
+  f.tick(2, 0, false)
+  expect(f.tick(2, limits.firstMs + 1, false)).toMatchObject({ owner: 'engine', picture: held, reports: 0 })
+  f.change({ crop: true })
+  f.advance(limits.stallMs)
+  expect(f.snapshot()).toMatchObject({ waitingForClear: true, clearTimeouts: 0 })
+  f.clear()
   f.dispose()
 })
 
@@ -446,7 +490,8 @@ test.each(['stall', 'lag', 'first'] as const)('%s gives back only beyond its lim
   expect(f.tick(500, 1, reason !== 'first')).toMatchObject({ reason, owner: 'pixi' })
   f.begin()
   f.arrive(0)
-  expect(f.tick(0)).toMatchObject({ owner: 'pixi', reason, giveBacks: { [reason]: 1 } })
+  expect(f.tick(0)).toMatchObject({ owner: 'pixi', reason, giveBacks: { [reason]: 1 }, reports: 1, waitingForClear: false })
+  expect(f.availability.mock.calls).toEqual([[{ view: '1', revision: '1', reason }]])
   f.edit()
   f.arrive(1)
   expect(f.tick(1).owner).toBe('engine')
@@ -471,6 +516,9 @@ test.each(['bind', 'submit'])('a failed %s resumes Pixi and rejects only the fai
   f.tick(2)
   f.change()
   expect(f.snapshot().reason).toBe('waiting')
+  expect(f.tick(2).owner).toBe('pixi')
+  f.edit()
+  f.arrive(2)
   expect(f.tick(2).owner).toBe('engine')
   f.dispose()
 })
@@ -486,16 +534,26 @@ test('a capture waits for Pixi at the requested time and releases it even after 
     f.tick(1)
     return f.rendered()
   })
+  const anchor = vi.spyOn(f.compositor, 'setAnchorTime')
   const captured = f.screen.captureAt(9, read)
   expect(read).not.toHaveBeenCalled()
-  expect(f.tick(1).reason).toBe('capture')
+  expect(f.tick(1)).toMatchObject({ waitingForClear: true, picture: a })
+  wake(0)
+  await Promise.resolve()
+  expect(f.state().sessions).toBe(false)
+  expect(anchor).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  f.clear()
+  expect(f.snapshot().reason).toBe('capture')
   f.ready(true)
   wake(0)
   expect(await captured).toBe('pixi-9')
-  expect(f.snapshot().reason).toBe('waiting')
-  expect(f.tick(1).owner).toBe('engine')
-  expect(f.rendered()).toBe(a.id)
+  expect(f.snapshot().reason).toBe('parked')
+  expect(f.availability.mock.calls).toEqual([['capture'], ['available']])
   await expect(f.screen.captureAt(8, async () => { throw Error('read') })).rejects.toThrow('read')
+  expect(f.availability.mock.calls).toEqual([['capture'], ['available'], ['capture'], ['available']])
+  f.edit()
+  f.arrive(1)
   expect(f.tick(1).owner).toBe('engine')
   f.dispose()
 })
@@ -548,7 +606,7 @@ test.for([23, 89, 521])('ownership, progress, continuity and lifetime across mix
       } else {
         f.ready(false)
         if (result === 1) f.deny()
-        else if (result === 2) f.change({ crop: true })
+        else if (result === 2) { f.change({ crop: true }); f.clear() }
         else vi.advanceTimersByTime(limits.firstMs + 1)
         expect(f.snapshot().owner).toBe('pixi')
         expect(f.rendered()).toBe(pixel)
@@ -571,6 +629,13 @@ test.for([23, 89, 521])('ownership, progress, continuity and lifetime across mix
     else if (event === 2) {
       eligible = !eligible
       f.change({ transform: !eligible })
+      if (!eligible) {
+        expect(f.snapshot().waitingForClear).toBe(before.owner === 'engine')
+        f.clear()
+      } else {
+        f.edit()
+        blocked = false
+      }
     } else if (event < 9) f.arrive(++t, 2 + pick(3))
     const stall = event === 11 && before.owner === 'engine' && before.tick?.outcome === 'exact'
     const after = f.tick(t, stall ? limits.stallMs + 1 : 0)
@@ -623,7 +688,7 @@ test('the store subscriptions publish both edges of every edit without a tick an
   useAppSettingsStore.setState({ settings: defaults })
   const input = stores(() => true, () => false)
   const reasons: (string | null)[] = []
-  const stop = input.subscribe(() => reasons.push(ineligible(input.read(), opening, false, false)))
+  const stop = input.subscribe(() => reasons.push(pageCondition(input.read(), false)))
   try {
     setTransformOverride('a', { dx: 1, dy: 0 })
     clearTransformOverride('a')
@@ -713,16 +778,21 @@ test('a crop during a hold suspends the first-picture deadline and the hold cann
   f.tick(0)
   f.begin()
   f.tick(1)
+  f.advance(limits.firstMs)
   f.change({ crop: true })
-  f.advance(limits.firstMs + 1)
+  expect(f.tick(1, 1)).toMatchObject({ waitingForClear: true, reports: 1 })
+  f.clear()
   f.change()
-  expect(f.tick(1)).toMatchObject({ owner: 'pixi', reason: 'waiting', tick: { outcome: 'hold' } })
+  f.edit()
+  expect(f.tick(1)).toMatchObject({ owner: 'pixi', tick: { outcome: 'none' } })
   f.arrive(1)
   expect(f.tick(1).owner).toBe('engine')
   f.change({ crop: true })
   f.begin()
   f.change()
-  expect(f.tick(2)).toMatchObject({ owner: 'pixi', tick: { outcome: 'hold' } })
+  expect(f.tick(2)).toMatchObject({ owner: 'engine', waitingForClear: true, tick: { outcome: 'hold' } })
+  f.edit()
+  expect(f.snapshot().waitingForClear).toBe(false)
   f.arrive(2)
   expect(f.tick(3)).toMatchObject({ owner: 'engine', tick: { outcome: 'late' } })
   f.dispose()
@@ -761,10 +831,13 @@ test('a Pixi submission failure cannot disqualify a selected engine picture', ()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const f = fixture()
   f.change({ crop: true })
-  const picture = f.arrive(1)
+  f.arrive(1)
   vi.mocked(f.app.render).mockImplementationOnce(() => { throw Error('submit') })
   expect(f.tick(1).reason).toBe('crop')
   f.change()
+  expect(f.tick(1).owner).toBe('pixi')
+  f.edit()
+  const picture = f.arrive(1)
   expect(f.tick(1)).toMatchObject({ owner: 'engine', picture, giveBacks: {} })
   f.dispose()
 })
@@ -802,6 +875,10 @@ test('capture requires a bound frame even when Pixi has replaced the snapshot', 
   vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { wake = fn })
   const read = vi.fn(async () => f.rendered())
   const result = f.screen.captureAt(2, read)
+  expect(f.snapshot().waitingForClear).toBe(true)
+  f.clear()
+  wake(0)
+  await Promise.resolve()
   expect(f.snapshot().picture).toBeNull()
   expect(read).not.toHaveBeenCalled()
   f.bound(true)
@@ -833,7 +910,10 @@ test.each(['timeout', 'export', 'hidden', 'detach'])('a waiting capture rejects 
   const read = vi.fn(async () => f.rendered())
   const result = f.screen.captureAt(7, read)
   expect(bridge.captureUs).toBe(7)
-  if (stop === 'timeout') vi.advanceTimersByTime(limits.firstMs)
+  if (stop === 'timeout') {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.advanceTimersByTime(limits.firstMs)
+  }
   if (stop === 'export') f.change({ exporting: true })
   if (stop === 'hidden') f.change({ visible: false })
   if (stop === 'detach') {
@@ -845,10 +925,17 @@ test.each(['timeout', 'export', 'hidden', 'detach'])('a waiting capture rejects 
   await expect(result).rejects.toThrow('unavailable')
   expect(read).not.toHaveBeenCalled()
   expect(bridge.captureUs).toBeUndefined()
-  if (stop === 'detach') expect(f.read).not.toHaveBeenCalled()
+  if (stop === 'detach') {
+    expect(f.read).not.toHaveBeenCalled()
+    expect(f.availability.mock.calls).toEqual([['capture']])
+  }
   else {
-    expect(f.snapshot().reason).toBe(stop === 'timeout' ? 'waiting' : stop)
+    expect(f.snapshot().waitingForClear).toBe(stop !== 'timeout')
+    f.clear()
+    expect(f.snapshot().reason).toBe(stop === 'timeout' ? 'parked' : stop)
     f.change()
+    f.edit()
+    f.arrive(1)
     expect(f.tick(1).owner).toBe('engine')
   }
   f.dispose()
@@ -871,6 +958,7 @@ test('a replacement panel reports its state before any tick and survives late de
   const f = fixture()
   f.arrive(0)
   f.tick(0)
+  f.change({ crop: true })
   const app = { stage: new Container() } as unknown as Application
   const next = { app, stage: app.stage.addChild(new Container()), presentationSnapshot: () => ({ ownerCompositeCount: 0 }) } as unknown as Compositor
   const detach = f.screen.attach(app, next, {
@@ -880,10 +968,149 @@ test('a replacement panel reports its state before any tick and survives late de
   expect(f.compositor.viewer).toBeUndefined()
   expect(previewRenderFailures.has(f.app)).toBe(false)
   expect(f.snapshot().reason).toBe('export')
+  expect(f.availability.mock.calls).toEqual([['crop'], ['export']])
   f.detach()
   expect(next.viewer).toBeDefined()
   expect(f.screen.snapshot()?.reason).toBe('export')
   detach()
   expect(next.viewer).toBeUndefined()
+  f.dispose()
+})
+
+test.each(['clear', 'preparing'] as const)('a short export holds the original canvas until %s wins', order => {
+  const f = fixture()
+  const held = f.arrive(1)
+  f.tick(1)
+  f.change({ exporting: true })
+  f.change()
+  f.arrive(2)
+  expect(f.tick(2, limits.stallMs - 1)).toMatchObject({ waitingForClear: true, picture: held, reports: 2 })
+  expect(f.state()).toMatchObject({ sessions: false, suspended: true })
+  expect(f.rendered()).toBe(held.id)
+  if (order === 'clear') {
+    f.clear()
+    expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason: 'parked', waitingForClear: false })
+  }
+  f.screen.control({ kind: 'preparing', scope: { view: '1', revision: '2' } })
+  f.queue.begin()
+  f.advance(limits.stallMs)
+  expect(f.tick(2, 0, false)).toMatchObject({ waitingForClear: false, clearTimeouts: 0, owner: order === 'clear' ? 'pixi' : 'engine' })
+  f.edit()
+  const fresh = f.arrive(2)
+  expect(f.tick(2)).toMatchObject({ owner: 'engine', picture: fresh })
+  expect(f.availability.mock.calls).toEqual([['export'], ['available']])
+  f.dispose()
+})
+
+test('an edit crossing a park cannot wake a yielded panel while the condition lasts', () => {
+  const f = fixture()
+  f.deny()
+  f.change({ path: true })
+  f.edit()
+  expect(f.snapshot()).toMatchObject({ waitingForClear: true, owner: 'yielded' })
+  f.clear()
+  expect(f.snapshot().yieldGiveBacks).toEqual({ path: 1 })
+  const bridge = f.compositor.viewer!
+  f.detach()
+  f.change()
+  bridge.refresh()
+  expect(f.availability.mock.calls).toEqual([['path']])
+  f.dispose()
+})
+
+test('a submission failure while waiting cannot open Pixi ahead of decoder return', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const f = fixture()
+  const picture = f.arrive(1)
+  f.tick(1)
+  f.change({ transform: true })
+  vi.mocked(f.app.render).mockImplementationOnce(() => { throw Error('submit') })
+  f.submit()
+  expect(f.snapshot()).toMatchObject({ waitingForClear: true, picture, giveBacks: {} })
+  expect(f.state().sessions).toBe(false)
+  f.clear()
+  expect(f.state().sessions).toBe(true)
+  f.dispose()
+})
+
+test('a paused park expires at the stall limit even across input changes and a late clear is inert', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const f = fixture()
+  const held = f.arrive(1)
+  f.tick(1, 0, false)
+  f.ready(false)
+  f.change({ crop: true })
+  f.advance(limits.stallMs - 1)
+  f.change({ path: true })
+  expect(f.snapshot()).toMatchObject({ waitingForClear: true, owner: 'engine', clearTimeouts: 0 })
+  expect(f.state().sessions).toBe(false)
+  f.advance(1)
+  const expired = f.snapshot()
+  expect(expired).toMatchObject({ owner: 'pixi', reason: 'path', waitingForClear: false, clearTimeouts: 1,
+    waits: 1, reports: 1, giveBacks: { path: 1 }, tick: null })
+  expect(f.state().sessions).toBe(true)
+  expect(f.rendered()).toBe(held.id)
+  f.clear()
+  expect(f.snapshot()).toEqual(expired)
+  expect(warn.mock.calls).toEqual([[expect.stringMatching(/native-video.*timed out.*software/)]])
+  f.change()
+  f.ready(true)
+  expect(f.tick(2)).toMatchObject({ owner: 'pixi', reason: 'parked', reports: 2 })
+  expect(f.rendered()).toBe('pixi-2')
+
+  f.edit()
+  f.arrive(3)
+  f.tick(3, 0, false)
+  f.change({ transform: true })
+  f.change()
+  f.advance(limits.stallMs)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason: 'parked', clearTimeouts: 2, reports: 4 })
+  expect(warn).toHaveBeenCalledTimes(2)
+  f.dispose()
+})
+
+test('clear cancels the park timer even without a successor opening', () => {
+  const f = fixture()
+  f.arrive(1)
+  f.tick(1)
+  f.change({ crop: true })
+  f.clear()
+  f.advance(limits.stallMs)
+  expect(f.snapshot()).toMatchObject({ clearTimeouts: 0, owner: 'pixi', giveBacks: { crop: 1 } })
+  f.dispose()
+})
+
+test('disposing a waiting panel cancels its deadline', () => {
+  const f = fixture()
+  f.arrive(1)
+  f.tick(1)
+  const timers = vi.getTimerCount()
+  f.change({ crop: true })
+  f.dispose()
+  expect(vi.getTimerCount()).toBe(timers)
+})
+
+test('a crossing edit cannot cancel a park deadline while the page remains unavailable', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const f = fixture()
+  f.arrive(1)
+  f.tick(1)
+  f.change({ effect: true })
+  f.advance(limits.stallMs - 1)
+  f.edit()
+  f.advance(1)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason: 'effect', clearTimeouts: 1 })
+  f.dispose()
+})
+
+test('an earlier yield expiry ends the wait without a second expiry', () => {
+  const f = fixture()
+  f.deny()
+  f.advance(limits.firstMs - 1)
+  f.change({ path: true })
+  f.advance(1)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', yieldGiveBacks: { first: 1 }, waitingForClear: false })
+  f.advance(limits.stallMs)
+  expect(f.snapshot().clearTimeouts).toBe(0)
   f.dispose()
 })

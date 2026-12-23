@@ -4,7 +4,7 @@ import { app } from 'electron'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { hardwareEnvironment, loadInspection } from '../../desktopEnvironment'
 import type { Host } from '../worker'
-import { ended, picture, plan, ready } from '../worker/testing/scripted'
+import { capacity, ended, picture, plan, ready } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { setup, accepted } from '../governor/testing/budgets'
 import { Script, timeline } from '../document/testing/fixture'
@@ -88,7 +88,7 @@ test('packaging and the switch gate the module, subscriptions and launches befor
     editor.removeAllListeners()
     editor.ipc.removeAllListeners()
     await boot(false, mode)
-    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release, viewerIpc.yielded])
+    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release, viewerIpc.availability, viewerIpc.yielded])
     expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, {
       kind: 'preparing', scope: { view: expect.any(String), revision: expect.any(String) },
     })
@@ -349,4 +349,44 @@ test('the E2E journal keeps the requesting session and the ledger at yield time'
     sample.mockRestore()
     vi.unstubAllEnvs()
   }
+})
+
+test('only the watched main frame can park and the journal samples each transition at delivery', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const resources = await import('../../resources')
+  const sample = vi.spyOn(resources, 'resourceSnapshot')
+  const { editor, frame, worker, host } = await windowsEditor('copy')
+  const senderFrame = {}
+  frame.mockReturnValue(senderFrame)
+  worker.serve()
+  const signal = (value: string) => editor.ipc.emit(viewerIpc.availability, { senderFrame }, value)
+  for (const senderFrame of [null, {}]) editor.ipc.emit(viewerIpc.availability, { senderFrame }, 'hidden')
+  expect(worker.park).not.toHaveBeenCalled()
+  const inspect = () => JSON.parse((app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())
+  const ledger = (mib: number) => ({
+    active: 1, waiting: 0, reserved_mib: mib, cpu_threads: 0, holders: [{ kind: 'editor', mib, threads: 0 }],
+  })
+  sample.mockReturnValue(ledger(1))
+  const [loan] = accepted(host.governor.capacity({ ...capacity, scope: worker.scope(), slots: [capacity.slots[0]] }))
+  signal('hidden')
+  expect(worker.park).toHaveBeenCalledOnce()
+  expect(inspect().events.at(-1).kind).toBe('serving')
+  sample.mockReturnValue(ledger(2))
+  loan.release()
+  await vi.advanceTimersByTimeAsync(0)
+  sample.mockReturnValue(ledger(3))
+  signal('available')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(inspect().events.slice(-4)).toMatchObject([
+    { kind: 'parked', reason: 'hidden', holders: ledger(2).holders, reservedMiB: 2 },
+    { kind: 'resumed', holders: ledger(3).holders, reservedMiB: 3 },
+    { kind: 'preparing' }, { kind: 'staged' },
+  ])
+  signal('crop')
+  editor.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  signal('effect')
+  editor.emit('did-finish-load')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(spies.spawn).toHaveBeenCalledTimes(2)
+  editor.emit('destroyed')
 })

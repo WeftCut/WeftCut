@@ -34,7 +34,7 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
   const ready = new Promise<void>(resolve => { connected = resolve })
   const bridge: ClockBridge = {
     connect(listener) { control = listener; control(open); connected() },
-    observe: vi.fn(), summary: vi.fn(), yielded: vi.fn(),
+    observe: vi.fn(), summary: vi.fn(), yielded: vi.fn(), availability: vi.fn(),
   }
   const addEventListener = vi.fn()
   vi.stubGlobal('window', { __weftcutClock: bridge, addEventListener, removeEventListener: vi.fn() })
@@ -101,6 +101,9 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
     audible = 0
     seek()
     expect(snapshot()?.reason).toBe('first')
+    expect(vi.mocked(bridge.availability!).mock.calls).toEqual([
+      [{ view: '1', revision: '2', reason: 'first' }], ['monitor'], ['available'],
+    ])
     control({ kind: 'preparing' })
     useCompositionAnchorStore.setState({ previewTargetId: group.id })
     page.tick(10)
@@ -130,4 +133,33 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
   }
   expect(compositor.viewer).toBeUndefined()
   expect(snapshot()).toBeNull()
+})
+
+test('only a live viewer preload sends page edges, including both edges in one turn', async () => {
+  const { installViewer } = await vi.importActual<{
+    installViewer(args: string[], ipc: object, bridge: object, slots: () => void): void
+  }>('../../../preload/nativeViewer')
+  for (const arg of [viewerIpc.clockArgument, viewerIpc.argument]) {
+    const send = vi.fn()
+    const addEventListener = vi.fn()
+    vi.stubGlobal('window', { addEventListener })
+    let bridge!: ClockBridge
+    installViewer([arg], { on: vi.fn(), send }, {
+      exposeInMainWorld(_key: string, api: ClockBridge) { bridge = api },
+    }, vi.fn())
+    if (arg === viewerIpc.clockArgument) {
+      expect(bridge.availability).toBeUndefined()
+      continue
+    }
+    const scope = { view: '1', revision: '1' }
+    const slow = { ...scope, reason: 'first' } as const
+    bridge.availability!('hidden')
+    bridge.availability!('available')
+    bridge.availability!(slow)
+    expect(addEventListener).toHaveBeenCalledWith('pagehide', expect.any(Function))
+    addEventListener.mock.calls[0]![1]()
+    bridge.availability!('export')
+    bridge.yielded!(scope)
+    expect(send.mock.calls).toEqual(['hidden', 'available', slow].map(value => [viewerIpc.availability, value]))
+  }
 })

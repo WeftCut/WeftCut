@@ -87,6 +87,7 @@ export function installViewer(
   let control: ((message: Control) => void) | undefined
   let port: MessagePort | undefined
   let received: (() => void) | undefined
+  let departing = false
   let current: Control = { kind: 'clear' }
   const receiver = viewer ? createReceiver(id => ipc.send(viewerIpc.release, id), (picture, bitmap) => {
     if (!port) return bitmap.close()
@@ -112,7 +113,8 @@ export function installViewer(
   }
   if (viewer) {
     const send = latest((args: Parameters<NonNullable<ClockBridge['summary']>>) => ipc.invoke(viewerIpc.summary, ...args))
-    api.yielded = scope => ipc.send(viewerIpc.yielded, scope)
+    api.availability = value => { if (!departing) ipc.send(viewerIpc.availability, value) }
+    api.yielded = scope => { if (!departing) ipc.send(viewerIpc.yielded, scope) }
     api.summary = (...args) => { void send(args) }
   }
   bridge.exposeInMainWorld('__weftcutClock', api)
@@ -124,6 +126,7 @@ export function installViewer(
     }
   })
   window.addEventListener('pagehide', () => {
+    departing = true
     receiver?.close()
     received?.()
     port?.close()

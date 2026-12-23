@@ -14,7 +14,7 @@ export interface DecoderCredits {
 }
 
 export function createHandover(send: (message: Clear) => void) {
-  let pending: Clear | undefined
+  let pending: { message: Clear, beforeSend?: () => void } | undefined
   let offered: ViewRevision | undefined
   let denied = false
   let yielded = false
@@ -24,12 +24,13 @@ export function createHandover(send: (message: Clear) => void) {
 
   function flush() {
     if (!pending || credits.size) return
-    const message = pending
+    const { message, beforeSend } = pending
     pending = undefined
     if (message.makeRoom) {
       offered = message.makeRoom
       denied = true
     }
+    beforeSend?.()
     send(message)
   }
 
@@ -49,10 +50,11 @@ export function createHandover(send: (message: Clear) => void) {
 
   return {
     supersede,
-    clear(message: Clear) {
+    newView() { blocked = false },
+    clear(message: Clear, beforeSend?: () => void) {
       if (message.reason === 'denied' && yielded) blocked = true
       supersede()
-      pending = blocked && message.makeRoom ? { kind: 'clear', reason: 'denied' } : message
+      pending = { message: blocked && message.makeRoom ? { kind: 'clear', reason: 'denied' } : message, beforeSend }
       flush()
     },
     yielded(value: unknown) {

@@ -322,12 +322,10 @@ submits the same stage at low priority in that tick. Its compositor stage
 is hidden and suspension releases its decoder pool. The sprite stays
 through a seek, play, pause or preparation of a replacement edit.
 
-Pixi resumes on a hidden preview, export suspension, nested preview,
-transform, effect or colour override, crop or path editing, borrowed trim
-monitor, reduced resolution, explicit decode choice, a refused, denied,
-failed or ended view, or a drawing error. A first preparation cannot take
-the screen. An export retains its own suspension. On resumption Pixi can use the last
-canvas as its outgoing scene until the incoming clips are ready. This
+Pixi resumes on a refused, denied, failed, parked or ended view, or a
+drawing error. A first preparation cannot take the screen. An export
+retains its own suspension. On resumption Pixi can use the last canvas
+as its outgoing scene until the incoming clips are ready. This
 keeps a cold decoder from clearing the screen. The next eligible current
 picture can take over again. A failed draw skips that picture.
 
@@ -399,6 +397,50 @@ to `Bye` is 35 seconds. On failure the supervisor escalates termination
 after two seconds and settles after confirmed exit and pipe drain. Main
 doesn't return credits on a timeout or add another timer.
 
+### Parking for Pixi
+
+The page reports the first local condition on `nativeViewer:availability`
+and sends `available` when the last one ends. Export, a hidden or nested
+preview, capture, transform, effect or colour overrides, crop or path
+editing, a borrowed monitor, reduced playback resolution and an explicit
+decode choice all count. Changing between conditions keeps the same park.
+A mount checks the inputs even if the ticker never starts.
+
+Main stops the clock, aborts preparation and parks both worker scenes.
+The page normally keeps the canvas or yield snapshot until the decoder gate
+sends `clear` with reason `parked`. Pixi then borrows it as the outgoing scene.
+If Pixi already draws, it continues. An export retains its separate hold.
+Capture includes the wait for the gate in its existing first-picture
+deadline and reads only after Pixi replaces the outgoing scene.
+
+Main's `stallMs` bounds the page's wait even while paused. The picture is
+frozen while the user edits, so the same limit as a playback stall applies.
+A yield retains its own deadline, including before the first opening.
+If the park wait expires, the page warns once and resumes Pixi as on
+`clear`. Main still accounts for outstanding leases, so Pixi may fall
+back to software decoding. A late `clear` cannot resume Pixi twice.
+
+While parked, edits replace the saved snapshot without preparing a scene.
+The same page can switch projects and stay parked. Returning starts a new
+revision of the latest project, even when the picture is unchanged. If
+`clear` left first, Pixi draws through preparation. If preparation cancels
+the clear, the page keeps its picture through the change of scope. Controls
+arrive in send order. The new opening starts above main's epoch high-water
+mark, and selection admits only its view, revision and epoch. An old
+selection can bridge the gap as a hold. A denial can use the usual yield
+path. Resuming alone provides no evidence of capacity for a failed yield.
+
+A first-picture timeout (including a yield deadline), stall or sustained
+lag gives back immediately. The report names the view and revision so
+a late report cannot park a newer edit. Only that revision stops. The
+next edit can stage. A missing selection or drawing error remains transient.
+
+There is no return delay. Repeated short conditions close the engine's
+decoders on each entry and Pixi's on each successful handover back.
+Before considering a delay, measure condition durations and spacing,
+decoder reopen and seek costs by lane, time to the first bound Pixi frame
+and first current engine picture, and dropped frames during those switches.
+
 ### Other readers and limits
 
 The colour picker borrows Pixi for a frozen composite or a tap on a filter
@@ -414,17 +456,6 @@ the export worker's compositor. Background export and calibration have
 independent renderers. Review snapshots, thumbnails, filmstrips and Motif
 covers use their own rendering or media services.
 
-Screen ownership leaves the observation and worker lifetimes alone. A long
-stay at reduced resolution or in a Group can retain worker resources.
-Parking would need an explicit page request, retirement of loans and
-decoder credits in main, and a fresh epoch and observation on return.
-In this direction the engine can still hold the full decoder budget when
-a crop or nested composition returns the screen to Pixi. Pixi can lose
-hardware admission and fall back to software. First measure how often
-Pixi's hardware opens are refused while the worker retains credits, and
-the time from give-back to the first bound Pixi frame, by lane, against
-the same edit with the viewer off.
-
 On close or replacement, the live page can briefly reopen Pixi decoders
 for the outgoing project on `ended` and releases them again as it switches.
 
@@ -438,7 +469,10 @@ build the E2E app and run `npx playwright test native-viewer --workers=1`
 under each viewer value. The benchmark can sample `nativeVideoScreen()` for
 owner, reason, displayed position and identity, tick and outcome counts,
 give-backs by reason and Pixi's unchanged owner composite count. During a
-handover the owner is `yielded`. Read `yields`, `taken`, `yieldGiveBacks`
+yield the owner is `yielded`. `waitingForClear` marks a held screen awaiting
+decoder return. `waits` counts entries into that wait, `clearTimeouts` counts
+expiries and `reports` counts availability messages, including revision-only
+failures. Read `yields`, `taken`, `yieldGiveBacks`
 by reason, `snapshotMs` (page time to create the texture and submit the
 render, excluding GPU completion) and `yieldToPictureMs` (through the
 successful replacement). Record
@@ -456,5 +490,7 @@ total but falls below the engine's editor reservations plus Pixi's decoder.
 It skips with the measured constraint if those claims or memory pressure
 leave no such target. A decoder limit of zero exercises a denied retry and
 a subsequent edit with the same live Pixi session. Once the engine draws
-under a larger budget the overlap can yield again. The spec restores the
-settings.
+under a larger budget the overlap can yield again. With room for one set
+of decoders the spec enters half resolution and crop editing, compares
+flipped interiors against Pixi after parked edits, and checks continued
+playback at half resolution. The spec restores the settings.

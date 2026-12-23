@@ -1,4 +1,4 @@
-import type { Control } from '../../../shared/nativeViewer'
+import { pageConditions, slowReasons, type Availability, type Control } from '../../../shared/nativeViewer'
 import { createDocument, type DocumentEvent, type DocumentHost, type ProjectSource } from '../document'
 import type { GovernorOptions } from '../governor'
 import { startWorker, type Event, type Host } from '../worker'
@@ -26,10 +26,16 @@ export interface Desktop {
   workerEvent?(worker: bigint, event: Event): void
 }
 
+function validAvailability(value: unknown): value is Availability {
+  if (value === 'available' || pageConditions.some(reason => value === reason)) return true
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 3) return false
+  // The document matches both identifiers against its canonical decimal strings.
+  return slowReasons.some(reason => reason === (value as { reason?: unknown }).reason)
+}
+
 export function createPlayback(desktop: Desktop) {
   const log = playbackLog(desktop.log)
   const page = desktop.viewer && createViewer(desktop.viewer, log)
-  let handover: ReturnType<typeof createHandover> | undefined
   let sharedLaunch = false
   let watching = false
   let disabled = false
@@ -39,13 +45,14 @@ export function createPlayback(desktop: Desktop) {
     try { desktop.control(message) }
     catch { log.line('Editor document unavailable', true) }
   }, sample => document.observe(sample), page && { observe: page.observe, summary: log.summary }, desktop.epochBase)
+  const handover = page && createHandover(clock.stop)
   let unsubscribe: (() => void) | undefined
   let serial = 0n
 
-  function clear(message: Extract<Control, { kind: 'clear' }>) {
+  function clear(message: Extract<Control, { kind: 'clear' }>, beforeSend?: () => void) {
     if (handover) {
       clock.stop(undefined)
-      handover.clear(message)
+      handover.clear(message, beforeSend)
     } else clock.stop(message)
   }
 
@@ -73,8 +80,7 @@ export function createPlayback(desktop: Desktop) {
       log.line('Missing worker binary ' + desktop.process.binary, true)
       return
     }
-    handover?.supersede()
-    if (page) handover = createHandover(clock.stop)
+    handover?.newView()
     attached = project
     document.attach({
       snapshot: () => project.snapshot(),
@@ -135,7 +141,8 @@ export function createPlayback(desktop: Desktop) {
     },
     event(event) {
       log.document(event)
-      desktop.documentEvent?.(event)
+      if (event.kind !== 'parked') desktop.documentEvent?.(event)
+      if (event.kind === 'resumed') return
       if ('view' in event) {
         const scope = { view: String(event.view), revision: String(event.revision) }
         if (event.kind === 'preparing') {
@@ -152,6 +159,8 @@ export function createPlayback(desktop: Desktop) {
           if (page && event.kind === 'denied' && viewer.canMakeRoom(event.reason.admissionDenied)) {
             // A plan can be denied before the first open carries the limits.
             clear({ kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: viewer.page.limits.firstMs } })
+          } else if (event.kind === 'parked') {
+            clear({ kind: 'clear', reason: 'parked' }, () => desktop.documentEvent?.(event))
           } else clear({ kind: 'clear', reason: event.kind === 'serving' ? 'ended' : event.kind })
         }
       } else if (event.kind === 'Picture') {
@@ -167,7 +176,15 @@ export function createPlayback(desktop: Desktop) {
       watching = true
       attach()
     },
-    editorGone() { watching = false; detach(); page?.gone() },
+    editorGone() {
+      watching = false
+      detach()
+      document.availability('available')
+      page?.gone()
+    },
+    availability(value: unknown) {
+      if (page && watching && validAvailability(value)) document.availability(value)
+    },
     acknowledge: page?.acknowledge,
     yielded(value: unknown) {
       if (handover?.yielded(value)) document.capacityChanged()

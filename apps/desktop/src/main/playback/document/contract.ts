@@ -1,3 +1,4 @@
+import type { Availability, PageCondition, SlowReason } from '../../../shared/nativeViewer'
 import type { HwLaneResolution } from '../../decode-capability'
 import type { MediaItem, Project } from '../../state/model'
 import type { FileStat } from '../../state/poolFiles'
@@ -17,6 +18,8 @@ type Failure = Extract<Event, { kind: 'Failure' | 'Exit' | 'Unsent' | 'Invalid' 
 export type DocumentEvent =
   | (Identity & (
     | { kind: 'preparing' | 'staged' }
+    | { kind: 'parked', reason: PageCondition | SlowReason }
+    | { kind: 'resumed' }
     | { kind: 'serving', scope: Scope }
     | { kind: 'refused', reason: Reason }
     | { kind: 'denied', reason: Extract<Reason, { admissionDenied: string }>, planDenial?: Denial }
@@ -49,6 +52,7 @@ export interface DocumentAttachment {
   detach(): void
   /** Explicit re-entry with the current snapshot. Session hardware failures still apply. */
   reset(): void
+  availability(value: Availability): void
   capacityChanged(): void
   observe(sample: Parameters<Worker['observe']>[0]): boolean
 }

@@ -1,4 +1,4 @@
-import type { Control, GiveBack, PresentationLimits, Tick, ViewRevision } from '../../../shared/nativeViewer'
+import type { Control, PageCondition, PresentationLimits, SlowReason, Tick, ViewRevision } from '../../../shared/nativeViewer'
 import type { AppSettings } from '../../../shared/app-settings'
 
 export interface Inputs {
@@ -14,7 +14,7 @@ export interface Inputs {
   settings: Pick<AppSettings, 'decode_engine' | 'playback_resolution'>
 }
 
-export function ineligible(s: Inputs, control: Control | undefined, holding: boolean, capture: boolean): GiveBack | 'preparing' | null {
+export function pageCondition(s: Inputs, capture: boolean): PageCondition | null {
   if (s.exporting) return 'export'
   if (!s.visible) return 'hidden'
   if (!s.root) return 'nested'
@@ -27,9 +27,6 @@ export function ineligible(s: Inputs, control: Control | undefined, holding: boo
   if (s.monitor) return 'monitor'
   if (s.settings.playback_resolution !== 'full') return 'resolution'
   if (s.settings.decode_engine !== 'auto') return 'decode'
-  if (control?.kind === 'clear') return control.reason ?? 'ended'
-  // An edit can prepare a successor while the last serving picture is held.
-  if (control?.kind === 'preparing' && !holding) return 'preparing'
   return null
 }
 
@@ -37,7 +34,7 @@ export function createProgress() {
   let scope: ViewRevision | undefined
   let limits: PresentationLimits | undefined
   let firstMs = 0
-  let blocked: GiveBack | null = null
+  let blocked: SlowReason | null = null
   let waiting: number | undefined
   let advanced: number | undefined
   let lagging: number | undefined
@@ -63,7 +60,7 @@ export function createProgress() {
   }
 
   function check(tick: Tick, now: number) {
-    if (blocked || !limits) return blocked
+    if (!limits) return null
     const { outcome, picture } = tick
     if (waiting !== undefined && now - waiting > firstMs) {
       blocked = 'first'
@@ -92,8 +89,10 @@ export function createProgress() {
 
   return {
     control, reset, check,
+    scope: () => scope!,
     expire() { blocked = 'first' },
     blocked: () => blocked,
     firstMs: () => firstMs,
+    stallMs: () => limits?.stallMs,
   }
 }

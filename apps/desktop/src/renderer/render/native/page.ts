@@ -19,7 +19,7 @@ async function connect(bridge: ClockBridge) {
     const { createViewer, receivePictures } = await import('./viewer')
     const presentation = await import('./presentation')
     sources = presentation.stores
-    screen = presentation.createPresentation(bridge.yielded)
+    screen = presentation.createPresentation(bridge.yielded, bridge.availability!)
     viewer = createViewer(bridge.summary)
     receivePictures(viewer.arrive)
   }

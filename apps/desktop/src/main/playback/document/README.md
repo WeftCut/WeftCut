@@ -74,8 +74,25 @@ A second such refusal retires the replacement and reports `failed`
 with the event as its cause. Neither reply reports a project refusal.
 A newer queued revision retains its own retry.
 
-A reset starts a fresh revision and process from the latest snapshot.
-Hardware exclusions survive reset. Create a new session to forget them.
+## Page availability
+
+`availability(condition)` applies to the editor across project attachments.
+A lasting park aborts the desired attempt and calls `worker.park()`. The
+attachment keeps only the latest snapshot for the next projection. Worker
+loss still invalidates the process, and capacity notifications cannot
+retry an abandoned denial. Reset retires the process while parked and
+leaves preparation for resume.
+
+`availability('available')` schedules the ordinary projection turn. Edits
+and repeated page edges in that turn share one preparation if it is still
+wanted. A scoped slowdown first reconciles any pending edit, then parks
+only a matching revision. It leaves the next edit free to schedule work.
+A park removes the desired attempt, so even an unchanged projection gets a
+fresh revision. The supervisor serializes Stage behind all Parked receipts.
+
+Outside a lasting park a reset starts a fresh revision and process from the
+latest snapshot. Hardware exclusions survive reset. Create a new session
+to forget them.
 
 Settled events include complete archives from retired processes while
 the view remains attached. After detach the event stream is silent.
