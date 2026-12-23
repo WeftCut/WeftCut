@@ -1,4 +1,4 @@
-import type { PictureIdentity, ViewerMessage, ViewerRelease } from '../../../shared/nativeViewer'
+import { pictureNow, type PictureIdentity, type ViewerMessage, type ViewerRelease } from '../../../shared/nativeViewer'
 import type { SlotTexture } from '../../frameCarrier/sharedTextureImport'
 import type { Scope } from '../wire'
 import type { Event, Launch } from '../worker'
@@ -6,7 +6,17 @@ import { outputProvider, type Device, type Generation } from './outputs'
 import { viewer } from './policy'
 import type { playbackLog } from './log'
 
+export interface MainStage {
+  publication: Picture['body']['publication']
+  id?: string
+  payloadBytes?: number
+  sending?: number
+  sent?: number
+  acknowledged?: number
+}
+
 export interface ViewerPage extends Device {
+  stage?: MainStage
   shared: boolean
   send(message: ViewerMessage): void
   texture(picture: PictureIdentity, texture: SlotTexture, released: () => void): Promise<void>
@@ -21,7 +31,7 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
   const imports = new Set<Import>()
   // View end settles the loan but its IPC copy can still be queued. Keep
   // that place occupied until the document acknowledges it or disappears.
-  const bytes = new Map<string, (() => void) | undefined>()
+  const bytes = new Map<string, ((acknowledged?: boolean) => void) | undefined>()
   const waiting: { send(): void, release(): void }[] = []
   let serial = 0n
   let serving: Generation | undefined
@@ -42,7 +52,7 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
   function acknowledge(id: ViewerRelease) {
     const release = bytes.get(id)
     if (!bytes.delete(id)) return
-    release?.()
+    release?.(true)
     waiting.shift()?.send()
   }
 
@@ -84,16 +94,27 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
       id, transport, width, height, view: String(scope.view), revision: String(scope.revision),
       epoch: String(epoch), positionUs: String(positionUs),
     }
+    // The document forwards the same publication synchronously. Capture its
+    // journal row before a queued send or a later launch can replace it.
+    const stage = page.stage?.publication === publication ? page.stage : undefined
+    if (stage) {
+      stage.id = id
+      stage.payloadBytes = data?.byteLength ?? 0
+    }
     const at = performance.now()
-    function finish() {
+    function finish(acknowledged = false) {
+      if (stage && acknowledged && stage.sent !== undefined) stage.acknowledged = pictureNow()
       release()
       log.picture(picture, performance.now() - at)
     }
     if (data) {
       const send = () => {
         bytes.set(id, finish)
-        try { page.send({ kind: 'picture', picture, bytes: data }) }
-        catch {
+        try {
+          if (stage) stage.sending = pictureNow()
+          page.send({ kind: 'picture', picture, bytes: data })
+          if (stage) stage.sent = pictureNow()
+        } catch {
           acknowledge(id)
           log.line('Viewer IPC send failed', true)
         }

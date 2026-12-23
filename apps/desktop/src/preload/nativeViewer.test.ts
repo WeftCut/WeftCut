@@ -226,3 +226,65 @@ test.each(['unconnected', 'failed transfer'])('preload closes an undeliverable b
   expect(ipc.send.mock.calls).toEqual([[viewerIpc.release, identity(1).id]])
   expect(bitmap.close).toHaveBeenCalledOnce()
 })
+
+test.each(['0', '1'])('E2E=%s times only viewer conversions, leaving both port and acknowledgement messages unchanged', async build => {
+  vi.stubEnv('VITE_WEFTCUT_E2E', build)
+  vi.useFakeTimers()
+  expect(install([viewerIpc.clockArgument]).bridge).not.toHaveProperty('preloadStages')
+  const { bridge, ipc, receive } = install([viewerIpc.argument])
+  const now = vi.spyOn(await import('../shared/nativeViewer'), 'pictureNow')
+  const port = { postMessage: vi.fn(), onmessage: () => {} }
+  vi.stubGlobal('MessageChannel', class { port1 = port; port2 = {} })
+  const bitmap = { close: vi.fn() }
+  const gate = deferred<ImageBitmap>()
+  vi.stubGlobal('ImageData', class { constructor() { vi.advanceTimersByTime(2) } })
+  vi.stubGlobal('createImageBitmap', vi.fn().mockReturnValueOnce(gate.promise).mockImplementation(() => {
+    vi.advanceTimersByTime(7)
+    return Promise.resolve(bitmap)
+  }))
+  bridge.connect(vi.fn())
+  const origin = performance.timeOrigin + performance.now()
+  const first = identity(1)
+  const shared = { ...identity(3), transport: 'shared-d3d11' }
+  const stale = { ...shared, id: identity(2).id }
+  ipc.on.mock.calls[0][1]({}, { kind: 'picture', picture: first, bytes: new Uint8Array(4) })
+  vi.advanceTimersByTime(1)
+  await Promise.resolve()
+  const t = texture()
+  t.getVideoFrame.mockImplementation(() => {
+    vi.advanceTimersByTime(4)
+    return t.frame as unknown as VideoFrame
+  })
+  t.release.mockImplementation(() => vi.advanceTimersByTime(1))
+  receive(t as unknown as Electron.SharedTextureImported, { type: viewerIpc.texture, picture: shared })
+  vi.advanceTimersByTime(3)
+  receive(texture() as unknown as Electron.SharedTextureImported, { type: viewerIpc.texture, picture: stale })
+  gate.resolve(bitmap as unknown as ImageBitmap)
+  await gate.promise
+  vi.advanceTimersByTime(5)
+  port.onmessage()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(ipc.send.mock.calls).toStrictEqual([[viewerIpc.release, first.id]])
+  expect(port.postMessage.mock.calls).toStrictEqual([first, shared].map(picture => [{ picture, bitmap }, [bitmap]]))
+  if (build === '0') {
+    expect(bridge).not.toHaveProperty('preloadStages')
+    expect(now).not.toHaveBeenCalled()
+  } else {
+    expect(bridge.preloadStages!()).toStrictEqual({ overwritten: 0, rows: [
+      { picture: first, received: origin, dequeued: origin + 1, converting: origin + 3, converted: origin + 6, posted: origin + 6 },
+      { picture: shared, received: origin + 3, dequeued: origin + 11, converting: origin + 15,
+        converted: origin + 22, posted: origin + 23 },
+      { picture: stale, received: origin + 6 },
+    ] })
+  }
+})
+
+test('a fresh record per preload arrival replaces the oldest on every wrap', async () => {
+  const { pictureLimit, pictureRing } = await import('../shared/nativeViewer')
+  const ring = pictureRing<number>()
+  const count = 2 * pictureLimit + 1
+  for (let i = 0; i < count; i++) ring.push(i)
+  const { rows, overwritten } = ring.snapshot()
+  expect(overwritten).toBe(count - pictureLimit)
+  expect(rows).toEqual(Array.from({ length: pictureLimit }, (_, i) => overwritten + i))
+})

@@ -747,3 +747,123 @@ test('the journal reports the effective viewer lead staged under the E2E overrid
   expect(JSON.parse(inspect('playback')).leadFrames).toBe(worker.last.policy.leadFrames)
   editor.emit('destroyed')
 })
+
+test.each(['0', '1'])('E2E=%s keeps picture IPC identical and only the viewer journal times each loan', async build => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', build)
+  const target = app as typeof app & { nativeVideoInspection?: (section: string) => string }
+  delete target.nativeVideoInspection
+  const { editor, host, worker, frame } = await windowsEditor('copy')
+  const senderFrame = {}
+  frame.mockReturnValue(senderFrame)
+  const scope = worker.scope()
+  const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
+  worker.serve()
+  const epoch = editor.send.mock.calls.at(-1)![1].firstEpoch
+  report(editor, senderFrame)
+  const origin = performance.timeOrigin + performance.now()
+  const page = vi.mocked((await import('.')).createPlayback).mock.calls[0][0].viewer!
+  const clock = vi.spyOn(await import('../../../shared/nativeViewer'), 'pictureNow')
+  const send = vi.fn(() => vi.advanceTimersByTime(3))
+  editor.send.mockImplementation(send)
+  const bytes = Uint8Array.of(3, 1, 4, 1)
+  for (const id of ['1', '2']) {
+    const publication = { ...picture.publication, epoch: BigInt(epoch), ticket: BigInt(id) }
+    worker.send({ kind: 'Picture', bytes, body: { ...picture, scope, publication }, release: vi.fn() })
+    const expected = { kind: 'picture', picture: {
+      id, transport: 'planes', width: plan.width, height: plan.height, view: String(scope.view),
+      revision: String(scope.revision), epoch, positionUs: String(publication.positionUs),
+    }, bytes }
+    const actual = editor.send.mock.calls.at(-1)!
+    expect(actual).toStrictEqual([viewerIpc.message, expected])
+    expect(JSON.stringify(actual[1])).toBe(JSON.stringify(expected))
+  }
+  editor.ipc.emit(viewerIpc.release, { senderFrame }, '2')
+  vi.advanceTimersByTime(5)
+  editor.ipc.emit(viewerIpc.release, { senderFrame }, '1')
+  if (build === '1') {
+    const journal = JSON.parse(target.nativeVideoInspection!('playback'))
+    expect(journal.pictures).toMatchObject([
+      { id: '1', worker: String(host.launch.worker), atMs: origin, sending: origin, sent: origin + 3, acknowledged: origin + 11 },
+      { id: '2', worker: String(host.launch.worker), atMs: origin + 3, sending: origin + 3, sent: origin + 6, acknowledged: origin + 6 },
+    ])
+    expect(journal.overwritten).toBe(0)
+  } else {
+    expect(clock).not.toHaveBeenCalled()
+    expect(page).not.toHaveProperty('stage')
+    expect(target.nativeVideoInspection).toBeUndefined()
+  }
+  grant.fixed.release()
+  grant.outputs.lease.release()
+  editor.emit('destroyed')
+})
+
+test('a failed send and a loan settled on teardown have no measured acknowledgement', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const { editor, host, worker, frame } = await windowsEditor('copy')
+  const senderFrame = {}
+  frame.mockReturnValue(senderFrame)
+  const scope = worker.scope()
+  const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
+  worker.serve()
+  const epoch = BigInt(editor.send.mock.calls.at(-1)![1].firstEpoch)
+  report(editor, senderFrame)
+  editor.send.mockImplementationOnce(() => { throw Error('closed') })
+  for (const ticket of [1n, 2n]) {
+    worker.send({ kind: 'Picture', bytes: Uint8Array.of(1), release: vi.fn(),
+      body: { ...picture, scope, publication: { ...picture.publication, epoch, ticket } } })
+  }
+  editor.emit('destroyed')
+  const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+  const { pictures } = JSON.parse(inspect('playback'))
+  expect(pictures[0]).not.toHaveProperty('sent')
+  expect(pictures[1]).toHaveProperty('sent')
+  for (const row of pictures) expect(row).not.toHaveProperty('acknowledged')
+  grant.fixed.release()
+  grant.outputs.lease.release()
+})
+
+test.each([['1', '1'], ['0', 'copy'], ['1', 'viewer']] as const)(
+  'build %s mode %s leaves the pipe probe off without an E2E planes viewer', async (build, mode) => {
+    vi.stubEnv('WEFTCUT_E2E_BUILD', build)
+    const { editor, host } = await windowsEditor(mode)
+    expect(host.launch).not.toHaveProperty('onPictureRead')
+    editor.emit('destroyed')
+  })
+
+test.each([['copy', 'planes'], ['viewer', 'shared-d3d11']] as const)(
+  'the %s journal pairs pipe duration with the same publication and keeps only the payload length', async (mode, transport) => {
+    vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+    const { editor, host, worker, frame } = await windowsEditor(mode)
+    const senderFrame = {}
+    frame.mockReturnValue(senderFrame)
+    const scope = worker.scope()
+    const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: worker.last.requireHardware }, new Map()))
+    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    const epoch = BigInt(editor.send.mock.calls.at(-1)![1].firstEpoch)
+    report(editor, senderFrame)
+    const bytes = new Uint8Array(16).subarray(4, 12)
+    for (const ticket of [1n, 2n]) {
+      const publication = { ...picture.publication, epoch, ticket }
+      const body = { ...picture, scope, publication }
+      if (transport === 'planes') {
+        if (ticket === 1n) host.launch.onPictureRead!(publication, 13)
+        worker.send({ kind: 'Picture', bytes, body, release: vi.fn() })
+      } else {
+        frame.mockImplementation(() => { throw Error('frame gone') })
+        worker.send({ kind: 'Picture', body: { ...body, payloadKind: 'shared' }, release: vi.fn() })
+      }
+    }
+    const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+    const { pictures } = JSON.parse(inspect('playback'))
+    if (transport === 'planes') {
+      expect(pictures[0]).toMatchObject({ id: '1', pipeMs: 13, payloadBytes: bytes.byteLength })
+    } else {
+      expect(pictures[0]).toMatchObject({ id: '1', payloadBytes: 0 })
+      expect(pictures[0]).not.toHaveProperty('pipeMs')
+    }
+    expect(pictures[1]).not.toHaveProperty('pipeMs')
+    for (const row of pictures) expect(row).not.toHaveProperty('bytes')
+    editor.emit('destroyed')
+    grant.fixed.release()
+    grant.outputs.lease.release()
+  })

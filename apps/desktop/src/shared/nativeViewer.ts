@@ -102,6 +102,7 @@ export interface ClockBridge {
   observe(sample: Observation): void
   availability?(value: Availability): void
   yielded?(scope: ViewRevision): void
+  preloadStages?(): StageSnapshot<PreloadStage>
   summary?(opening: Opening, summary: Summary): void
 }
 
@@ -113,3 +114,35 @@ export interface Tick {
   picture: PictureIdentity | null
 }
 export type ReadPicture = (points: [number, number][]) => (Tick & { pixels: number[][] }) | null
+
+// Leave room beyond the benchmark's 20 seconds at 120 Hz.
+export const pictureLimit = 4096
+
+export function pictureNow() {
+  return performance.timeOrigin + performance.now()
+}
+
+export interface StageSnapshot<T> { rows: T[], overwritten: number }
+
+export function pictureRing<T>(initialize?: () => T) {
+  const rows = initialize ? Array.from({ length: pictureLimit }, initialize) : new Array<T>(pictureLimit)
+  let count = 0
+  return {
+    get next() { return rows[count % pictureLimit] },
+    push(row: T) { rows[count++ % pictureLimit] = row },
+    get overwritten() { return Math.max(0, count - pictureLimit) },
+    snapshot(): StageSnapshot<T> {
+      const start = this.overwritten
+      return { overwritten: start, rows: Array.from({ length: count - start }, (_, i) => rows[(start + i) % pictureLimit]!) }
+    },
+  }
+}
+
+export interface PreloadStage {
+  picture: PictureIdentity
+  received: number
+  dequeued?: number
+  converting?: number
+  converted?: number
+  posted?: number
+}

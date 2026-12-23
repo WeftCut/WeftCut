@@ -1,10 +1,10 @@
 import { app, sharedTexture, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { viewerIpc, type TextureTag, type ViewerRelease } from '../../../shared/nativeViewer'
+import { pictureLimit, pictureNow, pictureRing, viewerIpc, type TextureTag, type ViewerRelease } from '../../../shared/nativeViewer'
 import { sendSharedPicture } from '../../frameCarrier/sharedTextureImport'
 import type { Device } from './outputs'
-import type { ViewerPage } from './viewer'
+import type { MainStage, ViewerPage } from './viewer'
 import { resourceAllocation } from '../../../shared/resource-policy'
 import { recordDiagnostic, recordDiagnosticFailure } from '../../diagnostics'
 import { gpuBufferBudget } from '../../gpuBufferBudget'
@@ -77,14 +77,17 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       test.epochBase = 1n << 63n
     }
     // Keep playback evidence separate so polling the ordinary journal never
-    // serializes a window of pictures. Leave room beyond 20 s at 120 Hz.
-    const playback = page && {
-      leadFrames: viewer.policy.leadFrames, pictureLimit: 4096,
-      events: [] as unknown[], pictures: [] as unknown[], progress: [] as unknown[],
+    // serializes a window of pictures.
+    const pictures = page && pictureRing<MainStage>()
+    const playback = pictures && {
+      leadFrames: viewer.policy.leadFrames, pictureLimit,
+      get pictures() { return pictures.snapshot().rows },
+      get overwritten() { return pictures.overwritten },
+      events: [] as unknown[], progress: [] as unknown[],
     }
-    function append(rows: unknown[], row: object, limit: number = inspection.history) {
-      rows.push({ ...row, atMs: performance.timeOrigin + performance.now() })
-      if (rows.length > limit) rows.shift()
+    function append(rows: unknown[], row: object) {
+      rows.push({ ...row, atMs: pictureNow() })
+      if (rows.length > inspection.history) rows.shift()
     }
     const events: unknown[] = []
     const pids: number[] = []
@@ -98,6 +101,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       else if (event.kind === 'parked' || event.kind === 'resumed') record({ ...event, ...budgets() })
       else if (event.kind !== 'Settled') record(event)
     }
+    let read: MainStage['publication'] | undefined
+    let pipeMs: number | undefined
     test.workerEvent = (worker, event) => {
       const { kind } = event
       if (kind === 'Planned') {
@@ -110,8 +115,12 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       if (kind === 'Failure') record({ ...event, worker })
       if (!playback) return
       if (kind === 'Picture') {
+        const atMs = pictureNow()
         const { scope, publication, selections, timing } = event.body
-        append(playback.pictures, { worker, scope, publication, selections, timing }, playback.pictureLimit)
+        const row = { atMs, worker, scope, publication, selections, timing,
+          pipeMs: publication === read ? pipeMs : undefined }
+        pictures.push(row)
+        page.stage = row
       }
       if (kind === 'Progress') {
         const { scope, counters } = event.body
@@ -126,10 +135,16 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     }
     processHooks.guard = pid => { pids.push(pid); return inputs.guard(pid) }
     // A retiring launch can overlap its replacement. Guard order cannot identify a worker.
-    if (playback) test.start = host => startWorker({ ...host, guard(pid) {
-      append(playback.events, { kind: 'spawned', worker: host.launch.worker, pid })
-      return host.guard!(pid)
-    } })
+    if (playback) test.start = host => {
+      if (host.launch.transport === 'planes') host.launch.onPictureRead = (publication, elapsed) => {
+        read = publication
+        pipeMs = elapsed
+      }
+      return startWorker({ ...host, guard(pid) {
+        append(playback.events, { kind: 'spawned', worker: host.launch.worker, pid })
+        return host.guard!(pid)
+      } })
+    }
     let lastRequest: { session: string, sequence: number } | undefined
     request = session => { lastRequest = { session, sequence: (lastRequest?.sequence ?? 0) + 1 } }
     function budgets() {

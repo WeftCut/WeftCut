@@ -1,4 +1,5 @@
 import type { Application } from 'pixi.js'
+import { pictureNow } from '../../../shared/nativeViewer'
 import type { Availability, ClockBridge, Control, GiveBack, PageCondition, Screen, SlowReason, Tick, ViewRevision } from '../../../shared/nativeViewer'
 import { useAppSettingsStore } from '../../settings/appSettingsStore'
 import { previewRenderTargetId, useCompositionAnchorStore } from '../../state/compositionAnchorStore'
@@ -12,6 +13,7 @@ import { useExportPreviewSuspension } from '../exportPreviewSuspension'
 import { hasTransformOverrides, subscribeTransformOverrides } from '../transformOverrides'
 import { createProgress, pageCondition, type Inputs } from './ownership'
 import type { Selection } from './selection'
+import type { PageStages } from './stages'
 import { createSurface } from './surface'
 
 export interface PreviewBridge {
@@ -50,7 +52,8 @@ export function stores(visible: () => boolean, monitor: () => boolean) {
   }
 }
 
-export function createPresentation(report: ClockBridge['yielded'], availability: (value: Availability) => void) {
+export function createPresentation(report: ClockBridge['yielded'], availability: (value: Availability) => void,
+  stages?: PageStages) {
   const progress = createProgress()
   let state: Control | undefined = { kind: 'clear' }
   let tick: Tick | null = null
@@ -98,7 +101,10 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
     if (import.meta.env.VITE_WEFTCUT_E2E === '1') {
       submission = { submitted: null, renderFailures: 0 }
       app.render = () => {
+        const stage = reason === null ? stages?.pending(surface.picture()) : undefined
+        if (stage) stage.rendering = pictureNow()
         render.call(app)
+        if (stage) stage.rendered = pictureNow()
         submission!.submitted = reason === null ? surface.picture() : null
       }
     }
@@ -233,7 +239,9 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
       if (failedId === picture.id) return
       reason = null
       try {
-        surface.show(picture, bitmap)
+        const stage = stages?.pending(picture)
+        if (stage) stage.tick ??= performance.timeOrigin + now
+        surface.show(picture, bitmap, stage)
         finish('taken')
       } catch (error) {
         console.error('[native-video] draw failed', error)

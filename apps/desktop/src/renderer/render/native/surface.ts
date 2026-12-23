@@ -1,10 +1,17 @@
 import { Sprite, Texture, type Application } from 'pixi.js'
-import type { PictureIdentity } from '../../../shared/nativeViewer'
+import type { PageStage } from './stages'
+import { pictureNow, type PictureIdentity } from '../../../shared/nativeViewer'
 import type { Compositor } from '../Compositor'
 import { UnbindingImageSource, unbindingRenderTexture } from '../unbindOnDestroy'
 import { previewRenderFailures } from '../previewPresentation'
 
-function drawable(bitmap: ImageBitmap) {
+function draw(ctx: OffscreenCanvasRenderingContext2D, bitmap: ImageBitmap, stage?: PageStage) {
+  if (stage) stage.drawing = pictureNow()
+  ctx.drawImage(bitmap, 0, 0)
+  if (stage) stage.drawn = pictureNow()
+}
+
+function drawable(bitmap: ImageBitmap, stage?: PageStage) {
   const { width, height } = bitmap
   // Pixi may upload again after the selection has moved on, including
   // while a cold Pixi decoder is still filling the stage on hand-back.
@@ -12,17 +19,19 @@ function drawable(bitmap: ImageBitmap) {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw Error('Viewer canvas unavailable')
   ctx.globalCompositeOperation = 'copy'
-  ctx.drawImage(bitmap, 0, 0)
+  draw(ctx, bitmap, stage)
   const source = new UnbindingImageSource({ resource: canvas, width, height })
+  if (stage) stage.updated = pictureNow()
   let texture: Texture | undefined
   try {
     texture = new Texture({ source })
     const sprite = new Sprite(texture)
     return {
       sprite, width, height,
-      update(next: ImageBitmap) {
-        ctx.drawImage(next, 0, 0)
+      update(next: ImageBitmap, stage?: PageStage) {
+        draw(ctx, next, stage)
         source.update()
+        if (stage) stage.updated = pictureNow()
       },
     }
   } catch (error) {
@@ -77,11 +86,11 @@ export function createSurface(app: Application, compositor: Compositor, failed: 
     return elapsed
   }
 
-  function show(next: PictureIdentity, bitmap: ImageBitmap) {
+  function show(next: PictureIdentity, bitmap: ImageBitmap, stage?: PageStage) {
     if (picture?.id !== next.id) {
-      if (image && 'update' in image && image.width === bitmap.width && image.height === bitmap.height) image.update(bitmap)
+      if (image && 'update' in image && image.width === bitmap.width && image.height === bitmap.height) image.update(bitmap, stage)
       else {
-        const replacement = drawable(bitmap)
+        const replacement = drawable(bitmap, stage)
         discard()
         image = replacement
       }

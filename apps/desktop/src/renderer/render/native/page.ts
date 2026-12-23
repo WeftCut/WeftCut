@@ -6,9 +6,11 @@ import type { PreviewAudioEngine } from '../audio/PreviewAudioEngine'
 import { createClock } from './clock'
 import type { Compositor } from '../Compositor'
 import type { createPresentation, stores } from './presentation'
+import { createPageStages, type PageStages } from './stages'
 import type { createViewer } from './viewer'
 
 let viewer: ReturnType<typeof createViewer> | undefined
+let stages: PageStages | undefined
 let screen: ReturnType<typeof createPresentation> | undefined
 let sources: typeof stores
 let connected: Promise<void> | undefined
@@ -19,8 +21,9 @@ async function connect(bridge: ClockBridge) {
     const { createViewer, receivePictures } = await import('./viewer')
     const presentation = await import('./presentation')
     sources = presentation.stores
-    screen = presentation.createPresentation(bridge.yielded, bridge.availability!)
-    viewer = createViewer(bridge.summary)
+    if (import.meta.env.VITE_WEFTCUT_E2E === '1' && bridge.preloadStages) stages = createPageStages()
+    screen = presentation.createPresentation(bridge.yielded, bridge.availability!, stages)
+    viewer = createViewer(bridge.summary, stages)
     receivePictures(viewer.arrive)
   }
   bridge.connect(message => {
@@ -37,6 +40,10 @@ export function listen(receive: (tick: Tick) => void) {
 }
 
 export function current() { return viewer?.current() }
+
+export function pictureStages() {
+  return stages && { preload: window.__weftcutClock!.preloadStages!(), page: stages.snapshot() }
+}
 
 export function snapshot() { return screen?.snapshot() ?? null }
 

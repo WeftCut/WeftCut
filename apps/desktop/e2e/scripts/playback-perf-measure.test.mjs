@@ -9,6 +9,7 @@ import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode,
   startVisibleFrameSampler, windowError, routeUnsettled, workerSample, workerMetrics, workerReport,
   settleFailure, servingPid, memoryPinError, memoryTarget,
+  collectEngineWindow, copyPathStages, joinPictureStages,
   engineOpeningError, enginePinError, enginePlan, engineRoute, engineUnavailable, engineWindow, engineCounters, engineDrift,
 } from "./playback-perf-measure.mjs";
 
@@ -640,6 +641,7 @@ test("the page sampler pairs the saved tick with the submitted screen and unsubs
   screen = bound;
   const capture = page.window.__pbperfVisibleFrames();
   assert.equal(capture.timeOrigin, 100);
+  assert.equal(capture.fps, 30);
   assert.equal(capture.startScreen, opening);
   assert.equal(capture.endScreen, bound);
   assert.equal(stopped, true);
@@ -741,6 +743,7 @@ test("the engine host gets a separate resource row and missing readings stay bla
   t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
     ? JSON.stringify({ legs: [{ route: "engine", label: "leg", cells }] }) : read(file, ...args));
   const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.doesNotMatch(table, /### Copy path stages/);
   assert.match(table, /CPU gpu % machine \| host CPU % of one core/);
   assert.match(table, /smooth .* 1\.0 \| — \| — \| 150\.0 \|/);
   assert.match(table, /leg \| 1 \| 73 \| 4 \| 150\.0 \| 200\.0 \| 7\.0 \| 9\.0/);
@@ -971,4 +974,190 @@ test("capacity detail belongs to the ending worker session and admission reason"
   }
   assert.equal(explain([question, end, { ...denied, revision: "9" }]), "denied area (1 attempt, 0 yields)");
   assert.match(explain([{ ...question, denial: { reason: "area", detail: "earlier" } }, question, end, denied]), /denied area — full/);
+});
+
+const timingUs = { count: 17, copy: { p50: 1250, p95: 2500, max: 8750 } };
+const payloadBytes = 3 * 1024 ** 2 / 2;
+
+function stageFixture() {
+  const { capture, journal } = engineFixture();
+  const base = 1n << 63n;
+  const picture = (i) => ({ ...screenAt(i).picture, id: String(base + BigInt(i)) });
+  capture.fps = 25;
+  capture.startScreen.submitted = picture(1);
+  capture.endScreen.submitted = picture(21);
+  const stages = { preload: { rows: [], overwritten: 2 }, page: { rows: [], overwritten: 1 } };
+  journal.overwritten = 3;
+  journal.pictures = [];
+  for (let i = 0; i <= 22; i++) {
+    const p = picture(i);
+    const atMs = 1000 * i;
+    const cost = i === 0 || i === 22 ? 99 : i;
+    journal.pictures.push({ ...attempt, id: p.id, publication: p, payloadBytes, pipeMs: cost, atMs, sending: atMs + 1,
+      sent: atMs + 3, acknowledged: atMs + 61 });
+    stages.preload.rows.unshift({ picture: p, received: atMs + 6, dequeued: atMs + 10,
+      converting: atMs + 15, converted: atMs + 21, posted: atMs + 28 });
+    stages.page.rows.unshift({ picture: p, arrived: atMs + 36, ...(i !== 7 && {
+      tick: atMs + 45, drawing: atMs + 55, drawn: atMs + 66, updated: atMs + 78,
+      rendering: atMs + 91, rendered: atMs + 91 + cost,
+    }) });
+  }
+  return { capture, journal, stages, picture, summary: () => copyPathStages(capture, journal, stages, plan, timingUs) };
+}
+
+test("stage joins follow delivery across reversed arrivals, a superseded picture and colliding attempts", () => {
+  const { capture, journal, stages, picture } = stageFixture();
+  const row = journal.pictures[7];
+  const epoch = row.publication.epoch;
+  journal.pictures.push({ ...row, worker: "1" }, { ...row, scope: { ...scope, session: "4" } },
+    { ...row, scope: { ...scope, view: "6" } }, { ...row, scope: { ...scope, revision: "5" } },
+    ...[-1n, 1n].map((d) => ({ ...row, publication: { epoch: String(BigInt(epoch) + d) } })));
+  const records = joinPictureStages(capture, journal.pictures, stages, plan);
+  assert.deepEqual(records.map((r) => r.id), Array.from({ length: 21 }, (_, i) => picture(i + 1).id));
+  for (const [i, r] of records.entries()) {
+    const shown = i !== 6;
+    const { ms, ...identity } = r;
+    assert.deepEqual(identity, { ...attempt, epoch, id: picture(i + 1).id, payloadBytes, shown });
+    assert.deepEqual(ms, {
+      pipe: i + 1, main: 3, send: 2, transit: 3, queue: 4, imageData: 5, getVideoFrame: null, bitmap: 6,
+      release: 7, handoff: 8, tickWait: shown ? 9 : null, beforeDraw: shown ? 10 : null,
+      canvas: shown ? 11 : null, source: shown ? 12 : null, beforeRender: shown ? 13 : null,
+      render: shown ? i + 1 : null, return: 55,
+    });
+  }
+});
+
+test("only the inclusive submitted range contributes, including unsampled submissions and real zero times", () => {
+  const { capture, journal, stages, summary } = stageFixture();
+  const result = summary();
+  assert.deepEqual(result.overwritten, { main: 3, preload: 2, page: 1 });
+  assert.equal(result.shown, 20);
+  assert.equal(result.notShown, 1);
+  assert.equal(result.frameMs, 40);
+  assert.equal(result.byStage.getVideoFrame, null);
+  assert.deepEqual(result.byStage.bitmap, { count: 21, p50: 6, p95: 6, max: 6 });
+  assert.deepEqual(result.byStage.render, { count: 20, p50: 11, p95: 20, max: 21 });
+  assert.equal(result.payloadMiB, 1.5);
+  assert.deepEqual(result.byStage.readback, { count: timingUs.count, p50: 1.25, p95: 2.5, max: 8.75 });
+  assert.deepEqual(result.byStage.pipe, { count: 21, p50: 11, p95: 20, max: 21 });
+  assert.equal(result.pathP50Ms, 1.25 + 11 + 3 + 3 + 4 + 5 + 6 + 7 + 8 + 10 + 11 + 12 + 13 + 11);
+  assert.equal(result.slackP50Ms, 9);
+  assert.ok(!("sumP50Ms" in result));
+  for (const r of stages.page.rows) r.rendered = r.rendering;
+  assert.deepEqual(summary().byStage.render, { count: 20, p50: 0, p95: 0, max: 0 });
+  assert.equal(copyPathStages(capture, journal, undefined, plan), null);
+  journal.pictures = [];
+  assert.equal(summary(), null);
+});
+
+test("shared conversion has its own input, and mismatched page or preload epochs cannot supply missing stages", () => {
+  const { capture, journal, stages } = stageFixture();
+  for (const p of journal.pictures) {
+    p.payloadBytes = 0;
+    delete p.pipeMs;
+    delete p.sending;
+    delete p.sent;
+    delete p.acknowledged;
+  }
+  stages.page.rows[1].picture = { ...stages.page.rows[1].picture, epoch: "2" };
+  stages.preload.rows[2].picture = { ...stages.preload.rows[2].picture, revision: "7" };
+  const result = copyPathStages(capture, journal, stages, { ...plan, transport: "shared-d3d11" }, timingUs);
+  assert.equal(result.payloadMiB, 0);
+  assert.equal(result.pathP50Ms, 1.25 + 4 + 5 + 6 + 7 + 8 + 10 + 11 + 12 + 13 + 11);
+  for (const key of ["pipe", "main", "send", "transit", "imageData", "return"]) assert.equal(result.byStage[key], null);
+  assert.deepEqual(result.byStage.getVideoFrame, { count: 20, p50: 5, p95: 5, max: 5 });
+  assert.equal(result.byStage.handoff.count, 19);
+  assert.equal(result.shown, 19);
+  assert.equal(result.notShown, 2);
+});
+
+test("the stage table skips cells without evidence and leaves missing stages blank", async (t) => {
+  const cell = { kind: "ok", tracks: 2, routeProof: { transport: "planes" }, verdict: { pass: true },
+    metrics: { cpu: {} }, gpu: {}, perClip: [], engineStats: { copyPath: stageFixture().summary() } };
+  const legs = [
+    { route: "engine-copy", label: "copy", cells: [cell, { kind: "unavailable", tracks: 3, error: "unavailable" }] },
+    { route: "hw", label: "pixi", cells: [{ ...cell, engineStats: null }] },
+  ];
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json" ? JSON.stringify({ legs }) : read(file, ...args));
+  const output = await runCli(t, ["--report", "report.json"], 0);
+  const sections = output.split("### Copy path stages");
+  assert.equal(sections.length, 2);
+  const table = sections[1].split("###")[0];
+  assert.match(table, /tickWait is slack. Send is part of main. Return overlaps conversion/);
+  const rows = table.split("\n").filter((line) => line.startsWith("|"));
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /MiB\/picture .*path p50 ms \| slack p50 ms \| frame ms \| readback \| pipe \| main \| send \| transit \| queue \| imageData \| getVideoFrame/);
+  assert.equal(rows[1], "|" + "---|".repeat(rows[0].split("|").length - 2));
+  assert.match(rows[2], /^\| copy \| 2 \| planes \| 1\.50 \| 20 \| 1 \| 105\.25 \| 9\.00 \| 40\.00 \|/);
+  assert.match(rows[2], /1\.25 \/ 2\.50 \/ 8\.75 \| 11\.00 \/ 20\.00 \/ 21\.00 \| 3\.00/);
+  assert.match(rows[2], /5\.00 \/ 5\.00 \/ 5\.00 \|  \| 6\.00 \/ 6\.00 \/ 6\.00/);
+  assert.match(rows[2], /11\.00 \/ 20\.00 \/ 21\.00/);
+});
+
+test("stage collection reads both processes once and preserves the engine's submitted samples", async () => {
+  const { capture, journal, run } = engineFixture();
+  capture.fps = 25;
+  const expected = run();
+  const stages = { preload: { rows: [] }, page: { rows: [] } };
+  for (const [i, { screen: { submitted } }] of capture.samples.entries()) {
+    journal.pictures[i].id = submitted.id;
+    journal.pictures[i].payloadBytes = payloadBytes;
+    stages.preload.rows.push({ picture: submitted, converting: i, converted: i + 2 });
+    stages.page.rows.push({ picture: submitted, rendering: i, rendered: i + 3 });
+  }
+  const reads = [];
+  const inspect = async () => { reads.push("main"); return journal; };
+  const hook = { nativeVideoStages() { reads.push("page"); return stages; } };
+  const page = { evaluate: (fn) => runInNewContext(`(${fn})()`, { window: { __weftcutTest: hook } }) };
+  const result = await collectEngineWindow(page, inspect, capture, layers, plan);
+  assert.deepEqual(reads.sort(), ["main", "page"]);
+  assert.deepEqual(result, { ...expected, stats: { ...expected.stats, copyPath: copyPathStages(capture, journal, stages, plan, expected.stats.timingUs) } });
+  assert.equal(result.stats.copyPath.shown, capture.samples.length);
+  assert.equal(result.stats.copyPath.byStage.bitmap.p50, 2);
+  assert.equal(result.stats.copyPath.byStage.render.p50, 3);
+  capture.endScreen.waits++;
+  assert.deepEqual(await collectEngineWindow(page, inspect, capture, layers, plan), run());
+});
+
+test("stage totals exclude send, return and slack while preserving real zeros and missing measurements", () => {
+  const { capture, journal, stages, summary } = stageFixture();
+  const before = summary();
+  for (const row of journal.pictures) {
+    row.sending -= 100;
+    row.acknowledged += 200;
+  }
+  for (const row of stages.page.rows) {
+    for (const name of ["tick", "drawing", "drawn", "updated", "rendering", "rendered"])
+      if (name in row) row[name] += 300;
+  }
+  const after = summary();
+  assert.equal(after.pathP50Ms, before.pathP50Ms);
+  assert.equal(after.slackP50Ms, before.slackP50Ms + 300);
+  assert.equal(after.byStage.send.p50, before.byStage.send.p50 + 100);
+  assert.equal(after.byStage.return.p50, before.byStage.return.p50 + 200);
+  for (const row of journal.pictures) row.pipeMs = 0;
+  for (const row of stages.page.rows) row.tick = row.arrived;
+  const zero = copyPathStages(capture, journal, stages, plan, { count: 1, copy: { p50: 0, p95: 0, max: 0 } });
+  assert.equal(zero.byStage.readback.p50, 0);
+  assert.equal(zero.byStage.pipe.p50, 0);
+  assert.equal(zero.slackP50Ms, 0);
+  stages.page.rows = [];
+  const empty = copyPathStages(capture, journal, stages, plan, { count: 0, copy: { p50: null, p95: null, max: null } });
+  assert.equal(empty.byStage.readback, null);
+  assert.equal(empty.slackP50Ms, null);
+});
+
+test("the stage table reuses worker timing when reprinting a report without pipe data", async (t) => {
+  const { readback, pipe, ...byStage } = stageFixture().summary().byStage;
+  const copyPath = { frameMs: 40, shown: 20, notShown: 1, sumP50Ms: 159, byStage };
+  const cell = { kind: "ok", tracks: 1, routeProof: { transport: "planes" }, verdict: { pass: true },
+    metrics: { cpu: {} }, gpu: {}, perClip: [], engineStats: { copyPath, timingUs } };
+  const legs = [{ route: "engine", label: "old", cells: [cell] }];
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json" ? JSON.stringify({ legs }) : read(file, ...args));
+  const output = await runCli(t, ["--report", "report.json"], 0);
+  const table = output.split("### Copy path stages")[1].split("###")[0];
+  assert.match(table, /readback \| pipe \| main/);
+  assert.match(table, /planes \| — \| 20 \| 1 \| 94\.25 \| 9\.00 \| 40\.00 \| 1\.25 \/ 2\.50 \/ 8\.75 \|  \| 3\.00/);
 });

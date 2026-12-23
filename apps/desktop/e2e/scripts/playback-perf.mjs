@@ -49,8 +49,8 @@ import { fileURLToPath } from "node:url";
 import { benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode, routeUnsettled,
-  engineOpeningError, enginePinError, enginePlan, engineRoute, engineWindow, startVisibleFrameSampler, windowError,
-  memoryPinError, memoryTarget, servingPid, settleFailure, workerMetrics, workerReport, workerSample,
+  collectEngineWindow, engineOpeningError, enginePinError, enginePlan, engineRoute, startVisibleFrameSampler, windowError,
+  memoryPinError, memoryTarget, pathTimes, servingPid, settleFailure, workerMetrics, workerReport, workerSample,
 } from "./playback-perf-measure.mjs";
 import { electronBinPath } from "../lib/electron-bin.mjs";
 
@@ -1137,8 +1137,7 @@ async function runCell(leg, tracks, memory) {
     const screen = measureScreen(screenBefore, screenAfter, width, height);
     let engineStats = null;
     if (nativeOnly) {
-      const journal = await inspect();
-      const result = engineWindow(visibleCapture, journal, placed.layerIds, settled);
+      const result = await collectEngineWindow(page, inspect, visibleCapture, placed.layerIds, settled);
       Object.assign(routeProof, result.plan, { startScreen, endScreen: visibleCapture.endScreen });
       if (result.error) drift.push(result.error);
       if (drift.length) return { ...cellValidity(drift, null, screen), tracks, screen, routeProof, routePure: false };
@@ -1486,6 +1485,28 @@ function printTables(report) {
   }
 
   const engines = report.legs.filter((leg) => isEngine(leg.route));
+  const costs = engines.flatMap((leg) => leg.cells.filter((c) => c.engineStats?.copyPath)
+    .map((cell) => {
+      const { copyPath, timingUs } = cell.engineStats;
+      // Saved reports can predate the pipe probe.
+      const cost = copyPath.pathP50Ms === undefined ? { ...copyPath, ...pathTimes(copyPath.byStage, timingUs) } : copyPath;
+      return { leg, cell, cost };
+    }));
+  if (costs.length) {
+    const names = Object.keys(costs[0].cost.byStage);
+    console.log("\n### Copy path stages\n");
+    console.log("Stage times in ms (p50 / p95 / max). tickWait is slack. Send is part of main. Return overlaps conversion.\n");
+    console.log(`| leg | tracks | transport | MiB/picture | shown | not shown | path p50 ms | slack p50 ms | frame ms | ${names.join(" | ")} |`);
+    console.log("|" + "---|".repeat(9 + names.length));
+    for (const { leg, cell, cost } of costs) {
+      const times = names.map((name) => {
+        const s = cost.byStage[name];
+        return s ? [s.p50, s.p95, s.max].map((n) => f(n, 2)).join(" / ") : "";
+      });
+      console.log(`| ${leg.label} | ${cell.tracks} | ${cell.routeProof.transport} | ${f(cost.payloadMiB, 2)} | ${cost.shown} | ${cost.notShown} | ` +
+        `${f(cost.pathP50Ms, 2)} | ${f(cost.slackP50Ms, 2)} | ${f(cost.frameMs, 2)} | ${times.join(" | ")} |`);
+    }
+  }
   if (engines.length) {
     console.log("\n### weftcut-video-host resources\n");
     console.log("| leg | tracks | PID | samples | CPU mean % of one core | CPU max % of one core | resident mean MiB | resident max MiB | error |");

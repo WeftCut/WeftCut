@@ -253,10 +253,11 @@ test('sampled viewer lines include page lifetime and transport without logging p
 
 function planesPage() {
   const ids: string[] = []
-  const view = createViewer({
+  const page: ViewerPage = {
     ...device(), shared: false, texture: vi.fn(),
     send(message) { if (message.kind === 'picture') ids.push(message.picture.id) },
-  }, playbackLog({ line: vi.fn(), diagnostic: vi.fn(), failure: vi.fn() }))
+  }
+  const view = createViewer(page, playbackLog({ line: vi.fn(), diagnostic: vi.fn(), failure: vi.fn() }))
   function start() {
     const delivery = view.launch('planes')
     const grant = delivery.provider.acquire(plan, viewer.outputCount)
@@ -284,8 +285,26 @@ function planesPage() {
     }
     expect(ids).toHaveLength(limit)
   }
-  return { view, ids, limit, start, fill }
+  return { page, view, ids, limit, start, fill }
 }
+
+test('a queued publication without a journal row leaves the newer publication untouched', () => {
+  const { page, view, ids, limit, start, fill } = planesPage()
+  fill()
+  const worker = start()
+  const newer = { ...picture.publication, ticket: picture.publication.ticket + 1n }
+  const row = { publication: newer }
+  page.stage = row
+  const release = worker.publish()
+  expect(ids).toHaveLength(limit)
+  expect(row).toStrictEqual({ publication: newer })
+  view.acknowledge(ids[0])
+  expect(ids).toHaveLength(limit + 1)
+  view.acknowledge(ids.at(-1)!)
+  expect(release).toHaveBeenCalledOnce()
+  expect(row).toStrictEqual({ publication: newer })
+  worker.lease.release()
+})
 
 test.each(['ended', 'wrong set'])('a picture with an unavailable destination (%s) is returned without delivery', cause => {
   const { view, ids, start } = planesPage()

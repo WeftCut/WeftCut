@@ -18,6 +18,7 @@ import { clearTransformOverride, setTransformOverride } from '../transformOverri
 import { pageCondition, type Inputs } from './ownership'
 import { createPresentation, stores } from './presentation'
 import { createSelection } from './selection'
+import { createPageStages, type PageStages } from './stages'
 
 const limits = { firstMs: 50, stallMs: 10, lagUs: 100, lagWindowMs: 20 }
 const opening = { kind: 'open', root: 'root', view: '1', revision: '1', firstEpoch: '1', cadenceMs: 1,
@@ -30,7 +31,7 @@ beforeEach(() => {
   vi.spyOn(console, 'info').mockImplementation(() => {})
 })
 
-function fixture(initial: Open = opening) {
+function fixture(initial: Open = opening, stages?: PageStages) {
   let fail = false
   const canvases: { pixel: string, width: number, height: number }[] = []
   const draws: string[] = []
@@ -102,7 +103,7 @@ function fixture(initial: Open = opening) {
   } as unknown as Compositor
   const report = vi.fn((_scope: { view: string, revision: string }) => ({ sessions, suspended, pixel: rendered() }))
   const availability = vi.fn()
-  const screen = createPresentation(report, availability)
+  const screen = createPresentation(report, availability, stages)
   function clear() {
     queue.clear()
     screen.control({ kind: 'clear', reason: 'parked' })
@@ -145,10 +146,11 @@ function fixture(initial: Open = opening) {
       transport: 'planes', width, height }
     const close = vi.fn()
     closes.push(close)
+    stages?.arrive(picture)
     queue.arrive(picture, { id: picture.id, width, height, close } as unknown as ImageBitmap)
     return picture
   }
-  function tick(position: number, advance = 0, playing = true) {
+  function present(position: number, advance = 0, playing = true) {
     vi.advanceTimersByTime(advance)
     playhead = position
     const selected = queue.tick(BigInt(position))
@@ -156,6 +158,9 @@ function fixture(initial: Open = opening) {
       picture: selected.outcome === 'none' ? null : selected.entry.picture }
     screen.present(t, selected, performance.now())
     compositor.compositeFrame(position)
+  }
+  function tick(position: number, advance = 0, playing = true) {
+    present(position, advance, playing)
     submit()
     return screen.snapshot()!
   }
@@ -189,7 +194,7 @@ function fixture(initial: Open = opening) {
     expect(stage.children).toEqual([background, output, overlay])
   }
   edit()
-  return { original, tick, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
+  return { original, tick, present, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
     failRender() {
       renderFailed = true
       render.mockImplementationOnce(({ target }) => { frozen.set(target, 'failed'); throw Error('render') })
@@ -1168,6 +1173,45 @@ test('ordinary viewers install no render wrapper or submission fields', () => {
   expect(f.app.render).toBe(f.original)
   expect(f.tick(1)).not.toHaveProperty('submitted')
   expect(f.snapshot()).not.toHaveProperty('renderFailures')
+  f.dispose()
+})
+
+test('a Pixi render cannot stamp a lent picture that never reached engine submission', () => {
+  vi.stubEnv('VITE_WEFTCUT_E2E', '1')
+  const stages = createPageStages()
+  const f = fixture(opening, stages)
+  const picture = f.arrive(1)
+  f.present(1)
+  const row = stages.pending(picture)!
+  expect(row.updated).toBeDefined()
+  f.ready(false)
+  f.change({ crop: true })
+  f.clear()
+  f.submit()
+  expect(f.original).toHaveBeenCalledOnce()
+  expect(f.rendered()).toBe(picture.id)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', picture, submitted: null })
+  expect(row.rendering).toBeUndefined()
+  expect(row.rendered).toBeUndefined()
+  f.dispose()
+})
+
+test('a second tick selecting the same picture before submission keeps its first tick time', () => {
+  vi.stubEnv('VITE_WEFTCUT_E2E', '1')
+  const stages = createPageStages()
+  const f = fixture(opening, stages)
+  const picture = f.arrive(1)
+  f.advance(1)
+  const first = performance.timeOrigin + performance.now()
+  f.present(1)
+  expect(stages.pending(picture)?.tick).toBe(first)
+  f.present(2, 1)
+  expect(f.snapshot().tick).toMatchObject({ outcome: 'late', picture })
+  expect(f.original).not.toHaveBeenCalled()
+  f.submit()
+  const [row] = stages.snapshot().rows
+  expect(row!.rendered).toBeGreaterThan(first)
+  expect(row!.tick).toBe(first)
   f.dispose()
 })
 

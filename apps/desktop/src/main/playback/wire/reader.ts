@@ -1,5 +1,5 @@
 import { prefixSize, readHeader, readPrefix, WireError, type Prefix } from './codec'
-import type { Endpoint, From, Header, Limits } from './model'
+import type { Body, Endpoint, From, Header, Limits } from './model'
 
 const empty = Buffer.alloc(0)
 
@@ -28,6 +28,8 @@ type Part<K extends From<Endpoint>> =
 /** Feed one pipe synchronously. Only a checked prefix can allocate header scratch.
  * The consumer may decline pixels while still receiving the publication. */
 export class Reader<E extends Endpoint> {
+  declare onPictureRead?: (publication: Body<'Picture'>['publication'], ms: number) => void
+  declare private firstChunkMs: number
   private readonly prefix = Buffer.alloc(prefixSize)
   private part: Part<From<E>> = { type: 'prefix' }
   private offset = 0
@@ -41,6 +43,10 @@ export class Reader<E extends Endpoint> {
   push(chunk: Uint8Array): void {
     if (this.failure) return
     try {
+      // A chunk can finish one record and start another. Its arrival precedes
+      // both callbacks. Interior payload chunks need no clock read.
+      const arrival = this.onPictureRead && (this.part.type !== 'payload' || this.part.remaining < chunk.length)
+        ? performance.now() : undefined
       let i = 0
       while (i < chunk.length) {
         const part = this.part
@@ -50,9 +56,15 @@ export class Reader<E extends Endpoint> {
           if (part.target) part.target.set(chunk.subarray(i, i + n), part.target.length - Number(part.remaining))
           part.remaining -= BigInt(n)
           i += n
-          if (part.remaining === 0n) this.complete(part.header, part.target)
+          if (part.remaining === 0n) {
+            if (this.onPictureRead && part.target && 'publication' in part.header.body) {
+              this.onPictureRead(part.header.body.publication, performance.now() - this.firstChunkMs)
+            }
+            this.complete(part.header, part.target)
+          }
           continue
         }
+        if (arrival !== undefined && part.type === 'prefix' && this.offset === 0) this.firstChunkMs = arrival
         const dest = part.type === 'prefix' ? this.prefix : part.bytes
         const n = Math.min(dest.length - this.offset, chunk.length - i)
         dest.set(chunk.subarray(i, i + n), this.offset)

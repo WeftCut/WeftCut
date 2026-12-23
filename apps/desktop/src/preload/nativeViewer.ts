@@ -1,20 +1,27 @@
+/// <reference types="vite/client" />
 import type { contextBridge, ipcRenderer, SharedTextureImported } from 'electron'
 import {
-  viewerIpc, type BitmapDelivery, type ClockBridge, type Control, type Observation, type PictureIdentity,
-  type TextureTag, type ViewerMessage, type ViewerRelease,
+  pictureNow, pictureRing, viewerIpc, type BitmapDelivery, type ClockBridge, type Control, type Observation,
+  type PictureIdentity, type PreloadStage, type TextureTag, type ViewerMessage, type ViewerRelease,
 } from '../shared/nativeViewer'
 import type { SlotReader } from './slotReader'
 
 type Texture = Pick<SharedTextureImported, 'getVideoFrame' | 'release'>
-type Deliver = (picture: PictureIdentity, bitmap: ImageBitmap) => void | Promise<void>
+type Deliver = (picture: PictureIdentity, bitmap: ImageBitmap, stage?: PreloadStage) => void | Promise<void>
 
-export function createReceiver(acknowledge: (id: ViewerRelease) => void, deliver: Deliver) {
+export function createReceiver(acknowledge: (id: ViewerRelease) => void, deliver: Deliver,
+  stages?: ReturnType<typeof pictureRing<PreloadStage>>) {
   let through = 0n
   let closed = false
   const pending = new Set<() => void>()
   let tail = Promise.resolve()
 
   function receive(picture: PictureIdentity, source: Uint8Array | Texture) {
+    let stage: PreloadStage | undefined
+    if (stages) {
+      stage = { picture, received: pictureNow() }
+      stages.push(stage)
+    }
     let frame: VideoFrame | undefined
     function release() {
       if (!pending.delete(release)) return
@@ -37,17 +44,22 @@ export function createReceiver(acknowledge: (id: ViewerRelease) => void, deliver
       if (closed) return
       let bitmap: ImageBitmap
       try {
+        if (stage) stage.dequeued = pictureNow()
         const input = source instanceof Uint8Array
           ? new ImageData(new Uint8ClampedArray(source.buffer as ArrayBuffer, source.byteOffset, source.byteLength),
             picture.width, picture.height)
           : (frame = source.getVideoFrame())
+        if (stage) stage.converting = pictureNow()
         bitmap = await createImageBitmap(input, { colorSpaceConversion: 'none', premultiplyAlpha: 'premultiply' })
+        if (stage) stage.converted = pictureNow()
       } catch {
         return
       } finally { release() }
       if (closed) return bitmap.close()
-      try { await deliver(picture, bitmap) }
-      catch { bitmap.close() }
+      try {
+        if (stage) await deliver(picture, bitmap, stage)
+        else await deliver(picture, bitmap)
+      } catch { bitmap.close() }
     })
     return tail
   }
@@ -89,13 +101,15 @@ export function installViewer(
   let received: (() => void) | undefined
   let departing = false
   let current: Control = { kind: 'clear' }
-  const receiver = viewer ? createReceiver(id => ipc.send(viewerIpc.release, id), (picture, bitmap) => {
+  const stages = import.meta.env.VITE_WEFTCUT_E2E === '1' && viewer ? pictureRing<PreloadStage>() : undefined
+  const receiver = viewer ? createReceiver(id => ipc.send(viewerIpc.release, id), (picture, bitmap, stage) => {
     if (!port) return bitmap.close()
     // ImageBitmap cannot cross contextBridge. Transfer one at a time so a
     // stalled page cannot accumulate an unbounded queue of converted images.
+    if (stage) stage.posted = pictureNow()
     port.postMessage({ picture, bitmap } satisfies BitmapDelivery, [bitmap])
     return new Promise<void>(resolve => { received = resolve })
-  }) : undefined
+  }, stages) : undefined
   const observe = latest((sample: Observation) => ipc.invoke(viewerIpc.observe, sample))
   const api: ClockBridge = {
     connect(listener) {
@@ -113,6 +127,7 @@ export function installViewer(
   }
   if (viewer) {
     const send = latest((args: Parameters<NonNullable<ClockBridge['summary']>>) => ipc.invoke(viewerIpc.summary, ...args))
+    if (stages) api.preloadStages = () => stages.snapshot()
     api.availability = value => { if (!departing) ipc.send(viewerIpc.availability, value) }
     api.yielded = scope => { if (!departing) ipc.send(viewerIpc.yielded, scope) }
     api.summary = (...args) => { void send(args) }

@@ -1,12 +1,13 @@
 import { viewerIpc, type BitmapDelivery, type Control, type Opening, type PictureIdentity, type Summary, type Tick } from '../../../shared/nativeViewer'
 import { frameIndexRound } from '../../frames'
+import type { PageStages } from './stages'
 import { createSelection, type Selection } from './selection'
 
 function empty(): Summary {
   return { exact: 0, late: 0, hold: 0, none: 0, stale: 0, older: 0, space: 0, medianFrames: 0, maxFrames: 0 }
 }
 
-export function createViewer(report: (opening: Opening, summary: Summary) => void) {
+export function createViewer(report: (opening: Opening, summary: Summary) => void, stages?: PageStages) {
   let selection: ReturnType<typeof createSelection<ImageBitmap>> | undefined
   let last: Selection<ImageBitmap> = { outcome: 'none' }
   let tick: Tick | undefined
@@ -73,6 +74,7 @@ export function createViewer(report: (opening: Opening, summary: Summary) => voi
       tick = undefined
     },
     arrive(identity: PictureIdentity, bitmap: ImageBitmap) {
+      stages?.arrive(identity)
       if (selection) selection.arrive(identity, bitmap)
       else bitmap.close()
     },

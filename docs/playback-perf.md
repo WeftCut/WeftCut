@@ -340,6 +340,92 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   read at Playback Resolution
   ([ADR 0154](adr/0154-motif-frames-are-read-at-preview-scale-through-one-reader.md)).
 
+### Copy path stages
+
+An E2E Viewer cell reads main's playback journal and
+`__weftcutTest.nativeVideoStages()` after the window. The table compares
+planes and shared delivery. `engineStats.copyPath.byStage` gives sample
+count and nearest-rank p50, p95 and maximum in milliseconds. A blank
+column (`null` in JSON) has no complete interval. A measured zero counts.
+These diagnostics have no thresholds and do not affect the verdict.
+
+Readback uses `timingUs.copy` for pictures main received during the window.
+For the other stages the opening and closing screens' submitted delivery
+IDs bound the window, inclusive. Main numbers deliveries monotonically
+across launches. Join the serving worker, view, revision and session to
+its journal rows, then match the view, revision, epoch and ID that travel
+with each picture.
+Keep decimal IDs and epochs exact. This includes a picture already in
+flight at open if it falls between those IDs. It excludes later predictions
+even if main read them before close. A picture counts as shown once, when
+the engine-owned Pixi render first returns successfully. A superseded
+picture keeps every completed interval. These counts describe deliveries.
+The verdict still scores composition frames from sampled source times.
+
+The worker's [sink](../apps/desktop/native/host/src/worker/sink.rs) stamps
+`publishedUs` before enqueue. The desk uses a [clock](../apps/desktop/native/playback/src/clock.rs)
+whose origin is a private Rust `Instant` created with the engine. Neither
+launch nor the handshake shares that origin with main. An observation
+pairs main's send time with the worker's receipt time across an unknown
+one-way delay. Subtracting those readings cannot recover the offset.
+The table therefore leaves out enqueue and transport before the first
+chunk reaches main. It also leaves out validation between copy and
+publication, reported separately in `timingUs.publication`.
+
+`MiB/picture` (`payloadMiB`) counts the payload of one fixed-size output,
+excluding framing. Shared textures carry zero pixel bytes on this pipe.
+A saved report without the reader probe still supplies readback, with
+pipe time and payload size unavailable.
+
+| Stage | Interval |
+|---|---|
+| readback | Worker `Sink::copy` from start to completion, converted from microseconds. Includes straight-alpha conversion on planes or the slot write on shared delivery. |
+| pipe | Planes only. Entry to [Reader.push](../apps/desktop/src/main/playback/wire/reader.ts) for the chunk containing the first prefix byte through the final write into the loan. Includes framing, any intervening callbacks and waits between chunks. |
+| main | Main receives the complete worker publication through return from WebContents.send. Includes the document checks and any wait for an IPC place. |
+| send | Synchronous part of main spent in page.send, including structured cloning. |
+| transit | Send return to entry in the preload receiver. |
+| queue | Receipt to the start of input preparation. Previous conversions and the wait for a page port receipt can hold up this queue. |
+| imageData / getVideoFrame | Form the clamped view and ImageData on planes, or obtain the temporary VideoFrame on shared delivery. |
+| bitmap | Call createImageBitmap through resolution, including the continuation delay. |
+| release | Conversion completion to the port send, including sending the byte acknowledgement or closing the frame and releasing the import. |
+| handoff | Port postMessage to page arrival, before selection. |
+| tickWait | Page arrival to the start of the tick that picks the picture for display. Includes waiting for a predicted picture to become due. |
+| beforeDraw | Tick start through selection, ownership checks and any canvas setup to drawImage. |
+| canvas | The replacement drawImage into the reusable canvas. |
+| source | Pixi source update, or source construction on a new canvas. |
+| beforeRender | Source ready to low-priority render, including the rest of the tick. |
+| render | Synchronous app.render, including upload submission and overlays. GPU completion and scanout are outside this interval. |
+| return | Preload byte receipt to main accepting the matching acknowledgement, just before releasing the loan. Shared imports return independently. |
+
+Read `pathP50Ms` beside the composition interval `frameMs`. It adds the
+available stage medians once each, excluding `send` inside `main`,
+`return` overlapping conversion and the wait for the tick. Medians can
+come from different pictures, and successive pictures can overlap.
+`slackP50Ms` is the median `tickWait`. A small slack means the path used
+up the lead.
+
+Cross-process timestamps use `performance.timeOrigin + performance.now()`. The
+[web clock resolution](https://developer.mozilla.org/en-US/docs/Web/API/Performance/now#security_requirements)
+is nominally 0.1 ms without cross-origin isolation and 0.005 ms with it.
+Use the coarser endpoint and allow for process clock skew. A time below
+that resolution, including a small negative cross-process difference,
+is not evidence of cost or ordering.
+
+Only the E2E build with `viewer` or `copy` collects these times. Main
+extends the existing journal row. The renderer keeps separate bounded
+rings in preload and the page because their JavaScript worlds are isolated.
+Each retains the newest 4096 identities with a lifetime overwrite count
+(`overwritten` in JSON). Check for truncation on long runs. The page
+preallocates slots and indexes them by picture. Preload adds one record
+per delivery. The probes retain no pixel buffers, change no picture or
+receipt messages and do no logging. The reader uses main's local
+`performance.now()` once on entry to each chunk that starts in framing
+or extends past a payload, and once per completed loan. Chunks wholly
+inside the payload need no arrival reading. The remaining probes on a
+shown copy add three reads in main, five in preload and six on the page.
+The journal receipt and tick start reuse existing readings. Snapshots,
+joins, sorting and report formatting happen outside the window.
+
 ## Verdict
 
 Only a valid window gets a smoothness verdict. The page timestamps the

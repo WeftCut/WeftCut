@@ -3,6 +3,7 @@ import type { Body, From, Header, Intent } from './model'
 import { Reader } from './reader'
 
 export type Launch = Pick<Header<'HelloAck'>, 'worker'> & Pick<Body<'HelloAck'>, 'mode' | 'transport' | 'limits'>
+  & Pick<Reader<'worker'>, 'onPictureRead'>
 export type WorkerHeader = Header<From<'worker'>>
 export type End = 'bye' | 'boundary' | 'truncated'
 export interface Consumer {
@@ -73,6 +74,7 @@ export class Link {
         if (this.stopped) return false
       },
     })
+    if (launch.onPictureRead) this.reader.onPictureRead = launch.onPictureRead
   }
 
   get terminal() { return this.stopped }

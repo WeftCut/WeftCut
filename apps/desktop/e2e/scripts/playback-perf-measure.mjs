@@ -449,6 +449,66 @@ export function joinEnginePictures(samples, pictures, plan, layerIds) {
   return { samples: joined, error };
 }
 
+// Main assigns IDs across all launches and views. Recover worker and session
+// there, then check the identity carried through both structured clones.
+export function joinPictureStages(capture, pictures, stages, plan) {
+  const first = capture.startScreen.submitted, last = capture.endScreen.submitted;
+  const elapsed = (start, end) => start == null || end == null ? null : end - start;
+  const index = ({ rows }) => new Map(rows.map((row) => [row.picture.id, row]));
+  const preload = index(stages.preload), page = index(stages.page);
+  const records = [];
+  for (const { worker, scope, publication, id, payloadBytes, pipeMs, atMs, sending, sent, acknowledged } of pictures) {
+    if (!id || worker !== plan.worker || !sameScope(scope, plan.scope) ||
+        BigInt(id) < BigInt(first.id) || BigInt(id) > BigInt(last.id)) continue;
+    const { epoch } = publication;
+    if (BigInt(epoch) < BigInt(first.epoch) || BigInt(epoch) > BigInt(last.epoch)) continue;
+    const match = (row) => row && sameRevision(row.picture, scope) && row.picture.epoch === epoch ? row : {};
+    const { received, dequeued, converting, converted, posted } = match(preload.get(id));
+    const { arrived, tick, drawing, drawn, updated, rendering, rendered } = match(page.get(id));
+    const input = elapsed(dequeued, converting);
+    const planes = plan.transport === "planes";
+    records.push({ worker, scope, epoch, id, payloadBytes, shown: Number.isFinite(rendered), ms: {
+      pipe: pipeMs ?? null,
+      main: elapsed(atMs, sent), send: elapsed(sending, sent), transit: elapsed(sent, received),
+      queue: elapsed(received, dequeued), imageData: planes ? input : null, getVideoFrame: planes ? null : input,
+      bitmap: elapsed(converting, converted), release: elapsed(converted, posted), handoff: elapsed(posted, arrived),
+      tickWait: elapsed(arrived, tick), beforeDraw: elapsed(tick, drawing), canvas: elapsed(drawing, drawn), source: elapsed(drawn, updated),
+      beforeRender: elapsed(updated, rendering), render: elapsed(rendering, rendered), return: elapsed(received, acknowledged),
+    } });
+  }
+  return records;
+}
+
+export function pathTimes(stages, timingUs) {
+  const copy = timingUs?.copy;
+  const readback = copy?.p50 == null ? null : { count: timingUs.count,
+    p50: copy.p50 / 1000, p95: copy.p95 / 1000, max: copy.max / 1000 };
+  const byStage = { readback, pipe: null, ...stages };
+  let pathP50Ms = 0;
+  for (const [name, cost] of Object.entries(byStage)) {
+    if (cost && name !== "send" && name !== "return" && name !== "tickWait") pathP50Ms += cost.p50;
+  }
+  return { byStage, pathP50Ms, slackP50Ms: byStage.tickWait?.p50 ?? null };
+}
+
+export function copyPathStages(capture, journal, stages, plan, timingUs) {
+  if (!stages) return null;
+  const records = joinPictureStages(capture, journal.pictures, stages, plan);
+  if (!records.length) return null;
+  const shown = records.filter((r) => r.shown).length;
+  const byStage = {};
+  for (const name of Object.keys(records[0].ms)) {
+    const values = records.map((r) => r.ms[name]).filter(Number.isFinite);
+    byStage[name] = values.length ? { count: values.length, p50: percentile(values, 0.5),
+      p95: percentile(values, 0.95), max: Math.max(...values) } : null;
+  }
+  const overwritten = { main: journal.overwritten, preload: stages.preload.overwritten, page: stages.page.overwritten };
+  // The serving output set fixes the payload size for the whole cell.
+  const payloadMiB = records[0].payloadBytes / 1024 ** 2;
+  return { shown, notShown: records.length - shown, payloadMiB, frameMs: 1000 / capture.fps,
+    ...pathTimes(byStage, timingUs), overwritten };
+}
+
 export function engineCounters(before, after) {
   if (!before || !after) return null;
   const delta = (a, b, key) => Number(BigInt(b[key]) - BigInt(a[key]));
@@ -494,6 +554,18 @@ export function engineWindow(capture, journal, layerIds, settled) {
       publication: interval("copyCompletedUs", "publishedUs") },
   };
   return { plan, stats, ...joinEnginePictures(capture.samples, journal.pictures, plan, layerIds) };
+}
+
+// Snapshot both processes after pause so the stall and CPU probes cannot
+// charge playback for serializing a window of timestamps.
+export async function collectEngineWindow(page, inspect, capture, layerIds, settled) {
+  const journal = await inspect();
+  const result = engineWindow(capture, journal, layerIds, settled);
+  if (!result.error) {
+    const stages = await page.evaluate(() => window.__weftcutTest.nativeVideoStages?.());
+    result.stats.copyPath = copyPathStages(capture, journal, stages, result.plan, result.stats.timingUs);
+  }
+  return result;
 }
 
 // Both callbacks run in the page so the window and its samples share one clock.
@@ -548,7 +620,7 @@ export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
     const endPerf = hook.compositorPerfSnapshot();
     const post = nativeOnly ? [] : pre.map(probe);
     return { samples, startMs, endMs, startRes, endRes, endPerf, post, routeDrift: [...drift],
-      ...(nativeOnly && { startScreen, endScreen: hook.nativeVideoScreen(), timeOrigin: performance.timeOrigin, lagFrames }) };
+      ...(nativeOnly && { fps, startScreen, endScreen: hook.nativeVideoScreen(), timeOrigin: performance.timeOrigin, lagFrames }) };
   };
   handle = requestAnimationFrame(sample);
   return { startRes, startPerf, startScreen };

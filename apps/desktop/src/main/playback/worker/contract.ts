@@ -1,7 +1,7 @@
 import type { Readable, Writable } from 'node:stream'
-import type { Body, Message, Scope, WireError } from '../wire'
+import type { Body, Launch as WireLaunch, Message, Scope, WireError } from '../wire'
 
-export interface Launch {
+export interface Launch extends Pick<WireLaunch, 'onPictureRead'> {
   worker: bigint
   mode: Body<'HelloAck'>['mode']
   transport: Body<'Stage'>['transport']
