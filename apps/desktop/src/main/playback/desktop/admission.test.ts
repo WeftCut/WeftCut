@@ -1,4 +1,8 @@
 import { expect, test, vi } from 'vitest'
+import { MIB } from '../../../shared/performance-settings'
+import {
+  DEFAULT_RESOURCE_POLICY, hydrateResourceAllocation, resolveResourcePolicy, resourceAllocation, resourceManagementEnabled,
+} from '../../../shared/resource-policy'
 import { accepted, setup } from '../governor/testing/budgets'
 import { capacity, next, plan, scope } from '../worker/testing/scripted'
 import { admission } from './admission'
@@ -23,6 +27,36 @@ function fixture() {
   }
   return { host, notify, limits, buffers, deny, release }
 }
+
+test('each plan follows processing effort with a two-owner floor and unchanged decoder limits and charges', ({ onTestFinished }) => {
+  const initial = resourceAllocation()
+  const managed = resourceManagementEnabled()
+  onTestFinished(() => {
+    hydrateResourceAllocation(initial)
+    if (!managed) hydrateResourceAllocation()
+  })
+  const { options, snapshot } = setup()
+  const host = admission(options, plan.transport, vi.fn())
+  const slots = Array.from({ length: 5 }, (_, slot) => ({ ...plan.slots[0], slot }))
+  // Whole MiB keep a per-owner charge visible after ledger rounding.
+  const quote = { ...plan, slots, readbackBytes: BigInt(MIB) }
+  const before = snapshot()
+  let charges: ReturnType<typeof snapshot> | undefined
+  for (const processing of ['low', 'high', 'balanced'] as const) {
+    const allocation = resolveResourcePolicy({ ...DEFAULT_RESOURCE_POLICY, processing }, undefined, 8)
+    hydrateResourceAllocation(allocation)
+    const grant = accepted(host.plan(quote, new Map()))
+    expect(grant).toMatchObject({
+      decoderThreads: Math.max(2, allocation.task_threads), maxActiveDecoders: slots.length, allowSpare: false,
+    })
+    charges ??= snapshot()
+    expect(snapshot()).toEqual(charges)
+    grant.fixed.release()
+    grant.outputs.lease.release()
+    expect(snapshot()).toEqual(before)
+  }
+  host.unsubscribe()
+})
 
 test('an early release wakes the denied plan once and cannot wake its denied retry', async () => {
   const { host, notify, deny, release } = fixture()

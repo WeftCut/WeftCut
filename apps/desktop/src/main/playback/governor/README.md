@@ -42,7 +42,7 @@ Pass one `GovernorOptions` object.
 
 | Policy field | Meaning and range |
 | --- | --- |
-| `decoderThreads` | Positive safe integer maximum for foreground decoder owner threads. Independent of FFmpeg's per-decoder launch setting. |
+| `decoderThreads` | Positive safe integer maximum for foreground decoder owner threads. For each plan, [desktop policy](../desktop/policy.ts) defaults to `max(2, resourceAllocation().task_threads)`. FFmpeg's per-decoder launch setting is independent. |
 | `maxActiveDecoders` | Positive safe integer maximum for foreground decoders, including inactive bindings. |
 | `allowSpare` | Boolean. Allow one extra owner thread and a separate spare loan only when the quote permits preparation. Turning this off also refuses new spare questions. |
 | `outputCount` | Integer from 1 through 65535 for viewers. Exactly 1 for inspection. |

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PERFORMANCE_DEFAULTS } from '../../../shared/performance-settings'
 import { viewerIpc } from '../../../shared/nativeViewer'
 import { app } from 'electron'
-import { beforeEach, expect, test, vi } from 'vitest'
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { hardwareEnvironment, loadInspection } from '../../desktopEnvironment'
 import type { Host } from '../worker'
 import { startWorker } from '../worker/process'
@@ -874,7 +874,8 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
     vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
     vi.stubEnv('WEFTCUT_NATIVE_VIDEO', mode)
     vi.stubEnv('WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', override ? '4' : undefined)
-    vi.stubEnv('WEFTCUT_E2E_VIDEO_DECODER_THREADS', override ? '3' : undefined)
+    const requested = override ? 3 : undefined
+    vi.stubEnv('WEFTCUT_E2E_VIDEO_DECODER_THREADS', requested?.toString())
     vi.resetModules()
     vi.doUnmock('./electron')
     const { editor, worker, host } = await windowsEditor(mode)
@@ -889,12 +890,21 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
     expect(events()).toContainEqual(expect.objectContaining({
       kind: 'spawned', worker: String(host.launch.worker), softwareThreads: Number(software),
     }))
-    for (const [index, count] of [5, 1, 0].entries()) {
+    const { DEFAULT_RESOURCE_POLICY, hydrateResourceAllocation, resolveResourcePolicy, resourceAllocation } =
+      await import('../../../shared/resource-policy')
+    const initial = resourceAllocation()
+    onTestFinished(() => {
+      hydrateResourceAllocation(initial)
+      hydrateResourceAllocation()
+    })
+    let session = 0n
+    function checkGrant(count: number, allocation: typeof initial) {
       const slots = Array.from({ length: count }, (_, slot) => ({ ...plan.slots[0], slot }))
-      const scope = { ...worker.scope(), session: BigInt(index + 1) }
+      const scope = { ...worker.scope(), session: ++session }
       const quote = { ...plan, scope, slots, transport: host.launch.transport, requireHardware: worker.last.requireHardware }
       const grant = accepted(host.governor.plan(quote, new Map()))
-      expect(grant.decoderThreads).toBe(Math.min(count, override ? 3 : 2))
+      const ceiling = requested ?? Math.max(2, allocation.task_threads)
+      expect(grant.decoderThreads).toBe(Math.min(count, ceiling))
       worker.send({ kind: 'Planned', body: quote })
       expect(events().at(-1)).toMatchObject({
         kind: 'Planned', worker: String(host.launch.worker), scope: { session: String(scope.session) },
@@ -903,6 +913,11 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
       grant.fixed.release()
       grant.outputs.lease.release()
     }
+    const larger = resolveResourcePolicy(DEFAULT_RESOURCE_POLICY, undefined, 24)
+    const many = larger.task_threads + 1
+    checkGrant(many, initial)
+    hydrateResourceAllocation(larger)
+    for (const count of [many, 1, 0]) checkGrant(count, larger)
     // The journal's wrapper stays transparent: a retained credit still reaches the governor.
     const slots = [plan.slots[0]]
     const [loan] = accepted(host.governor.capacity({ ...capacity, slots }))

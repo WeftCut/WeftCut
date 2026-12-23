@@ -1,6 +1,7 @@
 import { posix, win32 } from 'node:path'
 import { probeDefaults } from '../../decodeProbeProcess'
 import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
+import { resourceAllocation } from '../../../shared/resource-policy'
 
 const e2eViewer = process.env.WEFTCUT_E2E_BUILD === '1'
   && (process.env.WEFTCUT_NATIVE_VIDEO === 'viewer' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy')
@@ -18,10 +19,12 @@ export function threadCount(name: string, raw: string, max: number) {
   return Number(raw)
 }
 
-function threads({ variable, max }: { variable: string, max: number }, fallback: number) {
+function threadOverride({ variable, max }: { variable: string, max: number }) {
   const raw = e2eViewer ? process.env[variable] : undefined
-  return raw === undefined ? fallback : threadCount(variable, raw, max)
+  return raw === undefined ? undefined : threadCount(variable, raw, max)
 }
+
+const decoderOverride = threadOverride(threadLimits.decoderThreads)
 
 export const inspection = {
   // D3D11VA needs a shared parent on Windows. Other systems use planes,
@@ -35,7 +38,7 @@ export const inspection = {
     // three control records. Keep one progress write and one pending at 10 Hz.
     lifecycle: 128, progress: 2, progressUs: 100_000n,
     // Allow several GPU waits to drain. Limit CPU competition with Pixi.
-    retirementMs: 30_000n, softwareThreads: threads(threadLimits.softwareThreads, 1),
+    retirementMs: 30_000n, softwareThreads: threadOverride(threadLimits.softwareThreads) ?? 1,
     // Match engine cursor::SeekPolicy::default and desktop GOP learning.
     seekSeedUs: 1_000_000n, seekMinUs: 250_000n, seekMaxUs: 3_000_000n, seekHistoryWeight: 3,
   },
@@ -57,9 +60,11 @@ export const inspection = {
     gpuTimeoutMs: 10_000n, // Bound a stalled readback even on software adapters.
   },
   governor: {
-    // Two foreground owners allow overlap at cuts. The engine ceiling
-    // leaves the live session limit (including zero) to shared textures.
-    decoderThreads: threads(threadLimits.decoderThreads, 2),
+    // Processing effort can change between plans. Two owners allow overlap at cuts.
+    get decoderThreads() {
+      return decoderOverride ?? Math.max(2, resourceAllocation().task_threads)
+    },
+    // Leave the live session limit (including zero) to shared textures.
     maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
     allowSpare: false, outputCount: 1, // Synchronous inspection destination.
     storage: { planes: 'copy', 'shared-d3d11': 'shared' },
