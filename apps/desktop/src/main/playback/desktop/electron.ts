@@ -11,10 +11,11 @@ import { gpuBufferBudget } from '../../gpuBufferBudget'
 import { killDecodeProbe, spawnDecodeProbe } from '../../macDecodeProbe'
 import { previewGpuBudget } from '../../previewGpuBudget'
 import { reserveResources, resourceSnapshot } from '../../resources'
+import { startWorker } from '../worker'
 import { createPlayback, type Desktop } from '.'
 import { inspectionResolver, type Hardware } from './hardware'
 import { json } from './log'
-import { inspection, installation } from './policy'
+import { inspection, installation, viewer } from './policy'
 
 type Inputs = Pick<Desktop, 'files' | 'project'> & { read?(): Promise<unknown> } & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
 
@@ -39,7 +40,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   }
   const args = [page ? viewerIpc.argument : viewerIpc.clockArgument]
   const processHooks = { guard: inputs.guard, release: inputs.release }
-  const test: Pick<Desktop, 'documentEvent' | 'workerEvent' | 'epochBase'> = {}
+  const test: Pick<Desktop, 'start' | 'documentEvent' | 'workerEvent' | 'capacityDenied' | 'epochBase'> = {}
   let request: ((session: string) => void) | undefined
   let yielded: ((scope: unknown) => void) | undefined
   if (process.env.WEFTCUT_E2E_BUILD === '1') {
@@ -48,9 +49,20 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       // producer, both delivery paths and the test bridge on every seek.
       test.epochBase = 1n << 63n
     }
+    // Keep playback evidence separate so polling the ordinary journal never
+    // serializes a window of pictures. Leave room beyond 20 s at 120 Hz.
+    const playback = page && {
+      leadFrames: viewer.policy.leadFrames, pictureLimit: 4096,
+      events: [] as unknown[], pictures: [] as unknown[], progress: [] as unknown[],
+    }
+    function append(rows: unknown[], row: object, limit: number = inspection.history) {
+      rows.push({ ...row, atMs: performance.timeOrigin + performance.now() })
+      if (rows.length > limit) rows.shift()
+    }
     const events: unknown[] = []
     const pids: number[] = []
-    function record(event: unknown) {
+    function record(event: { kind: string } & Record<string, unknown>) {
+      if (playback && event.kind !== 'Picture') append(playback.events, event)
       events.push(event)
       if (events.length > inspection.history) events.shift()
     }
@@ -60,20 +72,48 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       else if (event.kind !== 'Settled') record(event)
     }
     test.workerEvent = (worker, event) => {
-      if (event.kind === 'Planned') record({ kind: event.kind, scope: event.body.scope,
-        lanes: event.body.clips.map(c => c.decodePath.lane) })
-      if (event.kind === 'Settled') record({ kind: event.kind, worker, exit: event.archive.exit })
-      if (event.kind === 'Failure') record(event)
+      const { kind } = event
+      if (kind === 'Planned') {
+        const { scope, clips, transport } = event.body
+        record({ kind, scope, lanes: clips.map(c => c.decodePath.lane),
+          worker, transport, clips: clips.map(({ clipIndex, layerId, decodePath }) =>
+            ({ clipIndex, layerId, lane: decodePath.lane })) })
+      }
+      if (kind === 'Settled') record({ kind, worker, exit: event.archive.exit })
+      if (kind === 'Failure') record({ ...event, worker })
+      if (!playback) return
+      if (kind === 'Picture') {
+        const { scope, publication, selections, timing } = event.body
+        append(playback.pictures, { worker, scope, publication, selections, timing }, playback.pictureLimit)
+      }
+      if (kind === 'Progress') {
+        const { scope, counters } = event.body
+        append(playback.progress, { worker, scope, counters })
+      }
+      if (kind === 'Ended' || kind === 'Refused' || kind === 'Invalid') {
+        append(playback.events, { kind, worker, scope: event.body.scope,
+          planDenial: 'planDenial' in event ? event.planDenial : undefined,
+          reason: kind === 'Invalid' ? event.body.error : event.body.reason })
+      }
+      if (kind === 'Exit') append(playback.events, { kind, worker, exit: event.exit })
     }
     processHooks.guard = pid => { pids.push(pid); return inputs.guard(pid) }
+    // A retiring launch can overlap its replacement. Guard order cannot identify a worker.
+    if (playback) test.start = host => startWorker({ ...host, guard(pid) {
+      append(playback.events, { kind: 'spawned', worker: host.launch.worker, pid })
+      return host.guard!(pid)
+    } })
     let lastRequest: { session: string, sequence: number } | undefined
     request = session => { lastRequest = { session, sequence: (lastRequest?.sequence ?? 0) + 1 } }
     function budgets() {
       const { holders, reserved_mib: reservedMiB } = resourceSnapshot()
       return { preview: previewGpuBudget.snapshot(), buffers: gpuBufferBudget.snapshot(), reservedMiB, holders }
     }
+    if (playback) test.capacityDenied = (worker, scope, denial) =>
+      append(playback.events, { kind: 'capacityDenied', worker, scope, denial, ...budgets() })
     yielded = scope => record({ kind: 'yielded', scope, ...budgets() })
-    Object.assign(app, { nativeVideoInspection: () => json({ events, pids, lastRequest, ...budgets() }) })
+    Object.assign(app, { nativeVideoInspection: (section?: string) =>
+      json(playback && section === 'playback' ? playback : { events, pids, lastRequest, ...budgets() }) })
   }
 
   function probeFailure(reason: string) {

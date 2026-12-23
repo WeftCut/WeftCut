@@ -58,14 +58,14 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     })
     function tick(playing = false) {
       clock.request(playing)
-      clock.tick({ target: p.root_id, positionUs: position, rawUs: position, playing,
+      return clock.tick({ target: p.root_id, positionUs: position, rawUs: position, playing,
         nowMs: performance.now() })
     }
     let probe: 'answer' | 'late' | 'never' = 'answer'
     let late: (() => void) | undefined
     let probing = false
     let wake: (() => void) | undefined
-    type Loan = { calls: number, epoch: string, id?: string, view?: Uint8Array, copy?: Uint8Array }
+    type Loan = { calls: number, epoch: string, audibleUs?: bigint, id?: string, view?: Uint8Array, copy?: Uint8Array }
     const readers: Loan[] = []
     const loans: Loan[] = []
     const expiry = deliver && seed === seeds[0]
@@ -136,7 +136,8 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
         if (event.kind === 'Parked') parked.push(String(event.body.scope.revision))
         if (event.kind === 'Planned') plannedWidth = event.body.width
         if (event.kind === 'Picture') {
-          const loan = { calls: 0, view: event.bytes, epoch: String(event.body.publication.epoch) }
+          const loan = { calls: 0, view: event.bytes, epoch: String(event.body.publication.epoch),
+            audibleUs: event.body.observation?.audibleUs }
           loans.push(loan)
           const release = event.release
           event.release = () => { loan.calls++; release() }
@@ -315,15 +316,15 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       while (readers.length) ack(0)
       automatic = true
       position = 0
-      tick(true)
+      // Prediction can expire before the first playing picture reaches main.
+      const playing = tick(true)!
       const sent = reads
       await until(() => expired)
       expect(reads).toBe(sent)
-      const before = loans.at(-1)!
       position = 1_500_000
       tick(true)
-      await until(() => loans.at(-1) !== before)
-      expect(loans.at(-1)!.epoch).toBe(before.epoch)
+      await until(() => loans.at(-1)?.audibleUs === BigInt(position))
+      expect(loans.at(-1)!.epoch).toBe(playing.epoch)
       await until(() => resumed)
     }
     if (pick(2)) edit()

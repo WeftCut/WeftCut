@@ -4,12 +4,12 @@ import { app } from 'electron'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { hardwareEnvironment, loadInspection } from '../../desktopEnvironment'
 import type { Host } from '../worker'
-import { capacity, ended, picture, plan, ready } from '../worker/testing/scripted'
+import { capacity, ended, invalid, picture, plan, progress, ready, refused } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { setup, accepted } from '../governor/testing/budgets'
 import { Script, timeline } from '../document/testing/fixture'
 import { device } from './testing/device'
-import { viewer } from './policy'
+import { inspection, viewer } from './policy'
 
 function ipc() {
   const events = new EventEmitter()
@@ -237,10 +237,10 @@ test('the viewer uses the application pool interface and its adapter identity', 
   host.quit()
 })
 
-async function windowsEditor(mode: 'viewer' | 'copy') {
+async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn()) {
   const module = (await loadInspection(false, mode))!
   const desktop = await import('.')
-  const { options } = setup()
+  const { options, settings, limits } = setup()
   const create = desktop.createPlayback
   vi.spyOn(desktop, 'createPlayback').mockImplementation(inputs => create({
     ...inputs, budgets: options,
@@ -254,14 +254,14 @@ async function windowsEditor(mode: 'viewer' | 'copy') {
   try {
     module.startInspection({
       ...device(), project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
-      guard: vi.fn(), release: vi.fn(),
+      guard, release: vi.fn(),
       environment: hardwareEnvironment(['d3d11va'], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
     }).watch(editor as unknown as Electron.WebContents)
   } finally { vi.unstubAllGlobals() }
   editor.emit('did-finish-load')
   await vi.advanceTimersByTimeAsync(0)
   const [host, worker] = spies.spawn.mock.calls[0] as [Host, ScriptedWorker]
-  return { editor, frame, host, worker }
+  return { editor, frame, host, worker, settings, limits }
 }
 
 test('only the watched editor main frame can report a yield', async () => {
@@ -388,5 +388,175 @@ test('only the watched main frame can park and the journal samples each transiti
   editor.emit('did-finish-load')
   await vi.advanceTimersByTimeAsync(0)
   expect(spies.spawn).toHaveBeenCalledTimes(2)
+  editor.emit('destroyed')
+})
+
+test('the playback journal snapshots each decoder capacity denial at answer time and skips grants', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const { editor, host, worker, settings, limits } = await windowsEditor('copy')
+  const snapshot = vi.spyOn(await import('../../resources'), 'resourceSnapshot')
+  const ledger = (mib: number) => ({
+    active: 1, waiting: 0, reserved_mib: mib, cpu_threads: 0, holders: [{ kind: 'proxy', mib, threads: 1 }],
+  })
+  const preview = (await import('../../previewGpuBudget')).previewGpuBudget.snapshot()
+  const buffers = (await import('../../gpuBufferBudget')).gpuBufferBudget.snapshot()
+  const question = { ...capacity, scope: worker.scope(), slots: [capacity.slots[0]] }
+  snapshot.mockReturnValue(ledger(3))
+  settings.preview_gpu_sessions = 1
+  const [lease] = accepted(host.governor.capacity(question))
+  expect(snapshot).not.toHaveBeenCalled()
+  const first = performance.timeOrigin + performance.now()
+  const sessions = host.governor.capacity(question)
+  expect(sessions).toMatchObject({ reason: 'sessions', detail: expect.stringContaining('asked=1 held=1 limit=1') })
+  lease.release()
+  editor.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  editor.emit('did-finish-load')
+  await vi.advanceTimersByTimeAsync(1)
+  const [next, replacement] = spies.spawn.mock.calls[1] as [Host, ScriptedWorker]
+  snapshot.mockReturnValue(ledger(7))
+  limits.memory = 0
+  const second = performance.timeOrigin + performance.now()
+  const resource = next.governor.capacity({ ...question, scope: replacement.scope() })
+  expect(resource).toMatchObject({ reason: 'resource', detail: expect.stringContaining('limit=0') })
+  snapshot.mockReturnValue(ledger(9))
+  const inspect = (app as typeof app & { nativeVideoInspection(section?: string): string }).nativeVideoInspection
+  const rows = (section?: string) => JSON.parse(inspect(section)).events.filter((e: { kind: string }) => e.kind === 'capacityDenied')
+  const wire = (scope: ReturnType<ScriptedWorker['scope']>) => ({
+    view: String(scope.view), revision: String(scope.revision), session: String(scope.session),
+  })
+  expect(rows('playback')).toEqual([
+    { kind: 'capacityDenied', atMs: first, worker: String(host.launch.worker), scope: wire(question.scope),
+      denial: sessions, preview, buffers, reservedMiB: 3, holders: ledger(3).holders },
+    { kind: 'capacityDenied', atMs: second, worker: String(next.launch.worker), scope: wire(replacement.scope()),
+      denial: resource, preview, buffers, reservedMiB: 7, holders: ledger(7).holders },
+  ])
+  expect(rows()).toEqual([])
+  editor.emit('destroyed')
+})
+
+test.each([['1', '1'], ['0', 'viewer']] as const)('build %s mode %s takes no capacity journal snapshot', async (build, mode) => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', build)
+  const { editor, host, settings } = await windowsEditor(mode)
+  const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
+  expect(desktop.capacityDenied).toBeUndefined()
+  const snapshot = vi.spyOn(await import('../../resources'), 'resourceSnapshot')
+  settings.preview_gpu_sessions = 0
+  expect(host.governor.capacity(capacity)).toMatchObject({ reason: 'sessions' })
+  expect(snapshot).not.toHaveBeenCalled()
+  editor.emit('destroyed')
+})
+
+test('the playback journal identifies each guarded PID even when launches spawn in reverse order', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const guard = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  const { editor, host } = await windowsEditor('copy', guard)
+  editor.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+  editor.emit('did-finish-load')
+  await vi.advanceTimersByTimeAsync(0)
+  const next = spies.spawn.mock.calls[1][0] as Host
+  expect(next.guard!(41)).toBe(false)
+  expect(host.guard!(73)).toBe(true)
+  expect(guard.mock.calls).toEqual([[41], [73]])
+  const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+  expect(JSON.parse(inspect('playback')).events).toEqual(expect.arrayContaining([
+    { kind: 'spawned', worker: String(next.launch.worker), pid: 41, atMs: expect.any(Number) },
+    { kind: 'spawned', worker: String(host.launch.worker), pid: 73, atMs: expect.any(Number) },
+  ]))
+  editor.emit('destroyed')
+})
+
+test('viewer evidence retains a whole window independently of the short journal and never retains pixels', async () => {
+  vi.spyOn(await import('../../resources'), 'resourceSnapshot').mockReturnValue({
+    active: 0, waiting: 0, reserved_mib: 0, cpu_threads: 0, holders: [],
+  })
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const { editor, worker, host } = await windowsEditor('copy')
+  const inspect = (section?: string) => JSON.parse((app as typeof app & {
+    nativeVideoInspection(section?: string): string
+  }).nativeVideoInspection(section))
+  const scope = worker.scope()
+  vi.advanceTimersByTime(1)
+  worker.send({ kind: 'Planned', body: { ...plan, scope } })
+  worker.serve()
+  const { pictureLimit } = inspect('playback')
+  expect(pictureLimit).toBeGreaterThanOrEqual(20 * 120)
+  const atMs = performance.timeOrigin + performance.now()
+  for (let i = 0; i <= pictureLimit; i++) {
+    worker.send({ kind: 'Picture', bytes: new Uint8Array(8), release() {},
+      body: { ...picture, scope, publication: { ...picture.publication, ticket: BigInt(i) } } })
+  }
+  for (let i = 0; i <= inspection.history; i++) {
+    worker.send({ kind: 'Progress', body: { ...progress, scope, counters: { ...progress.counters, published: BigInt(i) } } })
+  }
+  worker.send({ kind: 'Ended', body: { ...ended, scope, reason: 'shutdown' } })
+  worker.send({ kind: 'Failure', reason: { kind: 'boundary' } })
+  worker.send({ kind: 'Invalid', body: { ...invalid, scope } })
+  const planDenial = { reason: 'area', detail: 'Coded area asked=4 held=2 limit=5' } as const
+  worker.send({ kind: 'Refused', body: { ...refused, scope }, planDenial })
+  worker.send({ kind: 'Exit', exit: { kind: 'runtime', code: 1 } })
+  const data = inspect('playback')
+  const wire = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === 'bigint' ? String(v) : v))
+  const id = String(host.launch.worker)
+  expect(data.leadFrames).toBe(worker.last.policy.leadFrames)
+  expect(data.events).toContainEqual({ kind: 'Planned', atMs, worker: id, scope: wire(scope), transport: plan.transport,
+    lanes: plan.clips.map(c => c.decodePath.lane),
+    clips: plan.clips.map(c => ({ clipIndex: c.clipIndex, layerId: c.layerId, lane: c.decodePath.lane })) })
+  expect(data.events).toContainEqual({ kind: 'Ended', atMs, worker: id, scope: wire(scope), reason: 'shutdown' })
+  expect(data.events).toContainEqual({ kind: 'Failure', atMs, worker: id, reason: { kind: 'boundary' } })
+  expect(data.events).toContainEqual({ kind: 'Invalid', atMs, worker: id, scope: wire(scope), reason: wire(invalid.error) })
+  expect(data.events).toContainEqual({ kind: 'Refused', atMs, worker: id, scope: wire(scope), reason: wire(refused.reason), planDenial })
+  expect(data.events).toContainEqual({ kind: 'Exit', atMs, worker: id, exit: { kind: 'runtime', code: 1 } })
+  expect(data.events).toContainEqual(expect.objectContaining({ kind: 'serving', scope: wire(scope) }))
+  expect(data.pictures).toHaveLength(pictureLimit)
+  expect(data.pictures[0]).toEqual(wire({ atMs, worker: id, scope, publication: { ...picture.publication, ticket: 1n },
+    selections: picture.selections, timing: picture.timing }))
+  expect(data.progress).toHaveLength(inspection.history)
+  expect(data.progress[0]).toEqual(wire({ atMs, worker: id, scope, counters: { ...progress.counters, published: 1n } }))
+  expect(inspect()).not.toHaveProperty('pictures')
+  expect(inspect().events).toHaveLength(inspection.history)
+  editor.emit('destroyed')
+})
+
+test('only E2E viewers collect playback evidence', async () => {
+  vi.spyOn(await import('../../resources'), 'resourceSnapshot').mockReturnValue({
+    active: 0, waiting: 0, reserved_mib: 0, cpu_threads: 0, holders: [],
+  })
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '0')
+  const target = app as typeof app & { nativeVideoInspection?: (section: string) => string }
+  delete target.nativeVideoInspection
+  const guard = vi.fn()
+  const { editor, host } = await windowsEditor('viewer', guard)
+  expect(host.guard).toBe(guard)
+  expect(target.nativeVideoInspection).toBeUndefined()
+  expect(host.launch.mode).toBe('viewer')
+  editor.emit('destroyed')
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const module = (await loadInspection(false, '1'))!
+  const project = new Script(timeline().p)
+  const inspectionHost = module.startInspection({
+    gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
+    guard: vi.fn(), release: vi.fn(),
+    environment: hardwareEnvironment([], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
+  })
+  inspectionHost.editorLoaded()
+  await vi.advanceTimersByTimeAsync(0)
+  const ordinary = spies.spawn.mock.calls[1][0] as Host
+  expect(() => ordinary.guard!(19)).not.toThrow()
+  const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+  expect(JSON.parse(inspect('playback'))).not.toHaveProperty('pictures')
+  expect(JSON.parse(inspect('playback')).pids).toEqual([19])
+  inspectionHost.quit()
+})
+
+test('the journal reports the effective viewer lead staged under the E2E override', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  vi.stubEnv('WEFTCUT_NATIVE_VIDEO', 'copy')
+  vi.stubEnv('WEFTCUT_E2E_VIDEO_LEAD', '0')
+  vi.resetModules()
+  vi.doUnmock('./electron')
+  const { editor, worker } = await windowsEditor('copy')
+  const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+  expect(worker.last.policy.leadFrames).toBe(0)
+  expect(JSON.parse(inspect('playback')).leadFrames).toBe(worker.last.policy.leadFrames)
   editor.emit('destroyed')
 })

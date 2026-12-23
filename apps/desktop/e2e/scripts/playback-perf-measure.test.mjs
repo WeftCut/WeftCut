@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { runInNewContext } from "node:vm";
 import { PNG } from "pngjs";
+import { RESOURCE_MEMORY_RANGE } from "../../src/shared/resource-policy.ts";
 
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode,
-  startVisibleFrameSampler, windowError, routeUnsettled,
+  startVisibleFrameSampler, windowError, routeUnsettled, workerSample, workerMetrics, workerReport,
+  settleFailure, servingPid, memoryPinError, memoryTarget,
+  engineOpeningError, enginePinError, enginePlan, engineRoute, engineUnavailable, engineWindow, engineCounters, engineDrift,
 } from "./playback-perf-measure.mjs";
 
 const compositionRate = { num: 30, den: 1 };
@@ -190,11 +193,15 @@ test("a layer promoted back after a budget refusal is on route, another failure 
 
 test("the route is judged only after swaps end and every hardware reader holds a session", () => {
   const two = [clip, { ...clip, layerId: "b" }];
-  assert.equal(routeUnsettled(two, 2, hw), null);
-  assert.match(routeUnsettled(two, 1, hw), /2 layers read native-gpu.*holds 1/);
-  assert.match(routeUnsettled([clip, { ...clip, layerId: "b", swapTargetKey: "ffmpeg:original:new" }], 2, hw), /b is still swapping/);
+  const shared = { ...hw, hwLane: "d3d11va" };
+  assert.equal(routeUnsettled(two, 2, shared), null);
+  assert.match(routeUnsettled(two, 1, shared), /2 layers read native-gpu.*holds 1/);
+  assert.match(routeUnsettled([clip, { ...clip, layerId: "b", swapTargetKey: "ffmpeg:original:new" }], 2, shared), /b is still swapping/);
   const spill = { ...clip, layerId: "b", sourceKind: "sw" };
-  assert.equal(routeUnsettled([clip, spill], 1, hw), null);
+  assert.equal(routeUnsettled([clip, spill], 1, shared), null);
+  // A lane that takes no session from the budget settles with none held.
+  assert.equal(routeUnsettled(two, 0, { ...hw, hwLane: "videotoolbox" }), null);
+  assert.match(routeUnsettled([clip, { ...clip, layerId: "b", swapTargetKey: "ffmpeg:original:new" }], 0, { ...hw, hwLane: "videotoolbox" }), /b is still swapping/);
   assert.equal(routeUnsettled([{ ...clip, sourceKind: "sw" }], null, { sourceKind: "sw" }), null);
 });
 
@@ -425,4 +432,533 @@ test("missing canvas or failed screen capture invalidates the cell alongside rou
   assert.match(cell.error, /route drift: lane changed/);
   const unreadable = measureScreen(shot(fixture(0)), { png: Buffer.alloc(0) }, 1920, 1080);
   assert.match(unreadable.error, /after: unreadable screenshot/);
+});
+
+const scope = { view: "5", revision: "4", session: "3" };
+const attempt = { worker: "2", scope };
+const plan = { kind: "Planned", ...attempt, atMs: 10, transport: "planes",
+  clips: [{ layerId: "b", clipIndex: 9, lane: "sw" }, { layerId: "a", clipIndex: 6, lane: "sw" }] };
+const layers = ["a", "b"];
+
+function screenAt(frame = 0) {
+  const picture = { view: scope.view, revision: scope.revision, epoch: "9223372036854775808",
+    positionUs: String(Math.round(frame * frameMs * 1000)), id: String(frame), transport: "planes" };
+  return { owner: "engine", reason: null, picture, submitted: picture, renderFailures: 0,
+    tick: { epoch: picture.epoch, picture, outcome: "exact" },
+    ticks: { exact: 4, late: 3, hold: 2, none: 1 }, ownerCompositeCount: 7,
+    giveBacks: { draw: 1 }, waits: 1, clearTimeouts: 1, yields: 1 };
+}
+
+function engineFixture() {
+  const samples = [0, 1, 2, 4].map((frame) => ({ atMs: frame * frameMs, playheadFrame: frame, screen: screenAt(frame) }));
+  const capture = { timeOrigin: 100, startMs: 0, endMs: 140, startScreen: screenAt(), endScreen: screenAt(4),
+    samples, lagFrames: [4, 1, 3, 2] };
+  const events = [plan, { kind: "serving", scope, atMs: 15 }];
+  const pictures = samples.map(({ screen: { picture }, atMs }) => ({
+    ...attempt, atMs: 95 + atMs, publication: { positionUs: picture.positionUs, epoch: picture.epoch },
+    selections: [6, 9].map((clipIndex) => ({ clipIndex, requestedSourceUs: picture.positionUs, ptsUs: picture.positionUs })),
+    timing: { copyStartedUs: "7", copyCompletedUs: "10", publishedUs: "12" },
+  }));
+  const journal = { events, pictures, progress: [] };
+  return { capture, journal, run: () => engineWindow(capture, journal, layers, plan) };
+}
+
+test("the grid scores selected PTS per staged layer even when the composition advances past a frozen decoder", () => {
+  const { capture, journal, run } = engineFixture();
+  const [first, second, third, last] = journal.pictures;
+  second.selections[1].ptsUs = first.selections[1].ptsUs;
+  third.selections.pop();
+  last.selections.shift();
+  capture.samples[1].screen.picture = screenAt(2).picture;
+  const { samples, error } = run();
+  assert.equal(error, null);
+  assert.deepEqual(samples[1].visible, [{ layerId: "a", sourceUs: 33_333 }, { layerId: "b", sourceUs: 0 }]);
+  assert.equal(samples[2].visible[1].sourceUs, null);
+  assert.deepEqual(measure(samples).frames.map((f) => f.kind), ["shown", "stale", "stale", "skipped", "pending"]);
+  assert.equal(measure(samples).missedShare, 3 / 4);
+});
+
+test("reused indices and grid times cannot cross view, revision, session, worker or epoch", () => {
+  const { journal, run } = engineFixture();
+  const row = journal.pictures[1];
+  const wrong = { ...row, selections: [] };
+  for (const key of Object.keys(scope)) {
+    const other = { ...scope, [key]: "99" };
+    journal.pictures.push({ ...wrong, scope: other });
+    journal.events.splice(1, 0, { ...plan, scope: other, clips: [] });
+  }
+  journal.pictures.push({ ...wrong, worker: "1" },
+    { ...wrong, publication: { ...row.publication, epoch: "9223372036854775809" } });
+  assert.equal(measure(run().samples).shownFrames, 4);
+  journal.pictures.push(row);
+  assert.match(run().error, /ambiguous publication/);
+  journal.pictures.length = 0;
+  assert.match(run().error, /missing/);
+});
+
+test("settling requires the complete serving plan and a current submission", () => {
+  const { journal: { events } } = engineFixture();
+  const s = screenAt();
+  assert.equal(engineOpeningError(s), null);
+  assert.equal(engineOpeningError({ ...s, tick: { ...s.tick, outcome: "late" } }), null);
+  for (const patch of [{ waitingForClear: true }, { submitted: null }, { picture: screenAt(1).picture },
+    { tick: { ...s.tick, outcome: "hold" } }, { tick: { ...s.tick, epoch: "1" } }, { tick: screenAt(1).tick }]) {
+    assert.match(engineOpeningError({ ...s, ...patch }), /current submitted/);
+  }
+  assert.equal(enginePlan(events, s.picture, layers), plan);
+  assert.equal(enginePlan(events, s.picture, layers, 14), null);
+  assert.equal(enginePlan(events, { ...s.picture, revision: "1" }, layers), null);
+  assert.equal(enginePlan(events, { ...s.picture, transport: "shared-d3d11" }, layers), null);
+  assert.equal(enginePlan(events, s.picture, ["a", "c"]), null);
+  assert.equal(enginePlan(events, s.picture, ["a"]), null);
+  events.push({ kind: "failed", cause: "previous" }, { kind: "denied", reason: { admissionDenied: "sessions" } });
+  assert.match(engineUnavailable(events, null), /denied.*sessions/);
+  assert.match(engineUnavailable([], s), /no serving plan/);
+  assert.match(engineUnavailable([{ kind: "Exit", exit: { kind: "setup" } }], s), /Exit.*setup/);
+  assert.match(engineUnavailable([], null), /owner absent/);
+  assert.match(engineDrift(engineFixture().capture, [], null), /missing serving plan/);
+});
+
+test("each owner sample and every handover counter can invalidate an otherwise recovered window", () => {
+  const { capture, journal, run } = engineFixture();
+  for (const owner of ["pixi", "yielded"]) {
+    capture.samples[1].screen = { ...screenAt(1), owner, reason: "draw" };
+    assert.match(run().error, new RegExp(owner + ".*draw.*33 ms"));
+  }
+  capture.samples[1].screen = null;
+  assert.match(run().error, /owner absent/);
+  capture.samples[1].screen = screenAt(1);
+  for (const key of ["ownerCompositeCount", "renderFailures", "yields", "waits", "clearTimeouts"]) {
+    capture.endScreen[key]++;
+    assert.match(run().error, new RegExp(key));
+    capture.endScreen[key]--;
+  }
+  capture.endScreen.giveBacks.draw++;
+  assert.match(run().error, /giveBacks draw/);
+  capture.endScreen = screenAt(4);
+  capture.endScreen.giveBacks = {};
+  assert.match(run().error, /giveBacks draw/);
+  capture.endScreen = screenAt(4);
+  capture.endScreen.submitted.revision = "9";
+  assert.match(run().error, /changed route/);
+  capture.endScreen = screenAt(4);
+  capture.endScreen.submitted.transport = "shared-d3d11";
+  assert.match(run().error, /changed route/);
+  capture.endScreen = screenAt(4);
+  assert.equal(engineDrift(capture, journal.events, plan), null);
+  assert.match(engineWindow(capture, journal, layers, { ...plan, worker: "1" }).error, /changed after route pin/);
+  assert.match(engineWindow(capture, journal, layers, { ...plan, scope: { ...scope, session: "2" } }).error, /changed after route pin/);
+  capture.startScreen.owner = "pixi";
+  assert.match(run().error, /pixi/);
+});
+
+test("the first in-window event for this view or worker wins over later symptoms", () => {
+  const { journal: { events }, capture, run } = engineFixture();
+  const parked = { kind: "parked", atMs: 105, view: scope.view, reason: "crop" };
+  events.push({ ...parked, atMs: 99 }, { ...parked, view: "other" }, { kind: "Failure", worker: "other", atMs: 130 },
+    { ...parked, atMs: 241 });
+  assert.equal(run().error, null);
+  capture.samples[1].screen.owner = "pixi";
+  for (const kind of ["parked", "refused", "failed", "denied", "Ended", "Invalid", "Refused", "Failure", "Exit", "Settled"]) {
+    const row = { kind, atMs: 110, ...attempt, reason: "cause" };
+    events.splice(-1, 0, row, { ...parked, atMs: 190 });
+    assert.match(run().error, new RegExp(kind + ".*cause"));
+    row.atMs = 180;
+    assert.match(run().error, /pixi/);
+    events.splice(-3, 2);
+  }
+  capture.samples[1].screen = screenAt(1);
+  events.push({ kind: "failed", atMs: 200, cause: { message: "lost" }, view: scope.view });
+  assert.match(run().error, /failed.*lost/);
+});
+
+function totals(base, factor) {
+  const values = (obj) => Object.fromEntries(Object.entries(obj).map(([k, n]) => [k, String(base + factor * n)]));
+  return {
+    ...values({ published: 2, publicationWaitTotalUs: 10, outputStarvedUs: 12 }),
+    scheduling: values({ published: 3, lateAtCompletion: 1, lateWaitingForOutput: 2, lateDuringCopy: 4,
+      skippedGridFrames: 5, recoveryEntries: 6, discontinuities: 7, predictionExpiries: 8 }),
+    decoder: values({ opens: 2, closes: 3, seekAttempts: 4, seekVetoes: 5, framesDecoded: 6,
+      decodeWaitTotalUs: 2, mutexWaitTotalUs: 4, drawRecordSubmitTotalUs: 6, readbackWaitTotalUs: 8 }),
+  };
+}
+
+test("only same-attempt Progress deltas pay for worker cost per actual handoff", () => {
+  const { journal, capture, run } = engineFixture();
+  const before = totals(15, 1), after = totals(15, 2);
+  journal.progress = [[80, after], [100, before], [240, after], [241, before]]
+    .map(([atMs, counters]) => ({ ...attempt, atMs, counters }));
+  journal.progress.push({ ...attempt, worker: "1", atMs: 240, counters: before });
+  capture.endScreen.ticks = { exact: 10, late: 7, hold: 5, none: 3 };
+  const stats = run().stats;
+  assert.deepEqual(stats.ticks, { exact: 6, late: 4, hold: 3, none: 2 });
+  assert.equal(stats.published, 2);
+  assert.deepEqual(stats.scheduling, { published: 3, lateAtCompletion: 1, lateWaitingForOutput: 2, lateDuringCopy: 4,
+    skippedGridFrames: 5, recoveryEntries: 6, discontinuities: 7, predictionExpiries: 8 });
+  assert.deepEqual(stats.decoder, { opens: 2, closes: 3, seekAttempts: 4, seekVetoes: 5, framesDecoded: 6 });
+  assert.deepEqual(stats.perPictureUs, { decodeWait: 1, mutexWait: 2, drawRecordSubmit: 3, readbackWait: 4,
+    publicationWait: 5, outputStarved: 6 });
+  assert.equal(engineCounters(before, before).perPictureUs.decodeWait, null);
+  journal.progress.length = 1;
+  assert.equal(run().stats.published, undefined);
+});
+
+test("timing covers all publications received in the window and lag covers late ticks", () => {
+  const { journal, capture, run } = engineFixture();
+  const first = journal.pictures[0];
+  journal.pictures.push({ ...first, atMs: 241 }, { ...first, atMs: 150, worker: "3" });
+  journal.pictures[2].timing = { copyStartedUs: "1", copyCompletedUs: "12", publishedUs: "15" };
+  const { stats } = run();
+  assert.equal(stats.medianFrames, 2.5);
+  assert.equal(stats.maxFrames, 4);
+  assert.deepEqual(stats.timingUs, { count: 3, copy: { p50: 3, p95: 11, max: 11 }, publication: { p50: 2, p95: 3, max: 3 } });
+  capture.lagFrames = [];
+  assert.equal(run().stats.medianFrames, 0);
+});
+
+test("the page sampler pairs the saved tick with the submitted screen and unsubscribes at close", () => {
+  let next, listener, stopped = false;
+  const opening = screenAt(), bound = screenAt(2);
+  let screen = opening;
+  const page = {
+    window: { __weftcutTest: {
+      previewResourceProbe: () => ({ tickPositionUs: 33_333 }),
+      nativeVideoScreen: () => screen,
+      nativeVideoTicks: (cb) => { listener = cb; return () => { stopped = true; }; },
+      compositorPerfSnapshot: () => ({}),
+    } },
+    requestAnimationFrame: (cb) => { next = cb; },
+    cancelAnimationFrame() {},
+    performance: { now: () => 0, timeOrigin: 100 },
+  };
+  const result = runInNewContext(`(${startVisibleFrameSampler})({ pre: [], fps: 30, nativeOnly: true })`, page);
+  assert.equal(result.startScreen, opening);
+  screen = { ...bound, submitted: opening.picture };
+  listener({ ...opening.tick, outcome: "late", tickUs: "66667" });
+  listener(bound.tick);
+  next();
+  screen = bound;
+  const capture = page.window.__pbperfVisibleFrames();
+  assert.equal(capture.timeOrigin, 100);
+  assert.equal(capture.startScreen, opening);
+  assert.equal(capture.endScreen, bound);
+  assert.equal(stopped, true);
+  assert.deepEqual([...capture.lagFrames], [2]);
+  assert.equal(capture.samples[0].playheadFrame, 1);
+  assert.equal(capture.samples[0].screen.submitted, opening.picture);
+  assert.deepEqual([...capture.routeDrift], []);
+  page.window.__weftcutTest.previewResourceProbe = () => null;
+  next();
+  assert.match(page.window.__pbperfVisibleFrames().routeDrift[0], /lost the playhead/);
+});
+
+test("viewer delivery is Windows-only, copy can be pinned, and lead zero survives launch", () => {
+  const sw = engineRoute("engine", "linux", undefined, "software");
+  assert.equal(enginePinError(plan, sw), null);
+  assert.match(enginePinError(plan, engineRoute("engine", "linux", undefined, "nvdec")), /nvdec unavailable.*sw/);
+  assert.match(enginePinError({ ...plan, transport: "shared-d3d11" }, sw), /expected planes/);
+  assert.deepEqual(engineRoute("engine", "win32").env, { WEFTCUT_NATIVE_VIDEO: "viewer" });
+  for (const platform of ["linux", "darwin"]) assert.equal(engineRoute("engine", platform).nativeMode, "copy");
+  assert.deepEqual(engineRoute("engine-copy", "win32", "0").env,
+    { WEFTCUT_NATIVE_VIDEO: "copy", WEFTCUT_E2E_VIDEO_LEAD: "0" });
+});
+
+test("copy replay is refused in preflight", async (t) => {
+  assert.match(await runCli(t, ["--route", "engine-copy", "--replay-after-warmup"], 2), /--replay-after-warmup/);
+});
+
+test("an out-of-range lead is refused in preflight", async (t) => {
+  assert.match(await runCli(t, ["--route", "engine", "--lead", "3"], 2), /--lead.*0, 1 or 2/);
+});
+
+test("the sweep prints observed transport, each planned lane and lead even for a failed window", async (t) => {
+  const routeProof = { ...plan, leadFrames: 0 };
+  const cells = [
+    { tracks: 1, kind: "ok", routeProof, verdict: { pass: true }, metrics: { cpu: {} }, gpu: {},
+      nativeMode: "viewer", perClip: [], engineStats: engineCounters(totals(0, 1), totals(0, 2)) },
+    { tracks: 2, routeProof, ...cellValidity(["waits moved"]) },
+  ];
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
+    ? JSON.stringify({ legs: [{ route: "engine-copy", label: "leg", cells }] }) : read(file, ...args));
+  const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| planes \| sw, sw \| 0/);
+  assert.match(table, /invalid .*planes \| sw, sw \| 0 \| route drift: waits moved/);
+  assert.doesNotMatch(table, /ring fate absent/);
+});
+
+test("Linux host samples read only process ticks and scale RSS by the system page size", () => {
+  const units = { ticksPerSecond: 250, pageBytes: 16384 };
+  const stat = "73 (video ) host) S 1 2 3 4 5 6 7 8 9 10 100 25 11 12 13 14 15 16 17 18 128 19\n";
+  assert.deepEqual(workerSample("linux", stat, 73, units), { cpuMs: 500, memMb: 2 });
+  assert.equal(workerSample("linux", stat, 7, units), null);
+  assert.equal(workerSample("linux", "73 (exited) X", 73, units), null);
+  assert.equal(workerSample("linux", stat.replaceAll(")", ""), 73, units), null);
+  assert.equal(workerSample("linux", stat.replace("100 25", "-100 25"), 73, units), null);
+  assert.equal(workerSample("linux", stat, 73, { ticksPerSecond: 250 }), null);
+  assert.equal(workerSample("linux", stat, 73, { ...units, ticksPerSecond: 0 }), null);
+});
+
+test("macOS host samples read cumulative minutes and hundredths and RSS in KiB", () => {
+  assert.deepEqual(workerSample("darwin", "   73  123:04.56  1536\n", 73), { cpuMs: 7384560, memMb: 1.5 });
+  assert.equal(workerSample("darwin", "73 1:03 123", 73), null);
+  assert.equal(workerSample("darwin", "73 0:00.00 0", 73), null);
+});
+
+test("Windows host samples read processor ticks and working set bytes for the pinned PID", () => {
+  assert.deepEqual(workerSample("win32", "73 1250000 3145728\r\n", 73), { cpuMs: 125, memMb: 3 });
+  for (const raw of ["", "72 1250000 3145728", "73 -1 42", "73 0 ?", "73 0 42\n73 1 43"]) {
+    assert.equal(workerSample("win32", raw, 73), null);
+  }
+});
+
+test("host CPU uses elapsed time across uneven polls and can exceed one core", () => {
+  const samples = [
+    { atMs: 500, cpuMs: 12000, memMb: 4 },
+    { atMs: 750, cpuMs: 12500, memMb: 8 },
+    { atMs: 1500, cpuMs: 12500, memMb: 3 },
+  ];
+  assert.deepEqual(workerMetrics(samples, { cpuMs: 13000, memMb: 200 }), {
+    samples: 3, cpu: { mean: 50, max: 200 }, memMb: { mean: 5, max: 8 },
+  });
+});
+
+test("host metrics stay empty without a valid interval or across a CPU reset", () => {
+  const a = { atMs: 500, cpuMs: 150, memMb: 4 };
+  assert.equal(workerMetrics([], a), null);
+  assert.equal(workerMetrics([a], a), null);
+  assert.equal(workerMetrics([a, a], a), null);
+  assert.equal(workerMetrics([a, { ...a, atMs: 1000, cpuMs: 0 }], a), null);
+});
+
+test("the engine host gets a separate resource row and missing readings stay blank", async (t) => {
+  const worker = { samples: 4, cpu: { mean: 150, max: 200 }, memMb: { mean: 7, max: 9 } };
+  const cells = [worker, null].map((reading, i) => ({
+    kind: "ok", tracks: i + 1, routeProof: { pid: 73 }, verdict: { pass: true },
+    metrics: { cpu: { Browser: { mean: 1 } }, worker: reading }, gpu: {}, perClip: [],
+  }));
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
+    ? JSON.stringify({ legs: [{ route: "engine", label: "leg", cells }] }) : read(file, ...args));
+  const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.match(table, /CPU gpu % machine \| host CPU % of one core/);
+  assert.match(table, /smooth .* 1\.0 \| — \| — \| 150\.0 \|/);
+  assert.match(table, /leg \| 1 \| 73 \| 4 \| 150\.0 \| 200\.0 \| 7\.0 \| 9\.0/);
+  assert.match(table, /leg \| 2 \| 73 \| — \| — \| — \| — \| —/);
+});
+
+const budgets = {
+  preview: { sessions: { used: 2, limit: 3 } }, buffers: { used: 128, limit: 256 },
+  reservedMiB: 635, holders: [{ kind: "proxy", mib: 635, threads: 2 }],
+};
+const stalled = { ...screenAt(), owner: "pixi", reason: "denied", yields: 1 };
+const stage = { kind: "staged", view: "1", revision: "2", atMs: 10 };
+const denial = (reason, detail, atMs) => ({
+  ...stage, kind: "denied", atMs, reason: { admissionDenied: reason }, planDenial: { reason, detail },
+});
+
+test("settle keeps both resource refusals, their yield and the final budget separately", () => {
+  const first = denial("resource", "Decoder memory asked=571 held=827 limit=1126", 12);
+  const second = denial("resource", "Decoder memory asked=571 held=635 limit=1126", 18);
+  const refused = { kind: "Refused", scope, worker: "7", atMs: 11, reason: first.reason, planDenial: first.planDenial };
+  const yielded = { kind: "yielded", scope, reservedMiB: 827, holders: [], atMs: 13 };
+  const events = [stage, refused, first, yielded, { ...stage, atMs: 15 }, { ...refused, atMs: 17, planDenial: second.planDenial }, second];
+  const result = settleFailure({ events: [{ ...stage, atMs: 1 }, { ...first, atMs: 2 }, ...events] },
+    { ...budgets, availability: "available", events: ["unrelated"] }, stalled, 10);
+  assert.deepEqual(result, {
+    kind: "unavailable",
+    error: "denied resource — Decoder memory asked=571 held=635 limit=1126 (2 attempts, 1 yield)",
+    settle: { events, attempts: 2, yields: 1, budgets, screen: stalled, availability: "available" },
+  });
+});
+
+test("settle distinguishes session and area denials without counting a plan as a retry", () => {
+  for (const [reason, detail] of [["sessions", "sessions asked=1 held=5 limit=5"], ["area", "area asked=4 held=12 limit=15"]]) {
+    const denied = denial(reason, detail, 13);
+    const events = [stage, { ...plan, atMs: 11 }, denied];
+    const result = settleFailure({ events }, budgets, stalled, 0);
+    assert.equal(result.error, `denied ${reason} — ${detail} (1 attempt, 0 yields)`);
+    assert.deepEqual(result.settle.events, [stage, denied]);
+    assert.equal(result.settle.availability, null);
+  }
+});
+
+test("settle without a denial preserves failed and invalid rows or names the observed screen", () => {
+  const events = [stage, { kind: "parked", reason: "hidden", atMs: 10 }, { kind: "resumed", atMs: 11 },
+    { kind: "Invalid", atMs: 11, scope, reason: { kind: "graph" } },
+    { kind: "failed", atMs: 12, cause: { message: "missing\nsource" } }];
+  const result = settleFailure({ events }, budgets, stalled, 0);
+  assert.deepEqual(result.settle.events, events);
+  assert.equal(result.error, "failed missing source (1 attempt, 0 yields)");
+  const waiting = { owner: "pixi", reason: "waiting" };
+  assert.equal(settleFailure({ events: [] }, budgets, waiting, 0).error, "owner pixi (waiting) (0 attempts, 0 yields)");
+  const failed = { kind: "failed", atMs: 12, cause: { kind: "Refused", planDenial: { reason: "area", detail: "full" } } };
+  assert.match(settleFailure({ events: [stage, failed] }, budgets, stalled, 0).error, /failed area — full/);
+  const retry = [stage, denial("resource", "stale", 11), { ...stage, atMs: 12 }];
+  assert.match(settleFailure({ events: retry }, budgets, waiting, 0).error, /owner pixi.*2 attempts/);
+  assert.equal(settleFailure({ events: [] }, budgets, undefined, 0).settle.screen, null);
+});
+
+test("settle retains the latest bounded history with full detail behind a short line", () => {
+  const events = Array.from({ length: 513 }, (_, i) => denial("area", "x".repeat(500), i));
+  const result = settleFailure({ events }, budgets, stalled, 0);
+  assert.deepEqual(result.settle.events, events.slice(1));
+  assert.ok(result.error.length < events.at(-1).planDenial.detail.length);
+});
+
+test("memory target takes only decimal integers in the shipped setting range", () => {
+  const { min, max } = RESOURCE_MEMORY_RANGE;
+  assert.equal(memoryTarget(undefined), null);
+  for (const n of [min, min + 1, max]) {
+    assert.doesNotThrow(() => memoryTarget(String(n)));
+    assert.equal(memoryTarget(String(n)), n);
+  }
+  for (const v of ["", "-1", "1234.5", "1024.0", "1e4", "0x800", " 1024", String(min - 1), String(max + 1)])
+    assert.throws(() => memoryTarget(v), /--memory-mib/);
+});
+
+test("invalid memory exits before any route launches", async (t) => {
+  assert.match(await runCli(t, ["--route", "hw,engine", "--memory-mib"], 2), /--memory-mib.*integer/);
+});
+
+test("memory pin checks the reported target and requires an effective work share", () => {
+  const effective = { memory_mib: 4096, work_mib: 1400 };
+  for (const requestedMiB of [null, effective.memory_mib]) {
+    assert.equal(memoryPinError({ requestedMiB, effective }), null);
+    assert.match(memoryPinError({ requestedMiB, effective: null }), /did not report/);
+    assert.match(memoryPinError({ requestedMiB, effective: { memory_mib: 4096 } }), /did not report/);
+    assert.match(memoryPinError({ requestedMiB, effective: { work_mib: 1400 } }), /did not report/);
+  }
+  assert.match(memoryPinError({ requestedMiB: 8192, effective }), /requested 8192 MiB.*reports 4096 MiB/);
+});
+
+test("worker resource attribution follows the serving launch even with a later guard", () => {
+  const events = [{ kind: "spawned", worker: "2", pid: 41 }, { kind: "spawned", worker: "1", pid: 73 },
+    { kind: "Exit", worker: "2", pid: 73 }, plan];
+  assert.equal(servingPid(events, plan), 41);
+  const pid = servingPid(events.slice(1), plan);
+  assert.equal(pid, null);
+  assert.deepEqual(workerReport({ ...plan, pid }, { samples: 3 }), { worker: null, workerError: "no PID recorded for serving worker 2" });
+  assert.equal(workerReport({ ...plan, pid: 41 }, null).worker, null);
+  assert.match(workerReport({ ...plan, pid: 41 }, null).workerError, /incomplete/);
+  assert.deepEqual(workerReport({ ...plan, pid: 41 }, { samples: 3 }), { worker: { samples: 3 } });
+});
+
+test("exit before or between the last poll and close discards earlier worker samples on every OS", () => {
+  const a = { atMs: 100, cpuMs: 13, memMb: 10 };
+  const b = { ...a, atMs: 600, cpuMs: 15 };
+  for (const platform of ["linux", "darwin", "win32"]) {
+    const gone = workerSample(platform, "", 41);
+    assert.equal(workerMetrics([a, b], gone), null);
+    assert.equal(workerMetrics([a, b, gone], b), null);
+  }
+  assert.equal(workerMetrics([a, b], a), null);
+});
+
+test("the sweep separates the pinned header from each effective target and retains unavailable detail", async (t) => {
+  const denied = denial("sessions", "sessions asked=1 held=4 limit=4", 11);
+  const rows = [
+    { kind: "ok", verdict: { pass: true }, perClip: [], metrics: { cpu: {}, ...workerReport({ worker: "7", pid: null }) }, gpu: {} },
+    settleFailure({ events: [stage, denied] }, budgets, stalled, 0),
+    { kind: "invalid", error: "memory pin failed" },
+  ];
+  const cells = rows.map((row, i) => ({ ...row, tracks: i + 1,
+    memory: { requestedMiB: 4096, effective: { memory_mib: i === 2 ? 2048 : 4096 } } }));
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
+    ? JSON.stringify({ config: { memoryMiB: 4096 }, legs: [{ route: "engine", label: "leg", cells }] }) : read(file, ...args));
+  const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.match(table, /Memory target pinned at 4096 MiB/);
+  assert.match(table, /verdict \| memory MiB/);
+  assert.match(table, /smooth \| 4096 \|/);
+  assert.match(table, /unavailable \| 4096 .*denied sessions — sessions asked=1 held=4 limit=4 \(1 attempt, 0 yields\)/);
+  assert.match(table, /invalid \| 2048 .*memory pin failed/);
+  assert.match(table, /no PID recorded for serving worker 7/);
+  const sweep = table.split("### Track sweep")[1].split("###")[0].trim().split("\n");
+  for (const row of sweep.slice(1)) assert.equal(row.split("|").length, sweep[0].split("|").length);
+});
+
+test("the sweep labels automatic memory with its app allocation on a Pixi leg", async (t) => {
+  const cell = { kind: "unavailable", tracks: 1, error: "lane unavailable", memory: { requestedMiB: null, effective: { memory_mib: 3072 } } };
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
+    ? JSON.stringify({ config: { memoryMiB: null }, legs: [{ route: "hw", label: "leg", cells: [cell] }] }) : read(file, ...args));
+  const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.match(table, /Memory target automatic/);
+  assert.match(table, /unavailable \| 3072 \|/);
+});
+
+test("the sweep prints the last capacity detail for macOS resource and Windows session retries", async (t) => {
+  const mac = { view: "1", revision: "3" };
+  const win = { view: "1", revision: "7" };
+  const resource = { admissionDenied: "resource" };
+  const sessions = { admissionDenied: "sessions" };
+  const host = { worker: "1" };
+  const memory = (session, held, atMs) => ({
+    kind: "capacityDenied", ...host, scope: { ...mac, session }, atMs, ...budgets, reservedMiB: held,
+    holders: [{ kind: "proxy", mib: held, threads: 1 }],
+    denial: { reason: "resource", detail: `Decoder memory asked=571 held=${held} limit=1126` },
+  });
+  const pool = (session, held, atMs) => ({
+    kind: "capacityDenied", ...host, scope: { ...win, session }, atMs, ...budgets,
+    preview: { sessions: { used: held, max: held } },
+    denial: { reason: "sessions", detail: `sessions asked=1 held=${held} limit=${held}` },
+  });
+  const macEvents = [
+    { kind: "staged", ...mac, atMs: 1798023835739.02 },
+    memory("1", 827, 1798023835800),
+    { kind: "Ended", ...host, scope: { ...mac, session: "1" }, reason: resource, atMs: 1798023835803.27 },
+    { kind: "denied", ...mac, reason: resource, atMs: 1798023835811.82 },
+    { kind: "yielded", scope: mac, preview: {}, buffers: {}, reservedMiB: 320, holders: [], atMs: 1798023835814.15 },
+    { kind: "staged", ...mac, atMs: 1798023836240.65 },
+    memory("2", 635, 1798023836260),
+    { kind: "Ended", ...host, scope: { ...mac, session: "2" }, reason: resource, atMs: 1798023836263.81 },
+    { kind: "denied", ...mac, reason: resource, atMs: 1798023836271.16 },
+  ];
+  const winEvents = [
+    { kind: "staged", view: "1", revision: "5", atMs: 1798023871279.63 },
+    { kind: "Ended", ...host, scope: { view: "1", revision: "5", session: "1" }, reason: "parked", atMs: 1798023871839.21 },
+    { kind: "staged", ...win, atMs: 1798023871839.99 },
+    pool("2", 6, 1798023871960),
+    { kind: "Ended", ...host, scope: { ...win, session: "2" }, reason: sessions, atMs: 1798023871962.94 },
+    { kind: "denied", ...win, reason: sessions, atMs: 1798023871967.02 },
+    { kind: "staged", ...win, atMs: 1798023872017.59 },
+    { kind: "yielded", scope: win, preview: {}, buffers: {}, reservedMiB: 304, holders: [], atMs: 1798023872018.00 },
+    pool("3", 5, 1798023872209),
+    { kind: "Ended", ...host, scope: { ...win, session: "3" }, reason: sessions, atMs: 1798023872211.98 },
+    { kind: "denied", ...win, reason: sessions, atMs: 1798023872215.94 },
+  ];
+  const cells = [macEvents, winEvents].map((events, i) => ({
+    tracks: i ? 6 : 1, ...settleFailure({ events }, budgets, stalled, events[0].atMs),
+  }));
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json"
+    ? JSON.stringify({ legs: [{ route: "engine", label: "leg", cells }] }) : read(file, ...args));
+  const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.match(table, /leg \| 1 \| unavailable .*denied resource — Decoder memory asked=571 held=635 limit=1126 \(2 attempts, 1 yield\)/);
+  assert.match(table, /leg \| 6 \| unavailable .*denied sessions — sessions asked=1 held=5 limit=5 \(3 attempts, 1 yield\)/);
+  assert.deepEqual(cells[0].settle.events, macEvents);
+  assert.deepEqual(cells[1].settle.events, winEvents);
+});
+
+test("capacity detail belongs to the ending worker session and admission reason", () => {
+  const reason = { admissionDenied: "area" };
+  const question = { kind: "capacityDenied", ...attempt, atMs: 12, ...budgets, denial: { reason: "area", detail: "full" } };
+  const end = { kind: "Ended", ...attempt, reason, atMs: 14 };
+  const denied = { kind: "denied", view: scope.view, revision: scope.revision, reason, atMs: 15 };
+  const explain = (events) => settleFailure({ events: [stage, plan, ...events] }, budgets, stalled, 0).error;
+  assert.match(explain([question, end]), /Ended area — full/);
+  assert.equal(explain([question, { ...end, kind: "Refused" }]), "Refused area (1 attempt, 0 yields)");
+  const otherEnd = { ...end, reason: { admissionDenied: "sessions" } };
+  assert.equal(explain([question, otherEnd, denied]), "denied area (1 attempt, 0 yields)");
+  const refused = { ...denied, planDenial: { reason: "area", detail: "plan" } };
+  assert.match(explain([question, end, refused]), /denied area — plan/);
+  for (const change of [{ worker: "1" }, { scope: { ...scope, session: "4" } },
+    { denial: { reason: "sessions", detail: "busy" } }]) {
+    const other = { ...question, ...change };
+    assert.match(explain([question, other, end, denied]), /denied area — full/);
+    assert.equal(explain([other, end, denied]), "denied area (1 attempt, 0 yields)");
+  }
+  assert.equal(explain([question, end, { ...denied, revision: "9" }]), "denied area (1 attempt, 0 yields)");
+  assert.match(explain([{ ...question, denial: { reason: "area", detail: "earlier" } }, question, end, denied]), /denied area — full/);
 });

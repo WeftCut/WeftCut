@@ -1,7 +1,8 @@
 import { pageConditions, slowReasons, type Availability, type Control } from '../../../shared/nativeViewer'
 import { createDocument, type DocumentEvent, type DocumentHost, type ProjectSource } from '../document'
 import type { GovernorOptions } from '../governor'
-import { startWorker, type Event, type Host } from '../worker'
+import type { Scope } from '../wire'
+import { startWorker, type Denial, type Event, type Host } from '../worker'
 import { admission } from './admission'
 import { proxyFiles, type Files } from './files'
 import { createHandover } from './handover'
@@ -24,6 +25,7 @@ export interface Desktop {
   start?: typeof startWorker
   documentEvent?(event: DocumentEvent): void
   workerEvent?(worker: bigint, event: Event): void
+  capacityDenied?(worker: bigint, scope: Scope, denial: Denial): void
 }
 
 function validAvailability(value: unknown): value is Availability {
@@ -121,6 +123,7 @@ export function createPlayback(desktop: Desktop) {
             const answer = governor.capacity(question)
             if (!Array.isArray(answer)) {
               log.line(`worker=${worker} capacity ${json({ scope: question.scope, denial: answer })}`, true)
+              desktop.capacityDenied?.(worker, question.scope, answer)
             }
             return answer
           },

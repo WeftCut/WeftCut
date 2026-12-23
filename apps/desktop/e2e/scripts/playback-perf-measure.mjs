@@ -1,4 +1,6 @@
 import { PNG } from "pngjs";
+// Node strips TypeScript types here, so resource-policy.ts must stay import-free.
+import { RESOURCE_MEMORY_RANGE } from "../../src/shared/resource-policy.ts";
 
 const percentile = (values, q) => {
   if (!values.length) return null;
@@ -114,7 +116,9 @@ export function windowError(capture, measurement, fps) {
 export function routeUnsettled(pre, sessionsHeld, spec) {
   const swapping = pre.find((clip) => clip.swapTargetKey);
   if (swapping) return `${swapping.layerId} is still swapping its source`;
-  if (spec.sourceKind !== "native-gpu" || sessionsHeld == null) return null;
+  // Only the shared-texture lane takes sessions from the preview GPU budget.
+  // Other hardware lanes read `native-gpu` while it holds none.
+  if (spec.hwLane !== "d3d11va" || sessionsHeld == null) return null;
   const reading = pre.filter((clip) => clip.sourceKind === "native-gpu").length;
   return reading === sessionsHeld ? null
     : `${reading} layers read native-gpu, the admission budget holds ${sessionsHeld} sessions`;
@@ -243,6 +247,255 @@ export function barrierCosts(perClip, wallS) {
   return { barrierWallShare: null, fenceSpinShare };
 }
 
+export function engineRoute(route, platform, lead, forcedLane) {
+  const mode = route === "engine-copy" || platform !== "win32" ? "copy" : "viewer";
+  return {
+    label: "engine-" + mode, setting: "auto", nativeMode: mode,
+    forcedLane: forcedLane === "software" ? "sw" : forcedLane,
+    env: { WEFTCUT_NATIVE_VIDEO: mode, ...(lead !== undefined && { WEFTCUT_E2E_VIDEO_LEAD: lead }) },
+  };
+}
+
+export function enginePinError(plan, spec) {
+  if (spec.nativeMode === "copy" && plan.transport !== "planes") return `expected planes, found ${plan.transport}`;
+  const lanes = plan.clips.map((c) => c.lane);
+  if (spec.forcedLane && lanes.some((lane) => lane !== spec.forcedLane))
+    return `${spec.forcedLane} unavailable for this fixture (planned ${lanes.join(", ")})`;
+  return null;
+}
+
+export function memoryTarget(raw) {
+  if (raw === undefined) return null;
+  const { min, max } = RESOURCE_MEMORY_RANGE;
+  if (!/^\d+$/.test(raw) || Number(raw) < min || Number(raw) > max)
+    throw Error(`--memory-mib must be an integer from ${min} to ${max}.`);
+  return Number(raw);
+}
+
+export function memoryPinError({ requestedMiB, effective }) {
+  if (!Number.isInteger(effective?.memory_mib) || !Number.isInteger(effective.work_mib))
+    return "app did not report its memory and work allocation";
+  if (requestedMiB !== null && effective.memory_mib !== requestedMiB)
+    return `memory target requested ${requestedMiB} MiB, app reports ${effective.memory_mib} MiB`;
+  return null;
+}
+
+export function servingPid(events, plan) {
+  const spawn = events.find((e) => e.kind === "spawned" && e.worker === plan.worker);
+  return spawn?.pid ?? null;
+}
+
+export function workerReport({ pid, worker }, reading) {
+  if (pid === null) return { worker: null, workerError: `no PID recorded for serving worker ${worker}` };
+  return reading ? { worker: reading } : { worker: null, workerError: "worker unavailable or incomplete resource samples" };
+}
+
+// Read cumulative process time so a busy warm-up cannot inflate the window.
+export function workerSample(platform, raw, pid, { ticksPerSecond, pageBytes } = {}) {
+  let cpuMs, bytes;
+  if (platform === "linux") {
+    // /proc/PID/stat field 2 can itself contain spaces and closing parentheses.
+    if (!raw.startsWith(pid + " (") || !raw.includes(")")) return null;
+    const fields = raw.slice(raw.lastIndexOf(")") + 1).trim().split(/\s+/);
+    cpuMs = (Number(fields[11]) + Number(fields[12])) * 1000 / ticksPerSecond;
+    bytes = Number(fields[21]) * pageBytes;
+  } else {
+    const [id, time, rss, extra] = raw.trim().split(/\s+/);
+    if (id !== String(pid) || extra || !/^\d+$/.test(rss)) return null;
+    if (platform === "darwin") {
+      const match = /^(\d+):([0-5]\d)\.(\d\d)$/.exec(time);
+      if (!match) return null;
+      cpuMs = Number(match[1]) * 60000 + Number(match[2]) * 1000 + Number(match[3]) * 10;
+      bytes = Number(rss) * 1024;
+    } else if (platform === "win32" && /^\d+$/.test(time)) {
+      cpuMs = Number(time) / 10000;
+      bytes = Number(rss);
+    } else return null;
+  }
+  if (!Number.isFinite(cpuMs) || cpuMs < 0 || !Number.isFinite(bytes) || bytes <= 0) return null;
+  return { cpuMs, memMb: bytes / 1024 ** 2 };
+}
+
+// The closing read proves the process survived the last polling interval.
+// Exclude that out-of-window reading from both averages.
+export function workerMetrics(samples, closing) {
+  if (samples.length < 2 || !closing || samples.includes(null)) return null;
+  const first = samples[0], last = samples.at(-1);
+  if (closing.cpuMs < last.cpuMs) return null;
+  let peak = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const elapsed = samples[i].atMs - samples[i - 1].atMs;
+    const cpu = samples[i].cpuMs - samples[i - 1].cpuMs;
+    if (elapsed <= 0 || cpu < 0) return null;
+    peak = Math.max(peak, 100 * cpu / elapsed);
+  }
+  const memory = samples.map((s) => s.memMb);
+  return {
+    samples: samples.length,
+    cpu: { mean: 100 * (last.cpuMs - first.cpuMs) / (last.atMs - first.atMs), max: peak },
+    memMb: { mean: memory.reduce((a, b) => a + b) / memory.length, max: Math.max(...memory) },
+  };
+}
+
+export function engineOpeningError(screen) {
+  if (screen?.owner !== "engine") return `owner ${screen?.owner ?? "absent"} (${screen?.reason ?? "unknown"})`;
+  const { tick, submitted } = screen;
+  if (screen.waitingForClear || !submitted || submitted.id !== screen.picture?.id ||
+      submitted.id !== tick?.picture?.id || submitted.epoch !== tick.epoch ||
+      !["exact", "late"].includes(tick.outcome)) return "no current submitted engine picture";
+  return null;
+}
+
+const sameRevision = (a, b) => a.view === b.view && a.revision === b.revision;
+const sameScope = (a, b) => sameRevision(a, b) && a.session === b.session;
+
+export function enginePlan(events, picture, layerIds, atMs = Infinity) {
+  const serving = events.findLast((e) => e.kind === "serving" && e.atMs <= atMs);
+  if (!serving || !sameRevision(serving.scope, picture)) return null;
+  const plan = events.findLast((e) => e.kind === "Planned" && e.atMs <= serving.atMs && sameScope(e.scope, serving.scope));
+  if (!plan || plan.transport !== picture.transport || plan.clips.length !== layerIds.length ||
+      !layerIds.every((id) => plan.clips.some((c) => c.layerId === id))) return null;
+  return plan;
+}
+
+const terminal = (e) => ["parked", "denied", "refused", "failed", "Ended", "Refused", "Invalid",
+  "Failure", "Exit", "Settled"].includes(e.kind);
+const diagnosis = (e) => `${e.kind} ${JSON.stringify(e.reason ?? e.cause ?? e.exit)}`;
+
+export function engineUnavailable(events, screen) {
+  const last = events.findLast((e) => terminal(e) && (e.reason || e.cause)) ?? events.findLast(terminal);
+  if (!last) return engineOpeningError(screen) ?? "no serving plan for the placed layers";
+  const admission = last.reason?.admissionDenied;
+  let denial = last.planDenial ?? last.cause?.planDenial;
+  if (admission && !denial) {
+    // A granted plan can still lose decoder capacity, so match the last denial to the ending worker session.
+    const end = events.findLast((e) => e.kind === "Ended" && e.reason?.admissionDenied === admission &&
+      sameRevision(e.scope, last.scope ?? last));
+    if (end) denial = events.findLast((e) => e.kind === "capacityDenied" && e.worker === end.worker &&
+      sameScope(e.scope, end.scope) && e.denial.reason === admission)?.denial;
+  }
+  const reason = denial?.reason ?? admission ?? last.cause?.message;
+  const label = reason ? `${last.kind} ${reason}` : diagnosis(last);
+  return (label + (denial?.detail ? ` — ${denial.detail}` : "")).replace(/\s+/g, " ").slice(0, 240);
+}
+
+export function settleFailure(journal, inspection, screen, fromMs) {
+  const { preview, buffers, reservedMiB, holders, availability } = inspection;
+  const events = journal.events.slice(-512).filter((e) => e.atMs >= fromMs &&
+    (terminal(e) || ["staged", "yielded", "capacityDenied", "resumed"].includes(e.kind)));
+  // Each Stage is an attempt. Retries can share a revision and one refusal
+  // can produce both a worker event and a document denial.
+  const attempts = events.filter((e) => e.kind === "staged").length;
+  const yields = events.filter((e) => e.kind === "yielded").length;
+  const lastStage = events.findLastIndex((e) => e.kind === "staged");
+  const reason = engineUnavailable(events.slice(lastStage + 1), screen);
+  return {
+    kind: "unavailable",
+    error: `${reason} (${attempts} attempt${attempts === 1 ? "" : "s"}, ${yields} yield${yields === 1 ? "" : "s"})`,
+    settle: { events, attempts, yields, budgets: { preview, buffers, reservedMiB, holders },
+      screen: screen ?? null, availability: availability ?? null },
+  };
+}
+
+function screenDrift(before, screen) {
+  if (screen?.owner !== "engine") return engineOpeningError(screen);
+  for (const key of ["renderFailures", "waits", "clearTimeouts", "yields", "ownerCompositeCount"]) {
+    if (screen[key] !== before[key]) return `${key} ${before[key]} → ${screen[key]}`;
+  }
+  for (const reason of Object.keys({ ...before.giveBacks, ...screen.giveBacks })) {
+    if (screen.giveBacks[reason] !== before.giveBacks[reason]) return `giveBacks ${reason}`;
+  }
+  const picture = screen.submitted;
+  if (!picture || !sameRevision(before.submitted, picture) || before.submitted.transport !== picture.transport)
+    return "submitted engine picture changed route or vanished";
+  return null;
+}
+
+export function engineDrift(capture, events, plan) {
+  const { startScreen, endScreen, samples, startMs, endMs, timeOrigin } = capture;
+  const opening = engineOpeningError(startScreen);
+  if (opening) return opening;
+  if (!plan) return "missing serving plan for the submitted picture";
+  const event = events.find((e) => terminal(e) && e.atMs >= timeOrigin + startMs && e.atMs <= timeOrigin + endMs &&
+    (e.worker === undefined || e.worker === plan.worker) && (e.scope?.view ?? e.view ?? plan.scope.view) === plan.scope.view);
+  for (const { atMs, screen } of [...samples, { atMs: endMs, screen: endScreen }]) {
+    if (event && event.atMs <= timeOrigin + atMs) return diagnosis(event);
+    const why = screenDrift(startScreen, screen);
+    if (why) return `${why} at +${Math.round(atMs - startMs)} ms`;
+  }
+  return null;
+}
+
+// Delivery IDs are page-facing. The shared grid address within the serving
+// attempt is (epoch, positionUs). Never round an epoch through Number.
+export function joinEnginePictures(samples, pictures, plan, layerIds) {
+  const layers = new Map(plan.clips.map((c) => [c.clipIndex, c.layerId]));
+  const address = (p) => `${p.epoch}/${p.positionUs}`;
+  const lookup = new Map();
+  for (const row of pictures) {
+    if (row.worker !== plan.worker || !sameScope(row.scope, plan.scope)) continue;
+    const key = address(row.publication);
+    lookup.set(key, lookup.has(key) ? null : row.selections);
+  }
+  let error = null;
+  const joined = samples.map(({ atMs, playheadFrame, screen }) => {
+    const picture = screen?.submitted;
+    const selections = picture && sameRevision(picture, plan.scope) && lookup.get(address(picture));
+    if (!selections) error ??= `missing or ambiguous publication for picture ${picture?.id}`;
+    const pts = new Map((selections || []).map((s) => [layers.get(s.clipIndex), Number(s.ptsUs)]));
+    const visible = layerIds.map((layerId) => ({ layerId, sourceUs: pts.get(layerId) ?? null }));
+    return { atMs, playheadFrame, picture, visible };
+  });
+  return { samples: joined, error };
+}
+
+export function engineCounters(before, after) {
+  if (!before || !after) return null;
+  const delta = (a, b, key) => Number(BigInt(b[key]) - BigInt(a[key]));
+  const changes = (a, b, names) => Object.fromEntries(names.map((key) => [key, delta(a, b, key)]));
+  const scheduling = changes(before.scheduling, after.scheduling, ["published", "lateAtCompletion",
+    "lateWaitingForOutput", "lateDuringCopy", "skippedGridFrames", "recoveryEntries", "discontinuities", "predictionExpiries"]);
+  const decoder = changes(before.decoder, after.decoder, ["opens", "closes", "seekAttempts", "seekVetoes", "framesDecoded"]);
+  const published = delta(before, after, "published");
+  const costs = {
+    ...changes(before.decoder, after.decoder, ["decodeWaitTotalUs", "mutexWaitTotalUs", "drawRecordSubmitTotalUs", "readbackWaitTotalUs"]),
+    ...changes(before, after, ["publicationWaitTotalUs", "outputStarvedUs"]),
+  };
+  const perPictureUs = Object.fromEntries(Object.entries(costs).map(([key, value]) =>
+    [key.replace(/(Total)?Us$/, ""), published ? value / published : null]));
+  return { published, scheduling, decoder, perPictureUs };
+}
+
+export function engineWindow(capture, journal, layerIds, settled) {
+  const { startScreen, endScreen, timeOrigin } = capture;
+  const start = timeOrigin + capture.startMs, end = timeOrigin + capture.endMs;
+  const plan = startScreen?.submitted && enginePlan(journal.events, startScreen.submitted, layerIds, start);
+  const drift = engineDrift(capture, journal.events, plan);
+  if (drift) return { error: drift, plan };
+  if (plan.worker !== settled.worker || !sameScope(plan.scope, settled.scope))
+    return { error: "serving worker or session changed after route pin", plan };
+  const current = (row) => row.worker === plan.worker && sameScope(row.scope, plan.scope);
+  const progress = journal.progress.filter(current);
+  const before = progress.findLast((p) => p.atMs <= start);
+  const after = progress.findLast((p) => p.atMs <= end);
+  const counters = engineCounters(before?.counters, after !== before ? after?.counters : null);
+  const timing = journal.pictures.filter((row) => current(row) && row.atMs >= start && row.atMs <= end);
+  const interval = (a, b) => {
+    const values = timing.map(({ timing: t }) => Number(BigInt(t[b]) - BigInt(t[a])));
+    return { p50: percentile(values, 0.5), p95: percentile(values, 0.95), max: percentile(values, 1) };
+  };
+  const ticks = Object.fromEntries(Object.entries(endScreen.ticks).map(([k, n]) => [k, n - startScreen.ticks[k]]));
+  const lagFrames = capture.lagFrames.toSorted((a, b) => a - b);
+  const n = lagFrames.length;
+  const medianFrames = n ? (lagFrames[Math.floor(n / 2)] + lagFrames[Math.floor((n - 1) / 2)]) / 2 : 0;
+  const stats = {
+    ticks, medianFrames, maxFrames: lagFrames.at(-1) ?? 0, ...counters,
+    timingUs: { count: timing.length, copy: interval("copyStartedUs", "copyCompletedUs"),
+      publication: interval("copyCompletedUs", "publishedUs") },
+  };
+  return { plan, stats, ...joinEnginePictures(capture.samples, journal.pictures, plan, layerIds) };
+}
+
 // Both callbacks run in the page so the window and its samples share one clock.
 export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
   const hook = window.__weftcutTest;
@@ -260,27 +513,30 @@ export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
   };
   const startPerf = hook.compositorPerfSnapshot();
   const startRes = hook.previewResourceProbe();
+  const startScreen = nativeOnly && hook.nativeVideoScreen();
+  const lagFrames = [];
+  const capacity = 20_000;
+  const stop = nativeOnly && hook.nativeVideoTicks((tick) => {
+    if (tick.outcome === "late") {
+      if (lagFrames.length >= capacity) return drift.add("engine tick capacity exceeded");
+      const frame = (us) => Math.round(Number(us) * fps / 1_000_000);
+      lagFrames.push(frame(tick.tickUs) - frame(tick.picture.positionUs));
+    }
+  });
   const startMs = performance.now();
   const samples = [];
-  let firstEngineStats = null, latestEngineStats = null;
   let handle;
   const sample = () => {
     const resource = hook.previewResourceProbe();
-    if (resource?.engineStats) {
-      firstEngineStats ??= resource.engineStats;
-      latestEngineStats = resource.engineStats;
-    }
     const tickPositionUs = resource?.tickPositionUs;
-    if (Number.isFinite(tickPositionUs)) {
-      samples.push({
-        atMs: performance.now(),
-        playheadFrame: Math.round(tickPositionUs * fps / 1_000_000),
-        visible: pre.map((clip) => {
-          const { layerId } = clip;
-          if (!nativeOnly) return { layerId, sourceUs: probe(clip)?.boundFramePtsUs ?? null };
-          return { layerId, sourceUs: Number.isFinite(resource.nativePositionUs) ? hook.visibleSourceTimeUs(layerId) : null };
-        }),
-      });
+    if (nativeOnly && (!Number.isFinite(tickPositionUs) || samples.length >= capacity)) {
+      drift.add("engine sampler lost the playhead or exceeded capacity");
+    } else if (Number.isFinite(tickPositionUs)) {
+      const atMs = performance.now();
+      const playheadFrame = Math.round(tickPositionUs * fps / 1_000_000);
+      if (nativeOnly) samples.push({ atMs, playheadFrame, screen: hook.nativeVideoScreen() });
+      else samples.push({ atMs, playheadFrame, visible: pre.map((clip) =>
+        ({ layerId: clip.layerId, sourceUs: probe(clip)?.boundFramePtsUs ?? null })) });
     }
     handle = requestAnimationFrame(sample);
   };
@@ -288,11 +544,12 @@ export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
     cancelAnimationFrame(handle);
     const endRes = hook.previewResourceProbe();
     const endMs = performance.now();
+    if (nativeOnly) stop();
     const endPerf = hook.compositorPerfSnapshot();
-    const post = nativeOnly ? pre : pre.map(probe);
+    const post = nativeOnly ? [] : pre.map(probe);
     return { samples, startMs, endMs, startRes, endRes, endPerf, post, routeDrift: [...drift],
-      engineStatsStart: firstEngineStats, engineStats: latestEngineStats };
+      ...(nativeOnly && { startScreen, endScreen: hook.nativeVideoScreen(), timeOrigin: performance.timeOrigin, lagFrames }) };
   };
   handle = requestAnimationFrame(sample);
-  return { startRes, startPerf };
+  return { startRes, startPerf, startScreen };
 }

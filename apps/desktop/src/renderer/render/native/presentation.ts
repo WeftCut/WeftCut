@@ -88,9 +88,22 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
     let condition: PageCondition | null | undefined
     let failedId: string | undefined
     let disposed = false
+    let submission: { submitted: Screen['picture'], renderFailures: number } | undefined
     const surface = createSurface(app, compositor, () => {
+      if (import.meta.env.VITE_WEFTCUT_E2E === '1') submission!.renderFailures++
       if (reason === null && !retiring) drawFailed()
     })
+
+    // The compositor owns the single submit observer. Sample the same render
+    // without displacing it or counting a bind before the low-priority tick.
+    const render = app.render
+    if (import.meta.env.VITE_WEFTCUT_E2E === '1') {
+      submission = { submitted: null, renderFailures: 0 }
+      app.render = () => {
+        render.call(app)
+        submission!.submitted = reason === null ? surface.picture() : null
+      }
+    }
 
     function finish(outcome: GiveBack | 'taken') {
       if (!pending) return
@@ -270,7 +283,7 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
         refresh()
       },
       snapshot(): Screen {
-        return { owner: pending ? 'yielded' : reason === null ? 'engine' : 'pixi', reason, tick,
+        return { ...submission, owner: pending ? 'yielded' : reason === null ? 'engine' : 'pixi', reason, tick,
           waitingForClear: waitingForClear(), waits, clearTimeouts, reports,
           yields, taken, yieldGiveBacks: { ...yieldGiveBacks }, snapshotMs, yieldToPictureMs,
           positionUs: surface.positionUs() ?? position(), picture: surface.picture(),
@@ -283,6 +296,7 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
         finish('ended')
         unsubscribe()
         delete compositor.viewer
+        if (import.meta.env.VITE_WEFTCUT_E2E === '1') app.render = render
         surface.dispose()
         progress.reset()
       },

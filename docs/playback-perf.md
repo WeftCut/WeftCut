@@ -17,30 +17,45 @@ report. GPU numbers off a headless runner are meaningless, so it never runs in C
 ## Running it
 
 Every route runs on Windows, macOS and Linux; a route the machine cannot serve
-reports `unavailable`. From `apps/desktop`:
+reports `unavailable`. From a bootstrapped `apps/desktop`, close the dev app
+and build the addons and the E2E bundle. For engine cells also build the
+release worker with the platform's bundled FFmpeg and libclang as in
+[Build the worker](../apps/desktop/native/video/README.md#build-the-worker-and-inspect-the-live-editor).
+Set the platform variables there before running the worker build below.
 
 ```bash
 npm run napi:build && npm run napi:build:decode   # close the dev app first; it locks the .node
 npm run build:e2e                                  # the __weftcutTest hook; plain build tree-shakes it away
-cargo build --locked --release --manifest-path native/Cargo.toml \
-  -p weftcut-host --bin weftcut-video-host         # the engine route's worker
+cargo build --locked --release --manifest-path native/Cargo.toml -p weftcut-host --bin weftcut-video-host
 cd e2e && npm run bench:decode:fixtures            # shared fixture matrix (~2.5 GB, gitignored)
 npm run bench:playback                             # from e2e/
 ```
 
+For a first cell, generate just H.264 at 1080p and run one track from
+`apps/desktop/e2e`. Windows can compare both deliveries in one sweep.
+
+```sh
+npm run bench:decode:fixtures -- --only h264-1080
+npm run bench:playback -- --resolution 1080 --tracks 1 --route engine --tag first
+# Windows
+npm run bench:playback -- --resolution 1080 --tracks 1 --route engine,engine-copy --tag both
+```
+
 The bench drives the built bundle in `out/`, not the dev server: rebuild
-`build:e2e` after every renderer change you want measured. `npm run e2e --
+`build:e2e` after every main or renderer change you want measured. `npm run e2e --
 --playback-perf` runs it after Playwright.
 
 | flag | default | notes |
 |---|---|---|
 | `--codec h264,hevc,prores,hi10p` | `h264` | fixture is `<codec>-<resolution>` from `BENCH_MATRIX` |
 | `--resolution 1080,2160` | both | composition is created at this size |
-| `--route hw,sw,webcodecs,engine` | `hw,sw,webcodecs` | see route pinning |
+| `--route hw,sw,webcodecs,engine,engine-copy` | `hw,sw,webcodecs` | see route pinning |
+| `--memory-mib N` | automatic | Pin the cooperative memory target for every route to an integer from 1024 through 262144 MiB. Keep pinned and automatic comparisons separate. |
+| `--lead N` | viewer policy | Engine cells only. Accepts 0, 1 or 2 frames. Run separate tags for each lead. Read the actual `routeProof.leadFrames` in the cell. |
 | `--max-tracks N` | 8 | sweeps 1..N, stops after 2 consecutive non-smooth cells |
 | `--tracks 1,3,5` | — | explicit list; disables the early stop |
 | `--window-s` / `--warmup-s` | 20 / 5 | measured window and warm-up |
-| `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells. A sweep including `engine` is refused before launch because the Viewer removes the Pixi rings |
+| `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells. A sweep including either engine route is refused before launch because the Viewer removes the Pixi rings |
 | `--playback-resolution` | `full` | diagnostic only, never a comparison axis |
 | `--trace` / `--ui-probe` | off | Chromium trace (read with `trace-gaps.mjs`) / input-latency probe; perturb the cell, diagnostic only |
 | `--quiet-cpu N` | 20 | the quiet gate's CPU ceiling; a cell run with another value is not a comparison row |
@@ -52,8 +67,12 @@ per-source downgrade cannot leak), ~60–100 s per cell. Reports go to
 `apps/desktop/e2e/bench-results/playback-perf-<date>-<sha>[-<tag>].json`,
 rewritten after every cell.
 
-The software engine cell runs with `WEFTCUT_FORCE_HW_LANE=software`. Each
-fresh run profile pays one hardware probe while staging its source.
+Run a separate software engine cell with `WEFTCUT_FORCE_HW_LANE=software`
+and its own tag. Unset that variable for automatic hardware resolution.
+If a forced lane differs from any planned lane the cell is unavailable.
+Compare rows by actual transport and planned lanes. In particular Windows
+copy currently stages `sw` because D3D11VA requires shared delivery. A
+shared versus copy comparison there also changes decode.
 
 ## What a cell is
 
@@ -68,14 +87,54 @@ codec-confounded:
 | ffmpeg hardware | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=<lane>` | `sourceKind` `native-gpu` and `hwLane` is the lane |
 | ffmpeg software | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=software` | `sourceKind` `sw` |
 | WebCodecs | `webcodecs` | — | `sourceKind` `webcodecs` |
-| engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows, `copy` elsewhere | the native Viewer reports a position before and after the window and Pixi composited nothing between |
+| engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows, `copy` elsewhere | submitted picture, serving plan and ownership checks below |
+| engine-copy | `auto` | `WEFTCUT_NATIVE_VIDEO=copy` on all platforms | same checks, planes delivery |
 
 The hardware lane is `d3d11va` on Windows, `videotoolbox` on macOS, and on
 Linux `nvdec` when an NVIDIA device exists, else `vaapi`. Main keeps `software`
 beside a forced lane, so forcing `software` resolves before any probe or
 `decode_capability.json` write. The engine worker uses the path main names for
-each staged source. The report reads that path, and the reason the Viewer gave
-if it stopped, from the Viewer probe.
+each staged source. The engine waits up to 120 s for ownership with a
+current, submitted picture and a serving plan covering every placed layer.
+Failure to settle is `unavailable`. The sweep shows the last attempt's
+reason and denial detail, or the observed screen when the attempt has
+no terminal event. `routeProof` records the worker, scope, actual transport
+(`shared-d3d11` or `planes`), and each planned clip's layer, index and lane
+(`sw`, `d3d11va`, `videotoolbox`, `nvdec` or `vaapi`). A plan describes
+the worker's choice even if a decoder never opens.
+
+**Settle evidence.** On timeout the benchmark reads the playback history
+and the current inspection budgets once. `settle.events` keeps timed stages,
+denials, refusals, invalid plans, failures, terminal events, yields and
+park/resume edges in journal order, starting just before fixture import.
+The playback journal retains the last 512 lifecycle events. If older events
+fell out, the counts cover only the retained history. `settle.attempts`
+counts sent stages, including retries of the same revision.
+`settle.yields` counts `yielded` rows.
+
+A denied plan can carry `planDenial` on the worker's `Refused` and the
+document's `denied` rows. After a plan grant, a decoder capacity request
+can still fail. Each denied answer creates a `capacityDenied` row with the
+worker, scope, time, governor's `denial` (reason and detail) and a budget
+snapshot. The subsequent `Ended` and `denied` rows carry the admission
+category. For the final attempt, the sweep matches the last capacity
+denial to the ending worker, view, revision, session and category.
+
+`settle.budgets` holds `preview`, `buffers`, `reservedMiB` and `holders` at
+timeout. Capacity denials and yields each carry their own earlier snapshot.
+`settle.screen` is the last page observation, including owner, reason and
+counters. The journal exposes park/resume events but no separate current
+availability value, so `settle.availability` is null when unavailable.
+
+At window open the engine must still own a current submitted picture
+(exact or late, no pending clear). Every sample and the close must have
+the same engine route. A change in Pixi owner composites, give-backs,
+yields, waits, clear timeouts or render failures invalidates the cell, even
+if the engine recovered between samples. A park, denial, failure, refusal
+or terminal event for the view or its worker also invalidates it.
+`routeDrift` names the first observed cause. The benchmark compares main
+receipt times with page window edges using each process's performance
+time origin plus its monotonic timestamp.
 
 For Pixi, `activeClipProbe` gives each layer's live `sourceKind`, hardware
 plan (`hwLane`) and source key (`builtFromKey` carrying `:original:`). A plan
@@ -86,25 +145,34 @@ hardware plan, a positive `hwFallbackCount` and a diagnostic containing
 `admissionSpills` and sets `routePure` to false. An unresolved hardware lane
 or a cell entirely on admission spills is `unavailable`.
 
-The route is judged once it has settled. The bench pins the route after
-import, so every layer swaps its source: the new source opens while the old
-one still holds its hardware session, the budget refuses some of them, and
-the pool promotes them once the old sources close. The opening probe waits
+Pixi routes are judged once they have settled. A new source can open
+while the old one still holds its hardware session. The pool promotes
+refused layers once the old sources close. The opening probe waits
 until no layer has a swap pending and, on the shared-texture lane, the
 admission budget holds one session per layer reading `native-gpu`. A layer
 that reads `native-gpu` with a budget refusal on record is on route. A
-route that does not settle in 120 s is `invalid`. A refused cell (drift or
+Pixi route that does not settle in 120 s is `invalid`. A refused cell (drift or
 `unavailable`) keeps its probe rows, console lines and a budget snapshot.
 
 Each sample and the closing probe check the initial lane, plan, source key
 and fallback count. A changed count catches a fallback followed by recovery
 between samples. Drift or a vanished clip makes the cell `invalid`, with
-`routeDrift` in the report and the reason in the sweep table. An engine
-cell whose Viewer hands the picture back to Pixi is also invalid.
+`routeDrift` in the report and the reason in the sweep table.
 
 **Pinned conditions.** `playback_resolution: full`; `prefer_proxies` false via
 the test hook (the raw IPC command does not reach the renderer store); a
 per-media override forces Original; both are read back into the cell.
+
+**Memory target.** Before creating the project, each scratch profile saves
+`resource_policy.memory_mib` through `app_settings_set`. The cooperative
+target affects admission of decoders, caches and jobs. The header and
+`config.memoryMiB` identify the choice. Each cell keeps `memory.requestedMiB`
+(null for automatic) and the app's returned `memory.effective` allocation,
+including `memory_mib` and `work_mib`. The sweep prints effective MiB even
+for unavailable cells. Missing allocation evidence or a different target
+from the requested value makes the cell `invalid`. A pinned cell is not
+comparable with an automatic cell, even if both happen to report the same
+target.
 
 **Quiet gate.** Before measuring, total Electron CPU must stay under 20 % *and*
 the derivative-job pill must be absent for four consecutive polls. A failed
@@ -143,10 +211,19 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   of bar colours, green levels, changes and any capture or classification error.
   Two captures can establish movement between the edges only.
 - **What was shown** (`e2e/scripts/playback-perf-measure.mjs`). One animation
-  callback reads the last tick's position and every clip's bound PTS
-  (`activeClipProbe` for Pixi). For the engine, `visibleSourceTimeUs` still
-  supplies the Viewer's composition position for every clip. This cannot
-  establish which source pictures the engine decoded.
+  callback reads the last tick's position. Pixi supplies each clip's
+  bound PTS through `activeClipProbe`. The engine sampler reads
+  `nativeVideoScreen().submitted`, updated only after a successful render.
+  This establishes submission, without waiting for GPU completion. After
+  the window the benchmark joins that identity to the worker publication
+  by view, revision, epoch and grid position within the serving worker
+  session. The worker's `Planned` clips map selection indices to layers.
+  Each layer gets its selected `ptsUs`, or null if absent. A missing or
+  ambiguous publication invalidates the measurement. The E2E playback
+  journal, read with `app.nativeVideoInspection("playback")`, retains
+  4,096 publications without pixels, 512 progress reports
+  and 512 other events separately. The page sampler caps samples and
+  late-tick distances at 20,000 each. These cover 20 s at 120 Hz.
   For these source-zero, 1× clips, composition frame *n* expects source frame
   `floor(n × source fps / composition fps)`. Round each PTS to the nearest
   source index to absorb microsecond rounding. A frame is `shown` only if
@@ -164,20 +241,29 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   It counts as missed once the playhead moves on without a match, because
   the requested picture never appeared. A faster source follows the same
   grid rule (60 fps at 30 fps expects frame `2n`).
-- **Engine output** (engine cells): the engine session's own counters, as
-  their change over the window. A frame's window is the stretch of the clock
-  that selects it. `published`: pictures finished before the clock left their
-  frame's window; the engine works ahead of the clock, so most finish before
-  the window starts. `late`: pictures finished after their window ended; the
-  engine discards them. `skipped`: frames the engine never started, because
-  the clock passed them while an earlier picture was rendering. `replaced`:
-  published pictures whose window ended before the engine could hand them out
-  (all Viewer outputs were still in flight). `late` and `skipped` are
-  frames the engine did not produce in time; `replaced`, and `published` minus
-  the page's `shown`, are pictures it produced that did not reach the screen.
-  The page learns the counters with each accepted observation (one every
-  80 ms while playing), so a window's numbers are exact to a few frames, not
-  to one. They restart with each engine session.
+- **Engine output** (`engineStats`). Page `ticks` are window deltas by
+  outcome. `medianFrames` and `maxFrames` measure how many frames the
+  selected picture trailed the tick on late ticks, zero with none. These
+  are selection lag, distinct from the configured prediction lead.
+
+  Main receives cumulative `Progress` while serving, at most once every
+  100 ms. Reports can coalesce or be skipped. Subtract the last reports
+  received by the opening and closing edges of the same attempt. Without
+  two reports the worker deltas stay empty. These edges can differ from
+  frame samples by several pictures. `Ended` also carries final counters
+  and invalidates the cell if received during the window.
+
+  `scheduling` counts publications and pictures late at completion, while
+  waiting for an output or during copy, plus skipped grid frames, recovery
+  entries, discontinuities and prediction expiries. The outer `published`
+  counts actual worker handoffs. Divide window totals for decode wait,
+  mutex wait, draw recording and submission, readback wait, publication
+  wait and output starvation by those handoffs for `perPictureUs`. A
+  window with no handoffs has no per-picture cost. `timingUs` gives
+  p50/p95/max microseconds from copy start to completion and from completion
+  to publication, over all publications received during the window.
+  `decoder` counts opens, closes, seek attempts, seek vetoes and decoded
+  frames. Only the screen samples determine what was shown.
 - **Stage timers** (`renderer/render/perf/stageTimers.ts`): `tickInterval`,
   `rafInterval`, `rafLag`, `tickTotal`, `clockTick`, `anchor`, `composite`,
   `audio`, `sceneRebuild`, `layerSweep` and its per-layer sub-stages
@@ -215,9 +301,36 @@ once `positionUs` is observed advancing, and counters reset after warm-up.
   A hardware clip whose frames fell back to the one-pixel proof
   (`proofFallbacks`) invalidates the cell: it measured a read completion the
   product does not run with a preview surface up.
-- **Resources**: per-process CPU/memory from `app.getAppMetrics()` at 2 Hz;
-  Windows `typeperf` `VideoDecode`/`3D` engine counters at 1 Hz (machine-wide,
-  empty off Windows).
+- **Resources.** The app rows (`metrics.cpu`, `metrics.memMb`) sample
+  `app.getAppMetrics()` at 2 Hz. They exclude `weftcut-video-host`, a
+  separate child of main. Electron reports CPU as a percentage of the
+  machine (see [main metrics](../apps/desktop/src/main/metrics.ts)).
+  Windows `typeperf` samples machine-wide `VideoDecode` and `3D` counters
+  at 1 Hz. Those columns stay empty elsewhere.
+
+  For engine cells the benchmark matches the serving plan's worker ID to
+  its E2E `spawned` event and pins that PID (`routeProof.pid`). If the
+  association is missing, the row stays empty and `metrics.workerError`
+  explains why. The benchmark reads the OS from
+  outside the app at window open and on the same 500 ms timer as the app
+  rows, keeping up to 512 readings. A replacement invalidates the window.
+  The host row (`metrics.worker`) gives sample count, mean and peak CPU,
+  and mean and peak resident memory in MiB. The sweep includes host mean
+  CPU. **100% host CPU means one busy core** across all worker threads.
+  Divide by the logical processor count before adding it to Electron's
+  percentages. Mean CPU uses the change in process CPU time divided by
+  elapsed wall time between the first and last reads. Peak CPU uses the
+  busiest interval. A final OS read after the window verifies that the
+  process survived the last interval and is excluded from the averages.
+  A failed read, fewer than two readings or a counter reset leaves the
+  row empty. A worker exit inside the window invalidates the cell.
+
+  | OS | Cumulative CPU | Resident memory |
+  |---|---|---|
+  | Windows | One PowerShell process per cell reads `TotalProcessorTime` via .NET | `WorkingSet64` in bytes, including shared pages |
+  | macOS | `/bin/ps` reports `time` in minutes, seconds and hundredths | `rss` in KiB |
+  | Linux | `/proc/<pid>/stat` user and system ticks at `getconf CLK_TCK` | RSS pages at `getconf PAGESIZE`, subject to kernel RSS accounting accuracy |
+
 - **Motif reads**: per-Motif rows and the `perf.motifReader` snapshot (lane
   reads, misses, fallbacks, `scaleDiv`, median stage times). Motif frames are
   read at Playback Resolution

@@ -64,6 +64,8 @@ export interface Screen {
   ticks: Record<Outcome, number>
   giveBacks: Partial<Record<GiveBack, number>>
   ownerCompositeCount: number
+  submitted?: PictureIdentity | null
+  renderFailures?: number
 }
 
 export type Open = Opening & {

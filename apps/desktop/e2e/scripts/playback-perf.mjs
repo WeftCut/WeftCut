@@ -13,13 +13,8 @@
 // table reports the other half — where each decoded frame WENT — from
 // `FrameRing`'s `fate` (see `FrameRingFate`).
 //
-// One axis, PINNED per cell and VERIFIED per layer via `activeClipProbe` before
-// and after the measured window rather than trusted: a cell whose clips drifted
-// off the pin reports the run invalid, so a downgraded lane can never be
-// published under the label it drifted from.
-//   route — the page's three decode paths and the native engine (`ROUTE_SPEC`
-//           below), all measured on ONE fixture so a route comparison is never
-//           codec-confounded.
+// Prove Pixi routes from live clips and engine routes from submitted pictures
+// and the worker's serving plan. Both use the same frame grid and screen gate.
 // The hardware route's read completion is verified too: a clip whose frames
 // fell back from the slot fence to the one-pixel proof invalidates the cell.
 //
@@ -46,13 +41,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, execFileSync, execSync } from "node:child_process";
+import { promisify } from "node:util";
+import { createInterface } from "node:readline";
+import { spawn, execFile, execFileSync, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode, routeUnsettled,
-  startVisibleFrameSampler, windowError,
+  engineOpeningError, enginePinError, enginePlan, engineRoute, engineWindow, startVisibleFrameSampler, windowError,
+  memoryPinError, memoryTarget, servingPid, settleFailure, workerMetrics, workerReport, workerSample,
 } from "./playback-perf-measure.mjs";
 import { electronBinPath } from "../lib/electron-bin.mjs";
 
@@ -69,9 +67,6 @@ const log = (m) => console.log(`[playback-perf] ${m}`);
 /// Thrown, never `process.exit`ed — exiting inside a try skips the `finally` and
 /// leaks the Electron process plus the temp dirs.
 class InvalidRun extends Error {}
-/// The machine cannot serve the pinned route (no such hardware lane, no engine
-/// worker): a fact about the machine, reported for the cell.
-class RouteUnavailable extends Error {}
 // Chromium switches for a machine with no GPU, as the E2E driver takes them
 // (`GL_SWITCHES` in electron/helpers/driver.ts). Unset on a machine being
 // measured: its own GPU stack is what the numbers are about.
@@ -86,6 +81,8 @@ const arg = (name, dflt) => {
 const CODECS = arg("codec", "h264").split(",");
 const RESOLUTIONS = arg("resolution", "1080,2160").split(",");
 const ROUTES = arg("route", "hw,sw,webcodecs").split(",");
+const LEAD = argv.includes("--lead") ? arg("lead", "") : undefined;
+const isEngine = (route) => route === "engine" || route === "engine-copy";
 const MAX_TRACKS = Number(arg("max-tracks", "8"));
 const EXPLICIT_TRACKS = arg("tracks", "") ? arg("tracks", "").split(",").map(Number) : null;
 const WINDOW_S = Number(arg("window-s", "20"));
@@ -158,14 +155,6 @@ const ROUTE_SPEC = {
     sourceKind: "webcodecs",
     keyPrefix: "webcodecs:original:",
   },
-  // The native Viewer owns the picture: no clip is built in the page, so the
-  // route is proved by the Viewer's position and by Pixi not compositing.
-  engine: {
-    label: "engine",
-    setting: "auto",
-    sourceKind: "engine",
-    keyPrefix: "",
-  },
 };
 
 /// The hardware lane this machine's OS offers. Linux has two; the NVIDIA one
@@ -182,11 +171,7 @@ function routeSpec(route) {
     const lane = hardwareLane();
     return { ...spec, env: { WEFTCUT_FORCE_HW_LANE: lane }, hwLane: lane };
   }
-  if (route === "engine") {
-    // As `configured_backend` in the host crate chooses.
-    const mode = process.platform === "win32" ? "viewer" : "copy";
-    return { ...spec, env: { WEFTCUT_NATIVE_VIDEO: mode }, nativeMode: mode };
-  }
+  if (isEngine(route)) return engineRoute(route, process.platform, LEAD, process.env.WEFTCUT_FORCE_HW_LANE);
   return spec;
 }
 
@@ -221,7 +206,17 @@ if (REPORT_ONLY) {
 }
 
 // ── Preconditions ───────────────────────────────────────────────────────────
-if (REPLAY_AFTER_WARMUP && ROUTES.includes("engine")) {
+let memoryMiB;
+try { memoryMiB = memoryTarget(argv.includes("--memory-mib") ? arg("memory-mib", "") : undefined); }
+catch (error) {
+  console.error(`[playback-perf] ${error.message}`);
+  process.exit(2);
+}
+if (LEAD !== undefined && !/^[012]$/.test(LEAD)) {
+  console.error("[playback-perf] --lead must be 0, 1 or 2.");
+  process.exit(2);
+}
+if (REPLAY_AFTER_WARMUP && ROUTES.some(isEngine)) {
   console.error("[playback-perf] --replay-after-warmup requires Pixi clip rings and cannot run with the engine route.");
   process.exit(2);
 }
@@ -253,8 +248,8 @@ for (const codec of CODECS) {
       process.exit(2);
     }
     for (const route of ROUTES) {
-      if (!ROUTE_SPEC[route]) {
-        console.error(`[playback-perf] unknown route ${route} (hw|sw|webcodecs|engine)`);
+      if (!isEngine(route) && !ROUTE_SPEC[route]) {
+        console.error(`[playback-perf] unknown route ${route} (hw|sw|webcodecs|engine|engine-copy)`);
         process.exit(2);
       }
       legs.push({ codec, res: Number(res), route, fixture, file, sourceRate });
@@ -306,6 +301,66 @@ function startGpuSampler() {
     }
   });
   return { stop: () => { child.kill(); return { videoDecode, gpu3d }; } };
+}
+
+// Electron excludes the standalone video host. Pin its PID once before
+// warm-up and keep all resource reads out of the app.
+async function startWorkerSampler(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  const samples = [];
+  let child, units, read;
+  let pending;
+  async function sample() {
+    const raw = await read().catch(() => "");
+    return workerSample(process.platform, raw, pid, units);
+  }
+  if (process.platform === "win32") {
+    // Starting a new PowerShell on each poll would compete with playback.
+    child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+      $ErrorActionPreference = 'Stop'
+      $p = [Diagnostics.Process]::GetProcessById(${pid})
+      while ($null -ne [Console]::ReadLine()) {
+        $p.Refresh()
+        if ($p.HasExited) { break }
+        [Console]::WriteLine("$($p.Id) $($p.TotalProcessorTime.Ticks) $($p.WorkingSet64)")
+      }`], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    read = async () => {
+      child.stdin.write("\n");
+      return (await lines.next()).value ?? "";
+    };
+  } else if (process.platform === "darwin") {
+    read = async () => (await promisify(execFile)("/bin/ps", ["-p", String(pid), "-o", "pid=", "-o", "time=", "-o", "rss="],
+      { env: { ...process.env, LC_ALL: "C" }, timeout: 1000 })).stdout;
+  } else if (process.platform === "linux") {
+    const unit = async (key) => Number((await promisify(execFile)("getconf", [key])).stdout);
+    try { units = { ticksPerSecond: await unit("CLK_TCK"), pageBytes: await unit("PAGESIZE") }; }
+    catch { return null; }
+    read = () => fs.promises.readFile(`/proc/${pid}/stat`, "utf8");
+  } else return null;
+  const close = () => child?.kill();
+  return {
+    poll() {
+      if (pending || samples.length >= 512) return;
+      pending = sample().then((row) => {
+        samples.push(row && { ...row, atMs: performance.now() });
+        pending = null;
+      });
+    },
+    async finish() {
+      const timeout = setTimeout(close, 1000);
+      try {
+        await pending;
+        return workerMetrics(samples, await sample());
+      } finally {
+        clearTimeout(timeout);
+        close();
+      }
+    },
+    close,
+  };
 }
 
 /// Aggregate `app.getAppMetrics()` samples per process type. Attribution is the
@@ -670,8 +725,9 @@ async function envBlock() {
 /// sampled. One launch per cell: a HW failure or a total-ffmpeg failure marks a
 /// source software-only / webcodecs-only for the REST OF THE SESSION and never
 /// re-promotes, so a reused app would let one bad cell poison every later one.
-async function runCell(leg, tracks) {
+async function runCell(leg, tracks, memory) {
   const spec = routeSpec(leg.route);
+  const nativeOnly = isEngine(leg.route);
   const [width, height] = RES_DIMS[leg.res];
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "weftcut-pbperf-"));
   const projectParent = fs.mkdtempSync(path.join(os.tmpdir(), "weftcut-pbperf-proj-"));
@@ -685,6 +741,7 @@ async function runCell(leg, tracks) {
   const consoleErrors = [];
   let gpuSampler = null;
   let metricsTimer = null;
+  let workerSampler;
   let replayGate = { used: false };
   try {
     const page = await app.firstWindow({ timeout: 60_000 });
@@ -715,10 +772,14 @@ async function runCell(leg, tracks) {
 
     // Settings BEFORE any layer exists: `ensureClip` reads `decode_engine` live,
     // so a late flip would resolve the first clip on the wrong engine.
-    await page.evaluate(
+    const settings = await page.evaluate(
       (patch) => window.api.backend.invoke("app_settings_set", { patch }),
-      { decode_engine: spec.setting, playback_resolution: PLAYBACK_RESOLUTION, preview_effects_enabled: true },
+      { decode_engine: spec.setting, playback_resolution: PLAYBACK_RESOLUTION, preview_effects_enabled: true,
+        resource_policy: { memory_mib: memory.requestedMiB } },
     );
+    memory.effective = settings.resource_allocation ?? null;
+    const pinError = memoryPinError(memory);
+    if (pinError) throw new InvalidRun(pinError);
 
     await page.evaluate(
       (o) => window.__weftcutTest.newProjectAndEnter(o),
@@ -737,6 +798,8 @@ async function runCell(leg, tracks) {
 
     // Every clip starts at source zero and plays at 1×: `measureVisibleFrames`
     // maps a composition frame to a source frame on that assumption.
+    // Admission can fail while the import and layer edits are still in flight.
+    const settleStart = performance.timeOrigin + performance.now();
     const placed = await page.evaluate(
       async ({ file, n }) => {
         try {
@@ -781,33 +844,31 @@ async function runCell(leg, tracks) {
     // unresolved clip reads as `null`, not as the wrong lane.
     const deadline = Date.now() + 120_000;
     let pre = null;
-    let engineProof = null;
-    if (leg.route === "engine") {
+    const inspect = async () => JSON.parse(await app.evaluate(({ app }) => app.nativeVideoInspection("playback")));
+    let settled, leadFrames, pid;
+    if (nativeOnly) {
       for (;;) {
-        // The preview registers its hook after the page loads: until then
-        // the hook throws, as `probeAll` allows for below.
-        engineProof = await page.evaluate((id) => {
-          try {
-            return {
-              nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
-              engineStats: window.__weftcutTest.previewResourceProbe()?.engineStats ?? null,
-              decodePaths: window.__weftcutTest.previewResourceProbe()?.decodePaths ?? null,
-              endReason: window.__weftcutTest.previewResourceProbe()?.endReason ?? null,
-              sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
-              ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
-            };
-          } catch { return null; }
-        }, placed.layerIds[0]);
-        if (engineProof?.endReason) {
-          throw new RouteUnavailable(
-            `native Viewer ended: ${engineProof.endReason}`,
-          );
+        const screen = await page.evaluate(() => window.__weftcutTest.nativeVideoScreen?.());
+        const expired = Date.now() >= deadline;
+        const current = !engineOpeningError(screen);
+        if (expired || current) {
+          const journal = await inspect();
+          leadFrames = journal.leadFrames;
+          if (current) settled = enginePlan(journal.events, screen.submitted, placed.layerIds);
+          if (settled) {
+            pid = servingPid(journal.events, settled);
+            break;
+          }
+          if (expired) {
+            const inspection = JSON.parse(await app.evaluate(({ app }) => app.nativeVideoInspection()));
+            return { tracks, routeProof: { leadFrames }, ...settleFailure(journal, inspection, screen, settleStart) };
+          }
         }
-        if (engineProof && engineProof.nativePositionUs !== null && Number.isFinite(engineProof.sourceUs)) break;
-        if (Date.now() > deadline) throw new RouteUnavailable("native Viewer produced no visible picture");
         await sleep(250);
       }
-      pre = placed.layerIds.map((layerId) => ({ layerId, sourceKind: "engine", builtFromKey: "engine" }));
+      const error = enginePinError(settled, spec);
+      if (error) return { kind: "unavailable", tracks, error, routeProof: { ...settled, leadFrames } };
+      pre = settled.clips;
     } else {
       for (let unsettled = null; ;) {
         pre = await probeAll();
@@ -834,11 +895,15 @@ async function runCell(leg, tracks) {
       }
     }
     const laneMixPre = {};
-    for (const p of pre) laneMixPre[p.sourceKind] = (laneMixPre[p.sourceKind] ?? 0) + 1;
-    const { routeDrift, admissionSpills, unavailable } = checkRoute(pre, spec);
-    const routePure = pre.every((p) => p.sourceKind === spec.sourceKind);
+    for (const p of pre) {
+      const lane = nativeOnly ? p.lane : p.sourceKind;
+      laneMixPre[lane] = (laneMixPre[lane] ?? 0) + 1;
+    }
+    const { routeDrift, admissionSpills, unavailable } = nativeOnly
+      ? { routeDrift: [], admissionSpills: [], unavailable: false } : checkRoute(pre, spec);
+    const routePure = nativeOnly ? Object.keys(laneMixPre).length === 1 : pre.every((p) => p.sourceKind === spec.sourceKind);
     // A refused cell keeps what refused it: the probe rows and the lane's console lines.
-    const routeProof = leg.route === "engine" ? null
+    const routeProof = nativeOnly ? { ...settled, leadFrames, pid }
       : pre.map((p) => ({ layerId: p.layerId, sourceKind: p.sourceKind, hwLane: p.hwLane ?? null,
         builtFromKey: p.builtFromKey, hwDiagnostic: p.hwDiagnostic, hwFallbackCount: p.hwFallbackCount }));
     if (routeDrift.length || unavailable) {
@@ -851,6 +916,8 @@ async function runCell(leg, tracks) {
       return { kind: "unavailable", ...refused,
         error: `${spec.hwLane} unavailable for this fixture (resolved ${pre.map((p) => p.sourceKind).join(", ")})` };
     }
+
+    if (nativeOnly) workerSampler = await startWorkerSampler(pid);
 
     // ── Quiet gate ─────────────────────────────────────────────────────────
     // Import kicks background work that would otherwise land inside the
@@ -988,17 +1055,19 @@ async function runCell(leg, tracks) {
     // texture allocations stay out of the distribution.
     await page.evaluate(() => window.__weftcutTest.stageProfilingReset());
     const stallProbeSupport = await installStallProbes(page, TIMER_PROBE_MS);
-    const { startRes, startPerf } = await page.evaluate(startVisibleFrameSampler, {
-      pre, fps: COMP_FPS, nativeOnly: leg.route === "engine",
+    const { startRes, startPerf, startScreen } = await page.evaluate(startVisibleFrameSampler, {
+      pre, fps: COMP_FPS, nativeOnly,
     });
-    // The Viewer hands the picture back to Pixi for the rest of the session
-    // when it misses the playhead for too long (`fallback` in nativeViewer.ts).
-    if (leg.route === "engine" && (startRes?.nativePositionUs ?? null) === null)
-      throw new InvalidRun(`native Viewer gave the picture back to Pixi before the window opened (play start or warm-up); engine counters ${JSON.stringify(startRes?.engineStats ?? null)}`);
+    if (nativeOnly) {
+      const error = engineOpeningError(startScreen);
+      if (error) return { ...cellValidity([`engine at window open: ${error}`]), tracks, routeProof, routePure: false };
+    }
 
     gpuSampler = startGpuSampler();
     const metricSamples = [];
+    workerSampler?.poll();
     metricsTimer = setInterval(() => {
+      workerSampler?.poll();
       void readMetrics().then((m) => metricSamples.push(m)).catch(() => {});
     }, 500);
 
@@ -1031,13 +1100,17 @@ async function runCell(leg, tracks) {
       delete window.__pbperfVisibleFrames;
       return capture;
     });
+    const sampler = workerSampler;
+    workerSampler = null;
+    const workerDone = sampler?.finish();
     if (!visibleCapture) throw new InvalidRun("frame sampler missing at window close");
-    const { samples: visibleSamples, endRes, endPerf, post, routeDrift: drift } = visibleCapture;
+    const { endRes, endPerf, post, routeDrift: drift } = visibleCapture;
     const wallS = (visibleCapture.endMs - visibleCapture.startMs) / 1000;
-    const visibleMeasure = measureVisibleFrames(visibleSamples, {
+    const measure = () => measureVisibleFrames(visibleCapture.samples, {
       compositionRate: { num: COMP_FPS, den: 1 },
       sourceRate: leg.sourceRate,
     });
+    let visibleMeasure = nativeOnly ? null : measure();
     if (UI_PROBE) {
       const input = await inputProbe.stop();
       const playhead = await drainUiProbes(page);
@@ -1056,38 +1129,29 @@ async function runCell(leg, tracks) {
       .catch(() => null);
     const stages = await page.evaluate(() => window.__weftcutTest.stageProfilingSnapshot());
     const { longFrames, timer: timerCadence } = await drainStallProbes(page);
-    let engineProofPost = null;
-    if (leg.route === "engine") {
-      engineProofPost = await page.evaluate((id) => ({
-        nativePositionUs: window.__weftcutTest.previewResourceProbe()?.nativePositionUs ?? null,
-        engineStats: window.__weftcutTest.previewResourceProbe()?.engineStats ?? null,
-        decodePaths: window.__weftcutTest.previewResourceProbe()?.decodePaths ?? null,
-        endReason: window.__weftcutTest.previewResourceProbe()?.endReason ?? null,
-        sourceUs: window.__weftcutTest.visibleSourceTimeUs(id),
-        ownerCompositeCount: window.__weftcutTest.previewResourceProbe()?.ownerCompositeCount ?? null,
-      }), placed.layerIds[0]);
-      if (engineProofPost.nativePositionUs === null || !Number.isFinite(engineProofPost.sourceUs)
-        || engineProofPost.ownerCompositeCount !== engineProof.ownerCompositeCount) {
-        const lastNative = visibleSamples.findLast((sample) => sample.visible.some((row) => row.sourceUs !== null));
-        drift.push(
-          "native Viewer gave the picture back to Pixi "
-          + (lastNative ? `${Math.round(lastNative.atMs - visibleSamples[0].atMs)} ms into the window` : "as the window opened")
-          + ` (Pixi composites ${engineProof.ownerCompositeCount} → ${engineProofPost.ownerCompositeCount}); engine counters ${JSON.stringify(engineProofPost.engineStats ?? visibleCapture.engineStats)}`,
-        );
-      }
-    }
     const screenAfter = await capturePreview(page);
     await page.evaluate(() => window.__weftcutTest.transportPause());
     await page.evaluate(() => window.__weftcutTest.stageProfilingSet(false));
 
     // ── Derived ────────────────────────────────────────────────────────────
     const screen = measureScreen(screenBefore, screenAfter, width, height);
+    let engineStats = null;
+    if (nativeOnly) {
+      const journal = await inspect();
+      const result = engineWindow(visibleCapture, journal, placed.layerIds, settled);
+      Object.assign(routeProof, result.plan, { startScreen, endScreen: visibleCapture.endScreen });
+      if (result.error) drift.push(result.error);
+      if (drift.length) return { ...cellValidity(drift, null, screen), tracks, screen, routeProof, routePure: false };
+      engineStats = result.stats;
+      visibleCapture.samples = result.samples;
+      visibleMeasure = measure();
+    }
     const contentS = ((endRes?.positionUs ?? 0) - (startRes?.positionUs ?? 0)) / 1e6;
     const presented = (endRes?.presentedCompositeCount ?? 0) - (startRes?.presentedCompositeCount ?? 0);
     const compFrames = Math.max(1, contentS * COMP_FPS);
     const dropped = (endPerf?.underrun?.droppedFrames ?? 0) - (startPerf?.underrun?.droppedFrames ?? 0);
     const startByLayer = new Map((startPerf?.clips ?? []).map((c) => [c.layerId, c]));
-    const perClip = leg.route === "engine" ? [] : (endPerf?.clips ?? []).map((c) => {
+    const perClip = nativeOnly ? [] : (endPerf?.clips ?? []).map((c) => {
       const s = startByLayer.get(c.layerId);
       return {
         layerId: c.layerId,
@@ -1143,13 +1207,6 @@ async function runCell(leg, tracks) {
       };
     });
     const visibleFrameCount = visibleMeasure.totalFrames;
-    // Read from the frame sampler, not from the probes around it: the window's
-    // setup and teardown run between those probes and would count as output.
-    const engineStats = leg.route === "engine" && visibleCapture.engineStats
-      ? Object.fromEntries(["published", "replaced", "late", "skipped"].map((name) => [
-        name, counterDelta(visibleCapture.engineStatsStart?.[name], visibleCapture.engineStats[name]),
-      ]))
-      : null;
     const visibleStaleFrames = visibleMeasure.staleFrames;
     // ── Read-completion verification ───────────────────────────────────────
     // Held to the same standard as the route pin, and invalid on the same
@@ -1163,6 +1220,7 @@ async function runCell(leg, tracks) {
       ? `read completion fell back to the one-pixel proof — ${proofDrift.join("; ")}`
       : windowError(visibleCapture, visibleMeasure, COMP_FPS);
     const metrics = aggregateMetrics(metricSamples);
+    if (nativeOnly) Object.assign(metrics, workerReport(routeProof, await workerDone));
 
     return {
       ...cellValidity(drift, error, screen),
@@ -1172,17 +1230,13 @@ async function runCell(leg, tracks) {
       contentS,
       realtimeRatio: contentS / wallS,
       nativeMode: spec.nativeMode ?? null,
-      workerDecodePath: visibleCapture.decodePaths,
-      endReason: visibleCapture.endReason,
       hardwareLane: spec.hwLane ?? null,
-      routeProof: leg.route === "engine"
-        ? { nativePre: engineProof, nativePost: engineProofPost }
-        : routeProof,
+      routeProof,
       // Pixi's counters: it does not composite while the Viewer holds the picture.
-      presentedFps: leg.route === "engine" ? null : presented / wallS,
-      dropped: leg.route === "engine" ? null : dropped,
+      presentedFps: nativeOnly ? null : presented / wallS,
+      dropped: nativeOnly ? null : dropped,
       compFrames,
-      dropRatio: leg.route === "engine" ? null : dropped / compFrames,
+      dropRatio: nativeOnly ? null : dropped / compFrames,
       routePure: routePure && drift.length === 0,
       laneMix: laneMixPre,
       admissionSpills,
@@ -1217,8 +1271,8 @@ async function runCell(leg, tracks) {
       motifReader: endPerf?.motifReader ?? null,
       compositeMsMax: endPerf?.compositeMsMax ?? null,
       swapsInFlight: endPerf?.swapsInFlight ?? null,
-      stages: leg.route === "engine" ? null : stages,
-      visibleSamples,
+      stages: nativeOnly ? null : stages,
+      visibleSamples: visibleCapture.samples,
       visiblePerClip: visibleMeasure.perClip,
       visibleCompositionFrames: visibleFrameCount,
       visibleStaleFrames,
@@ -1228,8 +1282,6 @@ async function runCell(leg, tracks) {
       missedShare: visibleMeasure.missedShare,
       shownFrames: visibleMeasure.shownFrames,
       engineStats,
-      enginePublishedShare: engineStats?.published != null && visibleFrameCount ? engineStats.published / visibleFrameCount : null,
-      enginePublishedNotShown: engineStats?.published != null ? engineStats.published - visibleMeasure.shownFrames : null,
       skippedFrames: visibleMeasure.skippedFrames,
       pendingFrames: visibleMeasure.pendingFrames,
       latenessP50Ms: visibleMeasure.latenessP50Ms,
@@ -1243,6 +1295,7 @@ async function runCell(leg, tracks) {
       uiProbe,
       perClip,
       ...barrierCosts(perClip, wallS),
+      ...(nativeOnly && { fenceSpinShare: null }),
       hwBudgetAtEnd,
       metrics,
       gpu: {
@@ -1255,6 +1308,7 @@ async function runCell(leg, tracks) {
     };
   } finally {
     if (metricsTimer) clearInterval(metricsTimer);
+    workerSampler?.close();
     if (gpuSampler) gpuSampler.stop();
     await app.close().catch(() => {});
     fs.rmSync(userData, { recursive: true, force: true });
@@ -1309,7 +1363,7 @@ if (REPLAY_AFTER_WARMUP)
 fs.mkdirSync(RESULTS_DIR, { recursive: true });
 const report = {
   env,
-  config: { windowS: WINDOW_S, warmupS: WARMUP_S, maxTracks: MAX_TRACKS, compFps: COMP_FPS,
+  config: { memoryMiB, windowS: WINDOW_S, warmupS: WARMUP_S, maxTracks: MAX_TRACKS, compFps: COMP_FPS,
     dropBudget: DROP_BUDGET, presentFloor: PRESENT_FLOOR, tracks: EXPLICIT_TRACKS,
     playbackResolution: PLAYBACK_RESOLUTION, quietCpu: QUIET_CPU, glSwitches: GL_SWITCHES,
     replayUsed: REPLAY_AFTER_WARMUP, trace: TRACE, traceS: TRACE_S, uiProbe: UI_PROBE },
@@ -1331,12 +1385,14 @@ for (const leg of legs) {
   const plan = EXPLICIT_TRACKS ?? Array.from({ length: MAX_TRACKS }, (_, i) => i + 1);
   for (const tracks of plan) {
     log(`${entry.label} · ${tracks} track(s) …`);
+    const memory = { requestedMiB: memoryMiB, effective: null };
     let cell;
     try {
-      cell = await runCell(leg, tracks);
+      cell = await runCell(leg, tracks, memory);
     } catch (e) {
-      cell = { kind: e instanceof RouteUnavailable ? "unavailable" : e instanceof InvalidRun ? "invalid" : "error", tracks, error: String(e?.message ?? e) };
+      cell = { kind: e instanceof InvalidRun ? "invalid" : "error", tracks, error: String(e?.message ?? e) };
     }
+    cell.memory = memory;
     if (cell.kind === "ok" && tracks === 1) baseline = cell;
     const v = verdict(cell, baseline);
     cell.verdict = v;
@@ -1388,13 +1444,18 @@ function printTables(report) {
   const f = (n, d = 1) => (Number.isFinite(n) ? n.toFixed(d) : "—");
   const pctOf = (part, whole) => (whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : "—");
 
+  const target = report.config?.memoryMiB;
+  if (target !== undefined) console.log(`\nMemory target ${target === null ? "automatic" : "pinned at " + target + " MiB"}`);
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main | CPU rend | CPU gpu | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | engine published | engine replaced | engine late | engine skipped | engine published/window frames | published not shown | hardware lane | native mode | worker decoder |");
-  console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | transport | planned lanes | lead | error |");
+  console.log("|" + "---|".repeat(47));
   for (const leg of report.legs) {
     for (const c of leg.cells) {
+      const effectiveMiB = c.memory?.effective?.memory_mib ?? "—";
+      const proof = c.routeProof;
+      const delivery = `${proof?.transport ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"}`;
       if (c.kind !== "ok") {
-        console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} |${" |".repeat(41)} ${(c.error ?? "").replaceAll("|", "¦")} |`);
+        console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} | ${effectiveMiB} |${" |".repeat(39)} ${delivery} | ${(c.error ?? "").replaceAll("|", "¦")} |`);
         continue;
       }
       const s = c.stages?.byStage ?? {};
@@ -1414,13 +1475,27 @@ function printTables(report) {
       const fenceForced = max(c.perClip.map((p) => p.fenceForcedWaits).filter((x) => x !== null));
       const barN = median(c.perClip.map((p) => p.barrierN).filter((x) => x !== null));
       console.log(
-        `| ${leg.label} | ${c.tracks} | ${c.verdict.pass ? "smooth" : "STUTTER"} | ${f(c.dropRatio === null ? NaN : c.dropRatio * 100, 2)} | ${f(c.presentedFps)} | ${f(dec)} | ` +
+        `| ${leg.label} | ${c.tracks} | ${c.verdict.pass ? "smooth" : "STUTTER"} | ${effectiveMiB} | ${f(c.dropRatio === null ? NaN : c.dropRatio * 100, 2)} | ${f(c.presentedFps)} | ${f(dec)} | ` +
         `${f(s.tickInterval?.p50Ms, 2)} | ${f(s.tickInterval?.p99Ms, 2)} | ${f(s.composite?.p50Ms, 2)} | ${f(s.present?.p50Ms, 2)} | ${f(s.present?.p95Ms, 2)} | ${f(s.anchor?.p50Ms, 2)} | ${f(bar, 2)} | ${f(barP95, 2)} | ${f(barMax, 2)} | ${f(fenceForced, 0)} | ${f(barDraw, 2)} | ${f(barRead, 2)} | ${f(fenceWait, 2)} | ${f(fenceQPeak, 0)} | ${f(barN, 0)} | not measured | ${f(c.fenceSpinShare, 2)} | ` +
-        `${f(c.metrics.cpu.Browser?.mean)} | ${f(c.metrics.cpu.Tab?.mean)} | ${f(c.metrics.cpu.GPU?.mean)} | ${f(c.gpu.videoDecodeMean)} | ${f(c.gpu.gpu3dMean)} | ${JSON.stringify(c.laneMix)} | ` +
+        `${f(c.metrics.cpu.Browser?.mean)} | ${f(c.metrics.cpu.Tab?.mean)} | ${f(c.metrics.cpu.GPU?.mean)} | ${f(c.metrics.worker?.cpu.mean)} | ${f(c.gpu.videoDecodeMean)} | ${f(c.gpu.gpu3dMean)} | ${JSON.stringify(c.laneMix)} | ` +
         `${f(c.missedShare === null ? NaN : c.missedShare * 100, 2)} | ${f(c.staleShare === null ? NaN : c.staleShare * 100, 2)} | ${f(c.skippedShare === null ? NaN : c.skippedShare * 100, 2)} | ${f(c.distinctPicturesPerSecond)} | ${f(c.latenessP50Ms, 2)} | ${f(c.latenessP95Ms, 2)} | ${f(c.latenessMaxMs, 2)} | ` +
-        `${f(c.engineStats?.published, 0)} | ${f(c.engineStats?.replaced, 0)} | ${f(c.engineStats?.late, 0)} | ${f(c.engineStats?.skipped, 0)} | ${c.enginePublishedShare == null ? "—" : pctOf(c.enginePublishedShare, 1)} | ${f(c.enginePublishedNotShown, 0)} | ` +
-        `${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${JSON.stringify(c.workerDecodePath ?? "—")} | ${c.endReason ?? "—"} |`,
+        `${f(c.engineStats?.published, 0)} | ${["lateAtCompletion", "lateWaitingForOutput", "lateDuringCopy"].map((k) => f(c.engineStats?.scheduling?.[k], 0)).join(" / ")} | ${f(c.engineStats?.scheduling?.skippedGridFrames, 0)} | ` +
+        `${c.hardwareLane ?? "—"} | ${c.nativeMode ?? "—"} | ${delivery} | |`,
       );
+    }
+  }
+
+  const engines = report.legs.filter((leg) => isEngine(leg.route));
+  if (engines.length) {
+    console.log("\n### weftcut-video-host resources\n");
+    console.log("| leg | tracks | PID | samples | CPU mean % of one core | CPU max % of one core | resident mean MiB | resident max MiB | error |");
+    console.log("|" + "---|".repeat(9));
+    for (const leg of engines) {
+      for (const c of leg.cells) {
+        if (c.kind !== "ok") continue;
+        const w = c.metrics.worker;
+        console.log(`| ${leg.label} | ${c.tracks} | ${c.routeProof?.pid ?? "—"} | ${w?.samples ?? "—"} | ${f(w?.cpu.mean)} | ${f(w?.cpu.max)} | ${f(w?.memMb.mean)} | ${f(w?.memMb.max)} | ${c.metrics.workerError ?? ""} |`);
+      }
     }
   }
 
@@ -1482,7 +1557,7 @@ function printTables(report) {
   console.log("| leg | tracks | pushed | stale | evicted | evict✗ | flushes | flush✗ | wasted% | hit | clamp | repeat | miss empty | miss gap | conv peak | waste per clip |");
   console.log("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
   for (const leg of report.legs) {
-    if (leg.route === "engine") continue;
+    if (isEngine(leg.route)) continue;
     for (const c of leg.cells) {
       if (c.kind !== "ok") continue;
       const sum = fateSum(c.perClip ?? []);

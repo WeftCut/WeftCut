@@ -75,6 +75,7 @@ function fixture(initial: Open = opening) {
     frozen.set(target, container === output && !suspended ? rendered() : 'empty')
   })
   const app = { stage, screen: { width: 8, height: 4 }, renderer: { resolution: 0.5, render }, ticker: { remove() {}, add(fn: () => void) { submit = fn } }, render: vi.fn() } as unknown as Application
+  const original = app.render
   installTimedPresent(app)
   const compositor = {
     app, stage: output,
@@ -188,7 +189,7 @@ function fixture(initial: Open = opening) {
     expect(stage.children).toEqual([background, output, overlay])
   }
   edit()
-  return { tick, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
+  return { original, tick, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
     failRender() {
       renderFailed = true
       render.mockImplementationOnce(({ target }) => { frozen.set(target, 'failed'); throw Error('render') })
@@ -1112,5 +1113,52 @@ test('an earlier yield expiry ends the wait without a second expiry', () => {
   expect(f.snapshot()).toMatchObject({ owner: 'pixi', yieldGiveBacks: { first: 1 }, waitingForClear: false })
   f.advance(limits.stallMs)
   expect(f.snapshot().clearTimeouts).toBe(0)
+  f.dispose()
+})
+
+test('only a completed preview render submits the bound picture to the E2E screen', () => {
+  vi.stubEnv('VITE_WEFTCUT_E2E', '1')
+  const f = fixture()
+  const first = f.arrive(1)
+  let during
+  vi.mocked(f.original).mockImplementationOnce(() => { during = f.snapshot() })
+  expect(f.tick(1)).toMatchObject({ submitted: first, renderFailures: 0 })
+  expect(during).toMatchObject({ picture: first, submitted: null, renderFailures: 0 })
+  expect(vi.mocked(f.original).mock.contexts).toEqual([f.app])
+  const next = f.arrive(2)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.mocked(f.original).mockImplementationOnce(() => {
+    during = f.snapshot()
+    throw Error('submit')
+  })
+  expect(f.tick(2)).toMatchObject({ submitted: first, renderFailures: 1, owner: 'pixi', reason: 'draw' })
+  expect(during).toMatchObject({ picture: next, submitted: first })
+  f.submit()
+  expect(f.snapshot()).toMatchObject({ submitted: null, renderFailures: 1 })
+  f.dispose()
+  expect(f.app.render).toBe(f.original)
+})
+
+test('ordinary viewers install no render wrapper or submission fields', () => {
+  vi.stubEnv('VITE_WEFTCUT_E2E', '0')
+  const f = fixture()
+  f.arrive(1)
+  expect(f.app.render).toBe(f.original)
+  expect(f.tick(1)).not.toHaveProperty('submitted')
+  expect(f.snapshot()).not.toHaveProperty('renderFailures')
+  f.dispose()
+})
+
+test('a Pixi render with the outgoing picture still lent clears the submitted identity', () => {
+  vi.stubEnv('VITE_WEFTCUT_E2E', '1')
+  const f = fixture()
+  const picture = f.arrive(1)
+  expect(f.tick(1).submitted).toEqual(picture)
+  f.ready(false)
+  f.change({ crop: true })
+  f.clear()
+  f.submit()
+  expect(f.rendered()).toBe(picture.id)
+  expect(f.snapshot()).toMatchObject({ owner: 'pixi', picture, submitted: null })
   f.dispose()
 })

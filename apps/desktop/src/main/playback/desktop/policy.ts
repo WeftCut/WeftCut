@@ -66,7 +66,15 @@ export function installation(dir: string, platform: NodeJS.Platform, environment
 
 // Allow two frame intervals for production, worker-to-main delivery and
 // page conversion. Benchmark the lead against late ticks on each route.
-const leadFrames = 2
+let leadFrames = 2
+if (process.env.WEFTCUT_E2E_BUILD === '1'
+  && (process.env.WEFTCUT_NATIVE_VIDEO === 'viewer' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy')) {
+  const lead = process.env.WEFTCUT_E2E_VIDEO_LEAD
+  if (lead !== undefined) {
+    if (!/^[012]$/.test(lead)) throw Error('WEFTCUT_E2E_VIDEO_LEAD must be 0, 1 or 2')
+    leadFrames = Number(lead)
+  }
+}
 // Publish the current frame and the whole lead without waiting for a return.
 // A retiring generation can overlap its replacement in each of two launches.
 const outputs = leadFrames + 1
