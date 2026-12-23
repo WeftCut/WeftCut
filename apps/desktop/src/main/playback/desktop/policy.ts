@@ -74,7 +74,20 @@ const pictures = outputs * generations
 export const viewer = {
   policy: { ...inspection.policy, leadFrames },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
-  page: { capacity: outputs + 1, summaryMs: inspection.summaryMs },
+  page: {
+    capacity: outputs + 1, summaryMs: inspection.summaryMs,
+    limits: {
+      // A long 4K GOP can take nearly three seconds to seek. Switching
+      // sooner makes Pixi repeat the same walk from the keyframe.
+      firstMs: 5_000,
+      // A second of frozen video with audio running breaks continuity.
+      stallMs: 1_000,
+      // Picture trailing sound by a tenth of a second becomes perceptible.
+      lagUs: 100_000,
+      // Allow a transient backlog to drain before abandoning playback.
+      lagWindowMs: 2_000,
+    },
+  },
   outputCount: outputs,
   sets: generations * 2,
   // One packed UHD frame, including portrait and equal-area compositions.

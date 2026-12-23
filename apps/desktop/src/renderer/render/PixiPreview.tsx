@@ -505,6 +505,10 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       compositorRef.current = compositor;
       engineRef.current = engine;
       if (window.__weftcutClock) void import("./native/page").then(({ observe }) => {
+        if (window.__weftcutClock?.summary && engineRef.current === engine) {
+          engine.observer = observe(audio, () => visibleRef.current, compositor);
+          return;
+        }
         if (engineRef.current === engine) engine.observer = observe(audio, () => visibleRef.current);
       });
 
@@ -550,6 +554,9 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       unsubOverridesRef.current?.();
       const previewSampler: PreviewSampler = {
         captureFrame: async (opts) => {
+          if (compositor.viewer?.picture() && compositor.viewer.captureUs === undefined) {
+            return compositor.viewer.captureAt(engine.positionUs(), () => previewSampler.captureFrame(opts));
+          }
           const target = opts?.effectInput;
           const tap = target ? new EffectInputCapture() : null;
           try {
@@ -717,6 +724,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
               // transparent, fall back to the compositor's own stage container —
               // a divergence localises the bug (root-vs-container extract).
               const root = readFrom(app.stage);
+              if (compositor.viewer?.picture()) return root;
               if (root.nonTransparent > 0) return root;
               return readFrom(compositor.stage);
             },
@@ -732,6 +740,8 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
               // Re-composite + render so the freshly-decoded frame is on the
               // framebuffer before the read (mirrors sampleComposite).
               const positionUs = engine.positionUs();
+              const shown = compositor.viewer?.picture();
+              const capturedAt = compositor.viewer?.captureUs;
               compositor.compositeFrame(positionUs);
               app.renderer.render(app.stage);
               const clip = compositor.activeClipProbe(layerId);
@@ -767,6 +777,8 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
                 positionUs,
                 presentedCompositeCount,
                 clip,
+                ...(shown && { positionUs: Number(shown.positionUs) }),
+                ...(capturedAt !== undefined && { positionUs: capturedAt }),
               };
             },
             resourceProbe: () => ({
@@ -798,6 +810,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
     const compositor = compositorRef.current;
     const app = applicationRef.current;
     compositor?.setPresentationVisible(visible);
+    compositor?.viewer?.refresh();
     if (app) setPixiPresentationVisible(app, visible);
   }, [visible]);
 

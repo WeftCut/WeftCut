@@ -89,7 +89,9 @@ test('packaging and the switch gate the module, subscriptions and launches befor
     editor.ipc.removeAllListeners()
     await boot(false, mode)
     expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release])
-    expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, { kind: 'preparing' })
+    expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, {
+      kind: 'preparing', scope: { view: expect.any(String), revision: expect.any(String) },
+    })
     editor.emit('destroyed')
   }
 })

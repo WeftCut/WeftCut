@@ -1,18 +1,34 @@
+import { Container, type Application } from 'pixi.js'
 import { expect, test, vi } from 'vitest'
 import { viewerIpc, type BitmapDelivery, type ClockBridge, type Control, type Open } from '../../../shared/nativeViewer'
 import { useCompositionAnchorStore } from '../../state/compositionAnchorStore'
 import { useProjectStore } from '../../state/projectStore'
 import { compositionFixture, ROOT_ID, summaryFixture } from '../../testing/summaryFixture'
 import type { PreviewAudioEngine } from '../audio/PreviewAudioEngine'
-import { current, observe } from './page'
+import type { Compositor } from '../Compositor'
+import { current, observe, snapshot } from './page'
 
-test('a seek rejects arrivals before its tick and a nested preview clears the hold even during preparation', async () => {
+function panel() {
+  const app = { stage: new Container() } as unknown as Application
+  return {
+    app, stage: app.stage.addChild(new Container()), setSuspended: vi.fn(),
+    setAnchorTime: vi.fn(), compositeFrame: vi.fn(),
+    presentationSnapshot: () => ({ ownerCompositeCount: 0 }),
+  } as unknown as Compositor
+}
+
+test('the page wires its live panel to selections, seek epochs, edit preparation and the borrowed monitor', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('OffscreenCanvas', class {
+    constructor(readonly width: number, readonly height: number) {}
+    getContext() { return { drawImage: vi.fn() } }
+  })
   const project = useProjectStore.getState()
   const anchors = useCompositionAnchorStore.getState()
   const group = compositionFixture({ id: 'nested' })
   useProjectStore.setState({ summary: summaryFixture({ groups: [group] }) })
   const open: Open = { kind: 'open', view: '1', revision: '1', firstEpoch: '1', root: ROOT_ID,
-    cadenceMs: 10, viewer: { capacity: 3, summaryMs: 500 } }
+    cadenceMs: 10, viewer: { capacity: 3, summaryMs: 500, limits: { firstMs: 50, stallMs: 10, lagUs: 100, lagWindowMs: 20 } } }
   let control!: (message: Control) => void
   let connected!: () => void
   const ready = new Promise<void>(resolve => { connected = resolve })
@@ -24,14 +40,23 @@ test('a seek rejects arrivals before its tick and a nested preview clears the ho
   vi.stubGlobal('window', { __weftcutClock: bridge, addEventListener, removeEventListener: vi.fn() })
   let seek!: () => void
   let state!: (next: { requestedPlaying: boolean }) => void
+  let audible: number | null = 0
   const audio = {
     onSeek(cb: () => void) { seek = cb; return vi.fn() },
     onStateChange(cb: typeof state) { state = cb; return vi.fn() },
-    presentationUs: () => 0, isPlaying: () => false, isPlayRequested: () => false,
+    positionUs: () => 0, presentationUs: () => audible, isPlaying: () => false, isPlayRequested: () => false,
   } as unknown as PreviewAudioEngine
-  const page = observe(audio, () => true)
+  const abandoned = panel()
+  observe(audio, () => true, abandoned).dispose()
+  await ready
+  await Promise.resolve()
+  expect(abandoned.viewer).toBeUndefined()
+  const compositor = panel()
+  const page = observe(audio, () => true, compositor)
   try {
-    await ready
+    await Promise.resolve()
+    expect(compositor.viewer).toBeDefined()
+    expect(snapshot()?.reason).toBe('waiting')
     const port = { postMessage: vi.fn(), onmessage: vi.fn() }
     addEventListener.mock.calls[0]![1]({ source: window, data: viewerIpc.port, ports: [port] })
     function arrive(positionUs: string, epoch = open.firstEpoch) {
@@ -39,7 +64,7 @@ test('a seek rejects arrivals before its tick and a nested preview clears the ho
       const data: BitmapDelivery = {
         picture: { id: positionUs, positionUs, view: open.view, revision: open.revision, epoch,
           transport: 'planes', width: 1, height: 1 },
-        bitmap: { close } as unknown as ImageBitmap,
+        bitmap: { width: 1, height: 1, close } as unknown as ImageBitmap,
       }
       port.onmessage({ data })
       return close
@@ -47,20 +72,48 @@ test('a seek rejects arrivals before its tick and a nested preview clears the ho
     page.tick(0)
     const held = arrive('0')
     expect(page.tick(0)?.outcome).toBe('exact')
+    expect(snapshot()).toMatchObject({ owner: 'engine', picture: { id: '0' }, tick: { outcome: 'exact' } })
+    expect(compositor.setSuspended).toHaveBeenCalledWith(true)
     seek()
     expect(arrive('10')).toHaveBeenCalledOnce()
     expect(held).not.toHaveBeenCalled()
     expect(page.tick(10)?.outcome).toBe('hold')
+    const limit = open.viewer!.limits.firstMs
+    vi.advanceTimersByTime(limit)
+    seek()
+    vi.advanceTimersByTime(1)
+    page.tick(20)
+    expect(snapshot()).toMatchObject({ owner: 'engine', tick: { outcome: 'hold' } })
     state({ requestedPlaying: true })
     expect(arrive('20', current()!.tick.epoch)).toHaveBeenCalledOnce()
+    const next = { ...open, revision: '2', firstEpoch: '10' }
+    control({ kind: 'preparing', scope: { view: next.view, revision: next.revision } })
+    page.tick(20)
+    vi.advanceTimersByTime(limit + 1)
+    control(next)
+    page.tick(20)
+    expect(snapshot()).toMatchObject({ owner: 'pixi', reason: 'first', tick: { epoch: next.firstEpoch } })
+    audible = null
+    seek()
+    expect(snapshot()?.reason).toBe('monitor')
+    audible = 0
+    seek()
+    expect(snapshot()?.reason).toBe('first')
     control({ kind: 'preparing' })
     useCompositionAnchorStore.setState({ previewTargetId: group.id })
     page.tick(10)
     expect(held).toHaveBeenCalledOnce()
     expect(current()).toBeUndefined()
+    expect(snapshot()?.tick).toBeNull()
+    useCompositionAnchorStore.setState(anchors)
+    control({ kind: 'clear', reason: 'denied' })
+    expect(snapshot()?.reason).toBe('denied')
   } finally {
     page.dispose()
     useCompositionAnchorStore.setState(anchors)
     useProjectStore.setState(project)
+    vi.useRealTimers()
   }
+  expect(compositor.viewer).toBeUndefined()
+  expect(snapshot()).toBeNull()
 })

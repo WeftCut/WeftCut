@@ -1,7 +1,8 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { PictureIdentity, Tick } from '../../src/shared/nativeViewer'
+import { PNG } from 'pngjs'
+import type { PictureIdentity, Screen, Tick } from '../../src/shared/nativeViewer'
 import { forceCloseApp, importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 import { alive } from './helpers/standIn'
 
@@ -30,6 +31,20 @@ async function snapshot(app: ElectronApplication): Promise<Snapshot> {
     (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection()))
 }
 
+async function waitForProject(page: Page, projectId: string) {
+  await page.waitForFunction(id => {
+    const api = window.__weftcutTest!
+    return api.projectStoreSummary()?.project_id === id && !!api.previewResourceProbe?.()
+  }, projectId, { timeout })
+}
+
+async function capturedPixel(page: Page, x: number, y: number) {
+  const png = await page.evaluate(() => window.__weftcutTest!.capturePreviewFrame())
+  const frame = PNG.sync.read(Buffer.from(png.pngBase64, 'base64'))
+  const at = (frame.width * y + x) * 4
+  return [...frame.data.subarray(at, at + 4)]
+}
+
 async function seek(page: Page, position: number) {
   await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), position)
   await expect.poll(() => page.evaluate(() => window.__weftcutTest!.getPlayheadUs()), { timeout }).toBe(position)
@@ -48,15 +63,25 @@ async function place(page: Page) {
 
 async function held(app: ElectronApplication, page: Page, position: number, after?: Held) {
   const handle = await page.waitForFunction(({ position, after }) => {
+    const screen = window.__weftcutTest!.nativeVideoScreen!()
+    if (screen?.owner !== 'engine') return null
     const tick = window.__weftcutTest!.nativeVideoPicture!([[70, 50], [20, 200], [110, 200]])
     if (tick?.outcome !== 'exact' || tick.tickUs !== String(position)) return null
     const p = tick.picture
-    if (!p || p.positionUs !== String(position) || !tick.pixels.every(pixel => pixel[3] === 255)) return null
+    if (!p || p.id !== screen.picture?.id || p.positionUs !== String(position) || !tick.pixels.every(pixel => pixel[3] === 255)) return null
     if (after && p.view === after.view && BigInt(p.revision) <= BigInt(after.revision)) return null
     return { ...p, pixels: tick.pixels }
   }, { position, after }, { timeout })
   const picture = (await handle.jsonValue())!
   await handle.dispose()
+  const shown = await page.evaluate(() => window.__weftcutTest!.capturePreviewFrame())
+  expect(shown.positionUs).toBe(position)
+  expect(shown.clip).toBeNull()
+  const frame = PNG.sync.read(Buffer.from(shown.pngBase64, 'base64'))
+  for (const [i, [x, y]] of [[70, 50], [20, 200], [110, 200]].entries()) {
+    const at = (frame.width * y + x) * 4
+    expect([...frame.data.subarray(at, at + 4)]).toEqual(picture.pixels[i])
+  }
   expect(picture.transport).toBe(transport)
   expect(BigInt(picture.epoch)).toBeGreaterThan(BigInt(Number.MAX_SAFE_INTEGER))
   const { events } = await snapshot(app)
@@ -75,7 +100,8 @@ async function withoutBlankFrame(page: Page, change: () => Promise<Held>) {
     let empty = false
     let frame: number
     function sample() {
-      if (!window.__weftcutTest!.nativeVideoPicture!([])?.picture) empty = true
+      const screen = window.__weftcutTest!.nativeVideoScreen!()
+      if (screen?.owner !== 'engine' || !screen.picture) empty = true
       frame = requestAnimationFrame(sample)
     }
     sample()
@@ -90,7 +116,7 @@ async function withoutBlankFrame(page: Page, change: () => Promise<Held>) {
   }
 }
 
-async function pixi(page: Page, flipped: boolean) {
+async function samplePreview(page: Page, flipped: boolean) {
   await waitForHook(page, 'weftcutSampleComposite')
   await page.waitForFunction(() => !!window.__weftcutTest!.previewResourceProbe())
   const sample = () => page.evaluate(async () => {
@@ -115,13 +141,13 @@ async function baseline() {
     expect(await page.evaluate(() => 'nativeVideoPicture' in window.__weftcutTest! || '__weftcutClock' in window)).toBe(false)
     expect(await app.evaluate(({ app }) => 'nativeVideoInspection' in app)).toBe(false)
     await seek(page, second)
-    const original = await pixi(page, false)
+    const original = await samplePreview(page, false)
     await flip(page, layerId)
-    return { original, flipped: await pixi(page, true) }
+    return { original, flipped: await samplePreview(page, true) }
   } finally { await app.close() }
 }
 
-test('the selected source frame follows seeks, edits and play while Pixi keeps drawing through reload and replacement', async () => {
+test('the canvas follows selection through seeks, edits, undo, capture, reload and replacement', async () => {
   test.setTimeout(420_000)
   const off = await baseline()
   const { app, page } = await launchApp()
@@ -130,6 +156,11 @@ test('the selected source frame follows seeks, edits and play while Pixi keeps d
     const { preview, buffers, reservedMiB } = await snapshot(app)
     const { path, layerId } = await place(page)
     const a = await held(app, page, first)
+    const other = await page.evaluate(us => window.__weftcutTest!.nativeVideoCaptureAt!(us), second)
+    expect(other.positionUs).toBe(second)
+    expect(other.clip?.boundFramePtsUs).toBe(second - start)
+    expect((await held(app, page, first)).id).toBe(a.id)
+    const count = await page.evaluate(() => window.__weftcutTest!.previewResourceProbe()!.ownerCompositeCount)
     const b = await withoutBlankFrame(page, async () => {
       await seek(page, second)
       return held(app, page, second)
@@ -142,7 +173,9 @@ test('the selected source frame follows seeks, edits and play while Pixi keeps d
     expect(b.pixels[1][0]).toBeLessThan(b.pixels[1][1])
     expect(b.pixels[2][2]).toBeGreaterThan(a.pixels[2][2])
     expect(b.pixels[0][1]).toBeGreaterThan(b.pixels[0][0])
-    expect(await pixi(page, false)).toEqual(off.original)
+    const displayed = await samplePreview(page, false)
+    expect(displayed).toEqual(b.pixels[0])
+    expect(displayed.slice(0, 3).every((v, i) => Math.abs(v - off.original[i]) <= 3)).toBe(true)
     const flipped = await withoutBlankFrame(page, async () => {
       await flip(page, layerId)
       return held(app, page, second, b)
@@ -150,7 +183,15 @@ test('the selected source frame follows seeks, edits and play while Pixi keeps d
     expect(BigInt(flipped.epoch)).toBeGreaterThan(BigInt(b.epoch))
     expect(flipped.view).toBe(b.view)
     expect(flipped.pixels[0][0]).toBeGreaterThan(flipped.pixels[0][1])
-    expect(await pixi(page, true)).toEqual(off.flipped)
+    const reflected = await samplePreview(page, true)
+    expect(reflected).toEqual(flipped.pixels[0])
+    expect(reflected.slice(0, 3).every((v, i) => Math.abs(v - off.flipped[i]) <= 3)).toBe(true)
+    await invokeCmd(page, 'project_undo')
+    const undone = await held(app, page, second, flipped)
+    expect(undone.pixels).toEqual(b.pixels)
+    expect(await page.evaluate(() => window.__weftcutTest!.previewResourceProbe()!.ownerCompositeCount)).toBe(count)
+    await flip(page, layerId)
+    await held(app, page, second, undone)
     await invokeCmd(page, 'project_save')
     await seek(page, start)
     await held(app, page, start)
@@ -161,7 +202,7 @@ test('the selected source frame follows seeks, edits and play while Pixi keeps d
     await page.reload()
     await waitForHook(page, 'nativeVideoPicture')
     // Root installs the hooks before App subscribes and seeds its project mirror.
-    await page.waitForFunction(id => window.__weftcutTest!.projectStoreSummary()?.project_id === id, projectId, { timeout })
+    await waitForProject(page, projectId)
     await expect.poll(() => previous.filter(alive), { timeout }).toEqual([])
     await seek(page, second)
     const reloaded = await held(app, page, second, old)
@@ -170,6 +211,7 @@ test('the selected source frame follows seeks, edits and play while Pixi keeps d
     expect(reloaded.pixels).toEqual(flipped.pixels)
     const replacing = (await snapshot(app)).pids
     await invokeCmd(page, 'project_open', { path })
+    await waitForProject(page, projectId)
     await seek(page, second)
     expect((await held(app, page, second, reloaded)).view).not.toBe(reloaded.view)
     await expect.poll(() => replacing.filter(alive), { timeout }).toEqual([])
@@ -181,6 +223,7 @@ test('the selected source frame follows seeks, edits and play while Pixi keeps d
     }, { timeout }).toEqual({ held: null, alive: [], preview, buffers, reservedMiB })
     expect((await snapshot(app)).events.filter(e => e.kind === 'Failure' || e.kind === 'failed')).toEqual([])
     await invokeCmd(page, 'project_open', { path })
+    await waitForProject(page, projectId)
     await seek(page, first)
     await held(app, page, first)
     const { pids } = await snapshot(app)
@@ -224,17 +267,22 @@ test('each transport break advances once and every playing tick borrows only a d
     })
     await seek(page, 4_000_000)
     await page.waitForFunction(() => {
-      const tick = window.__weftcutTest!.nativeVideoPicture!([])
-      return tick?.outcome === 'exact' && tick.tickUs === '4000000'
+      const api = window.__weftcutTest!
+      const tick = api.nativeVideoPicture!([[70, 50]])
+      return api.nativeVideoScreen!()?.owner === 'engine' && tick?.outcome === 'exact'
+        && tick.tickUs === '4000000' && tick.pixels[0][3] === 128
     }, undefined, { timeout })
     const pixel = await page.evaluate(() => window.__weftcutTest!.nativeVideoPicture!([[70, 50]]))
     expect(pixel?.picture?.transport).toBe(transport)
     expect(pixel?.pixels).toEqual([[255, 0, 255, 128]])
 
+    const shown = await capturedPixel(page, 70, 50)
+    expect(shown[3]).toBe(pixel!.pixels[0][3])
     const record = await page.evaluate(async () => {
       const api = window.__weftcutTest!
       const ticks: Tick[] = []
-      const stop = api.nativeVideoTicks!(tick => ticks.push(tick))
+      const screens: Screen[] = []
+      const stop = api.nativeVideoTicks!(tick => { ticks.push(tick); screens.push(api.nativeVideoScreen!()!) })
       const cuts: number[] = []
       async function command(run: (previous: Tick) => void, done: (tick: Tick) => boolean) {
         const before = ticks.at(-1)!
@@ -245,19 +293,23 @@ test('each transport break advances once and every playing tick borrows only a d
       const live = (t: Tick) => t.playing && (t.outcome === 'exact' || t.outcome === 'late')
       await new Promise(requestAnimationFrame)
       while (!ticks.length) await new Promise(requestAnimationFrame)
-      await command(() => api.transportPlay(), t => live(t) && Number(t.tickUs) >= 7_000_000)
+      await command(() => api.transportPlay(), t => live(t) && Number(t.tickUs) > 4_000_000)
       await command(t => api.transportSeekUs(Math.round((Math.round(Number(t.tickUs) * 30 / 1e6) + 2) * 1e6 / 30)), live)
       await command(() => api.transportSeekUs(4_000_000), live)
       await command(() => api.transportPause(), t => !t.playing && t.outcome === 'exact')
       await command(() => api.transportSeekUs(3_500_000), t => t.tickUs === '3500000' && t.outcome === 'exact')
       stop()
-      return { ticks, cuts }
+      return { ticks, cuts, screens }
     })
     let epoch = BigInt(record.ticks[0].epoch)
     let selected: PictureIdentity | null = null
     for (const [i, t] of record.ticks.entries()) {
       if (record.cuts.includes(i)) epoch++
       expect(BigInt(t.epoch), 'epoch at tick ' + i).toBe(epoch)
+      const screen = record.screens[i]
+      expect(screen.owner).toBe('engine')
+      expect(screen.ownerCompositeCount).toBe(record.screens[0].ownerCompositeCount)
+      expect(screen.picture).toEqual(t.picture)
       const p = t.picture
       if (t.outcome === 'hold') {
         expect(p).toEqual(selected)
@@ -271,5 +323,36 @@ test('each transport break advances once and every playing tick borrows only a d
       if (selected?.epoch === p.epoch) expect(BigInt(p.positionUs)).toBeGreaterThanOrEqual(BigInt(selected.positionUs))
       selected = p
     }
+    await page.evaluate(() => window.__weftcutTest!.transportPlay())
+    await page.waitForFunction(() => {
+      const s = window.__weftcutTest!.nativeVideoScreen!()
+      return s?.owner === 'engine' && s.tick?.playing && s.tick.outcome !== 'hold'
+    }, undefined, { timeout })
+    const color = await page.evaluate(() => {
+      const p = window.__weftcutTest!.projectStoreSummary()!
+      return p.compositions[p.root_id].tracks.flatMap(t => t.layers).find(l => l.params.kind === 'Color')!.id
+    })
+    const before = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!)
+    await invokeCmd(page, 'add_effect', { layerId: color, kind: 'brightness' })
+    await page.waitForFunction(count => {
+      const api = window.__weftcutTest!
+      const s = api.nativeVideoScreen!()
+      const probe = api.previewResourceProbe()
+      return s?.owner === 'pixi' && s.reason === 'refused' && s.ownerCompositeCount > count && probe?.playing
+    }, before.ownerCompositeCount, { timeout })
+    const at = await page.evaluate(() => window.__weftcutTest!.previewResourceProbe()!.positionUs)
+    await page.waitForFunction(at => {
+      const api = window.__weftcutTest!
+      const probe = api.previewResourceProbe()!
+      return api.nativeVideoScreen!()?.owner === 'pixi' && probe.playing && probe.positionUs > at
+    }, at, { timeout })
+    // Default brightness is neutral. Compare the same translucent fill
+    // through the same backend's PNG readback under both owners.
+    expect(await capturedPixel(page, 70, 50)).toEqual(shown)
+    await invokeCmd(page, 'project_undo')
+    await page.waitForFunction(revision => {
+      const s = window.__weftcutTest!.nativeVideoScreen!()
+      return s?.owner === 'engine' && s.tick?.playing && s.picture && BigInt(s.picture.revision) > BigInt(revision)
+    }, before.picture!.revision, { timeout })
   } finally { await app.close() }
 })

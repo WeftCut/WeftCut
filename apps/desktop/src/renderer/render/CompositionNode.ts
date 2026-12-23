@@ -967,6 +967,29 @@ export class CompositionNode {
     return n;
   }
 
+  /// Gizmos still need the layer's footprint while the native viewer has
+  /// suspended Pixi and released the clip sprites.
+  viewerSizeOf(layerId: string): { w: number; h: number } | null {
+    const params = this.layerById.get(layerId)?.params;
+    const source = params?.kind === "VideoClip" || params?.kind === "ImageOverlay"
+      ? this.host.mediaById(params.media_id)
+      : params?.kind === "CompositionRef" ? this.summary?.compositions[params.composition_id] : null;
+    return source?.width && source.height ? { w: source.width, h: source.height } : this.naturalSizeOf(layerId);
+  }
+
+  /// A viewer capture needs the binding for this placement of a Group.
+  /// Another instance of the same clip can be showing a different time.
+  captureReady(layerId: string, path: string, us: number): boolean {
+    if (path) {
+      const slash = path.indexOf("/");
+      const child = this.refs.get(path.slice(0, slash))?.sprite.node;
+      return child?.captureReady(layerId, path.slice(slash + 1), us) ?? false;
+    }
+    const clip = this.clips.get(layerId);
+    if (!clip || clip.boundFrameTargetUs !== us || clip.boundFramePtsUs === null) return false;
+    return clip.boundFrameFinal || clip.boundFramePtsUs >= us || clip.source.ring.containsPts(us);
+  }
+
   /// The untransformed content size of a live layer of THIS composition, in
   /// composition pixels — what the on-canvas gizmo builds its box from. Null
   /// when the layer has no staged sprite yet (off-playhead, or still decoding

@@ -125,6 +125,8 @@ type RunExport = (
 
 export interface E2EHook {
   nativeVideoTicks?: (listener: (tick: import("../../shared/nativeViewer").Tick) => void) => () => void;
+  nativeVideoScreen?: () => import("../../shared/nativeViewer").Screen | null;
+  nativeVideoCaptureAt?: (us: number) => Promise<PreviewFrameCapture>;
   nativeVideoPicture?: import("../../shared/nativeViewer").ReadPicture;
   /** Exercise the renderer's real accepted-command/view barrier. */
   publishedCommand(args: { command: string; args?: Record<string, unknown>; afterMutation?: boolean }): Promise<{ value: unknown; summary: ProjectSummary | null }>;
@@ -686,7 +688,9 @@ export function installBootstrapHook(
   enterEditor: () => void,
   exitToStartup: () => void,
 ): void {
-  if (window.__weftcutClock?.summary) void import("../render/native/page").then(({ current, listen }) => {
+  if (window.__weftcutClock?.summary) void import("../render/native/page").then(({ current, listen, snapshot, captureAt }) => {
+    hookSlot().nativeVideoScreen = snapshot;
+    hookSlot().nativeVideoCaptureAt = us => captureAt(us, () => previewBridge!.captureFrame());
     hookSlot().nativeVideoTicks = listen;
     hookSlot().nativeVideoPicture = points => {
       const result = current();

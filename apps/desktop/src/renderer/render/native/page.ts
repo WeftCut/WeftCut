@@ -4,20 +4,28 @@ import { useProjectStore } from '../../state/projectStore'
 import { snapFrameRound } from '../../frames'
 import type { PreviewAudioEngine } from '../audio/PreviewAudioEngine'
 import { createClock } from './clock'
+import type { Compositor } from '../Compositor'
+import type { createPresentation, stores } from './presentation'
 import type { createViewer } from './viewer'
 
 let viewer: ReturnType<typeof createViewer> | undefined
+let screen: ReturnType<typeof createPresentation> | undefined
+let sources: typeof stores
 let connected: Promise<void> | undefined
 const clock = createClock(sample => window.__weftcutClock!.observe(sample))
 
 async function connect(bridge: ClockBridge) {
   if (bridge.summary) {
     const { createViewer, receivePictures } = await import('./viewer')
+    const presentation = await import('./presentation')
+    sources = presentation.stores
+    screen = presentation.createPresentation()
     viewer = createViewer(bridge.summary)
     receivePictures(viewer.arrive)
   }
   bridge.connect(message => {
     clock.control(message)
+    screen?.control(message)
     viewer?.control(message, performance.now())
   })
 }
@@ -30,8 +38,23 @@ export function listen(receive: (tick: Tick) => void) {
 
 export function current() { return viewer?.current() }
 
-export function observe(audio: PreviewAudioEngine, visible: () => boolean) {
+export function snapshot() { return screen?.snapshot() ?? null }
+
+export function captureAt<T>(us: number, read: () => Promise<T>) {
+  if (!screen) throw Error('No viewer')
+  return screen.captureAt(us, read)
+}
+
+export function observe(audio: PreviewAudioEngine, visible: () => boolean, compositor?: Compositor) {
   connected ??= connect(window.__weftcutClock!)
+  let detach: (() => void) | undefined
+  let disposed = false
+  if (compositor) void connected.then(() => {
+    if (disposed || !screen) return
+    const inputs = sources(visible, () => audio.presentationUs() === null)
+    detach = screen.attach(compositor.app, compositor, inputs, () => audio.positionUs())
+  })
+
   function request(playing: boolean) {
     if (clock.request(playing)) viewer?.begin()
   }
@@ -40,6 +63,7 @@ export function observe(audio: PreviewAudioEngine, visible: () => boolean) {
   const seek = audio.onSeek(() => {
     clock.interrupt()
     viewer?.begin()
+    compositor?.viewer?.refresh()
   })
   return {
     tick(tUs: number) {
@@ -54,15 +78,24 @@ export function observe(audio: PreviewAudioEngine, visible: () => boolean) {
       const positionUs = rawUs === null ? snapFrameRound(tUs, comp.fps_num, comp.fps_den) : tUs
       const result = clock.tick({ target, positionUs, rawUs, nowMs, playing: audio.isPlaying() })
       if (!viewer) return
-      if (target !== summary.root_id) return viewer.nested()
-      if (!result) return viewer.waiting(positionUs)
-      const { opening, epoch, changed, playing, nested } = result
-      if (nested) return viewer.nested()
-      if (changed) viewer.begin({ ...opening, epoch })
-      const selected = viewer.select(opening, epoch, playing, positionUs, nowMs, comp.fps_num, comp.fps_den)
-      if (import.meta.env.VITE_WEFTCUT_E2E === '1' && selected) listener?.(viewer.current()!.tick)
+      if (result?.nested || target !== summary.root_id) {
+        screen?.nested()
+        return viewer.nested()
+      }
+      if (result?.changed) {
+        if (result.epoch !== result.opening.firstEpoch) screen?.begin()
+        viewer.begin({ ...result.opening, epoch: result.epoch })
+      }
+      const selected = result
+        ? viewer.select(result.opening, result.epoch, result.playing, positionUs, nowMs, comp.fps_num, comp.fps_den)
+        : viewer.waiting(positionUs)
+      if (selected) {
+        const t = viewer.current()!.tick
+        screen?.present(t, selected, nowMs)
+        if (import.meta.env.VITE_WEFTCUT_E2E === '1') listener?.(t)
+      }
       return selected
     },
-    dispose() { seek(); state() },
+    dispose() { disposed = true; detach?.(); seek(); state() },
   }
 }

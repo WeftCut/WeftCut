@@ -116,6 +116,31 @@ test('only the loaded editor with an admitted project owns a view and a serving 
   expect(project.listeners.size).toBe(0)
 })
 
+test('losing the serving editor retires the worker and subscriptions without waking the departing page', async () => {
+  const { app, workers, project, control, preview, buffers } = fixture({
+    viewer: { shared: false, gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+  })
+  const releasePreview = vi.fn()
+  const releaseBuffers = vi.fn()
+  vi.spyOn(preview, 'onRelease').mockReturnValue(releasePreview)
+  vi.spyOn(buffers, 'onRelease').mockReturnValue(releaseBuffers)
+  app.editorLoaded()
+  await flush()
+  const worker = workers[0]
+  worker.serve()
+  await flush()
+  expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'open' }))
+  expect(project.listeners.size).toBeGreaterThan(0)
+  control.mockClear()
+  app.editorGone()
+  await flush()
+  expect(control).not.toHaveBeenCalled()
+  expect(worker.shutdown).toHaveBeenCalled()
+  expect(project.listeners.size).toBe(0)
+  expect(releasePreview).toHaveBeenCalledOnce()
+  expect(releaseBuffers).toHaveBeenCalledOnce()
+})
+
 test('duplicate open and load notifications keep the serving view', async () => {
   const { app, workers, events } = fixture()
   app.editorLoaded()
@@ -658,7 +683,7 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
       } })
       expect(events.at(-1)?.kind).toBe(outcome)
     }
-    expect(control).toHaveBeenLastCalledWith({ kind: 'clear' })
+    expect(control).toHaveBeenLastCalledWith(outcome === 'end' ? { kind: 'clear' } : { kind: 'clear', reason: outcome })
     if (outcome === 'refused' || outcome === 'denied') expect(release).not.toHaveBeenCalled()
     app.acknowledge!(held.picture.id)
     expect(release).toHaveBeenCalledOnce()

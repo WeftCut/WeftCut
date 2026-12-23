@@ -95,6 +95,59 @@ function emptyRing(): FrameStore {
 }
 
 describe("Compositor preview decode priority wiring", () => {
+  it("a viewer capture pins decoder and visual time and waits for the binding at that target", () => {
+    vi.useFakeTimers();
+    const ring = new FrameRing();
+    const requestFrameAt = vi.fn(async () => {});
+    const upload = vi.spyOn(VideoClipSprite.prototype, "updateFrame").mockImplementation(function (this: VideoClipSprite) {
+      this.bindExternalTexture(Texture.WHITE);
+    });
+    const compositor = new Compositor({
+      app: { stage: new Container() } as unknown as Application,
+      width: 1920, height: 1080, mode: "preview",
+      pool: {
+        acquire: ({ mediaId }) => ({
+          mediaId, ring, requestFrameAt, disposed: false, ensureReady: async () => {},
+          onFirstFrame: vi.fn(), dispose: () => ring.dispose(),
+        }),
+        release: vi.fn(), dispose: () => ring.dispose(),
+      },
+      resolveSource: id => ({ engine: "ffmpeg", source: "original", status: "ok", target: id, key: id }),
+      originalAssetUrl: () => null, sourceColor: () => resolveSourceColor({ width: 1920, height: 1080 }),
+      mediaById: () => undefined,
+    });
+    try {
+      const requested = 1_000_000;
+      const playhead = 500_000;
+      compositor.setProject(summary([video("clip", 0, 2_000_000)]));
+      const beforeVisual = vi.fn();
+      const afterVisual = vi.fn();
+      const sweep = vi.spyOn(compositor.rootNode(), "compositeVisual");
+      compositor.viewer = {
+        captureUs: requested, beforeVisual, afterVisual, refresh: vi.fn(),
+        picture: () => null, captureAt: (_, read) => read(),
+      };
+      expect(compositor.captureReady()).toBe(false);
+      compositor.setAnchorTime(playhead);
+      expect(requestFrameAt).toHaveBeenCalledWith(requested);
+      expect(compositor.captureReady()).toBe(false);
+      ring.push({ width: 1, height: 1, close: vi.fn() } as unknown as ImageBitmap, requested, 33_333);
+      compositor.compositeFrame(playhead);
+      expect(sweep).toHaveBeenCalledWith(requested, expect.anything());
+      expect(beforeVisual).toHaveBeenCalledBefore(sweep);
+      expect(afterVisual).toHaveBeenCalledAfter(sweep);
+      expect(afterVisual).toHaveBeenCalledWith(requested);
+      expect(compositor.captureReady()).toBe(true);
+      compositor.viewer.captureUs = playhead;
+      compositor.setAnchorTime(playhead);
+      expect(compositor.captureReady()).toBe(false);
+    } finally {
+      compositor.dispose();
+      upload.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("reports unsupported on-screen clips even when anchor prewarm discovers them first", () => {
     const onUnsupported = vi.fn();
     const compositor = new Compositor({

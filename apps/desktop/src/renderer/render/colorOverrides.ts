@@ -1,7 +1,6 @@
 // Transient, NON-recorded layer colours for an open colour picker. Same idiom
 // as `transformOverrides.ts`: read after the tracks resolve, never in React
-// state or undo, and always empty in the export Worker's realm. Nothing to
-// subscribe to: the engine composites on every tick, paused or not. A Motif's
+// state or undo, and always empty in the export Worker's realm. A Motif's
 // colour props preview through `motifs/previewOverlay.ts` instead.
 
 import type { Rgba } from "../ipc";
@@ -10,6 +9,13 @@ import type { Rgba } from "../ipc";
 export type ColorChannel = "color" | "outline";
 
 const overrides = new Map<string, Partial<Record<ColorChannel, Rgba>>>();
+
+const listeners = new Set<() => void>();
+export function hasColorOverrides(): boolean { return overrides.size > 0; }
+export function subscribeColorOverrides(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
 
 /// Show `color` on every named layer, or drop the override with null.
 ///
@@ -27,6 +33,9 @@ export function setColorOverride(
     if (Object.keys(next).length === 0) overrides.delete(id);
     else overrides.set(id, next);
   }
+  // The listener set is empty unless a native viewer is installed. It
+  // must yield to Pixi as soon as the picker starts previewing a colour.
+  for (const notify of listeners) notify();
 }
 
 /// Returns the view untouched when nothing is being picked for the layer. An

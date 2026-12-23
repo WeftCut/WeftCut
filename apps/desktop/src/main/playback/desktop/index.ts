@@ -43,7 +43,9 @@ export function createPlayback(desktop: Desktop) {
   function detach() {
     page?.end()
     log.cancel()
-    if (attached) clock.stop('clear')
+    // Navigation has already released the sender's leases. A clear would
+    // make the departing page open Pixi decoders after that cleanup.
+    if (attached) clock.stop(watching ? { kind: 'clear' } : undefined)
     unsubscribe?.()
     unsubscribe = undefined
     sharedLaunch = false
@@ -122,7 +124,7 @@ export function createPlayback(desktop: Desktop) {
       if ('view' in event) {
         if (event.kind === 'preparing') {
           page?.preparing()
-          clock.stop('preparing')
+          clock.stop({ kind: 'preparing', scope: { view: String(event.view), revision: String(event.revision) } })
         } else if (event.kind === 'serving' && attached) {
           page?.serve(event.scope)
           if (page) log.serving()
@@ -130,7 +132,7 @@ export function createPlayback(desktop: Desktop) {
         } else if (event.kind !== 'staged') {
           if (event.kind === 'failed') page?.end()
           else page?.preparing()
-          clock.stop('clear')
+          clock.stop({ kind: 'clear', reason: event.kind === 'serving' ? 'ended' : event.kind })
         }
       } else if (event.kind === 'Picture') {
         if (page) page.publish(event)

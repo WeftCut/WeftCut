@@ -57,6 +57,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       else if (event.kind !== 'Settled') record(event)
     }
     test.workerEvent = (worker, event) => {
+      if (event.kind === 'Planned') record({ kind: event.kind, scope: event.body.scope,
+        lanes: event.body.clips.map(c => c.decodePath.lane) })
       if (event.kind === 'Settled') record({ kind: event.kind, worker, exit: event.archive.exit })
       if (event.kind === 'Failure') record(event)
     }

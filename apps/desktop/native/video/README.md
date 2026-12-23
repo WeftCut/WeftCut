@@ -263,92 +263,119 @@ $env:WEFTCUT_NATIVE_VIDEO = '1'
 npm run dev
 ```
 
-Main inspects the root at zero on open and asks for the root playhead on
-edits. The actor supplies unsaved state and resolved paths. A per-media
+Inspection follows the page's root clock. The actor supplies unsaved
+state and resolved paths. A per-media
 override takes precedence over the project proxy preference. A selected,
 ready Quick Proxy is probed for its own decode dimensions and color tags.
 The original supplies layer geometry.
 
 The private worker reports its plan before opening media. Main charges
 the same session, pixel, GPU buffer and working memory budgets as preview.
-It holds a worker for repeated requests on the same snapshot. A changed
-snapshot retires that process before opening its replacement. Workspace
-changes cancel outstanding work. Superseded frame reports are discarded.
+Compatible revisions can reuse a worker. Workspace changes cancel
+outstanding work. Superseded frame reports are discarded.
 Capacity refusal or unsupported content leaves Pixi running.
 
 The main console logs `[native-video]` reports with the composition
 timestamp, render time and selected source PTS. No pixels cross the pipe.
 This inspection mode consumes additional decoder capacity alongside Pixi.
-It does not schedule continuous playback, borrow a preroll slot or change
-the visible preview. Disable the environment flag for normal use.
+Pixi keeps the visible preview. Disable the environment flag for normal use.
 
-Run `npx vitest run src/main/playback` with the same flag after building
-the worker to exercise a real actor trim and undo under a single decoder
-slot. This requires the native core addon and a working adapter.
+After building the worker, set `WEFTCUT_REQUIRE_VIDEO_HOST=1` and run
+`npx vitest run src/main/playback` to require the worker integration tests.
 
 ## Play in the Viewer
 
-Build the same release worker, then launch the unpackaged editor with
-`WEFTCUT_NATIVE_VIDEO=copy npm run dev`. In PowerShell set
-`$env:WEFTCUT_NATIVE_VIDEO = 'copy'` before `npm run dev`. Use Auto decoding
-and Full playback resolution. To exercise the Windows shared texture
-path, change `copy` to `viewer`. Packaged builds ignore the opt-in.
+Build the release worker above. In an unpackaged editor choose Auto decoding
+and Full playback resolution. Run `WEFTCUT_NATIVE_VIDEO=viewer npm run dev`
+from `apps/desktop`, or set `$env:WEFTCUT_NATIVE_VIDEO = 'viewer'` in
+PowerShell before `npm run dev`. On Windows a stage whose videos all use
+D3D11VA takes the shared texture route. Other stages use planes. Set the
+value to `copy` to force planes on every platform. With `1` only the clock
+and inspection run. With the switch unset or in a packaged app the viewer
+is absent. Both cases leave the shipped preview in charge.
 
-The visible root uses the same native producer during playback, pause,
-frame stepping and scrubbing. Pixi presents the resulting bitmap. Its
-compositor and decoders yield on the first matching picture. If running
-both would exceed the decoder session or pixel limit, main requests
-handoff after planning and waits for decoder retirement before admission.
-The shared preview budget still applies. Unsupported content, transient
-edits, nested views and failed admission use Pixi.
+### From clock to screen
 
-The audio transport remains in the renderer. During playback it sends
-presentation microseconds about every 80 ms. Rust anchors each observation
-to its monotonic clock and schedules frames independently, looking ahead
-by up to one display interval. Prediction stops after 500 ms without a
-correction. Paused requests use the playhead on the composition grid.
-The Viewer adopts a picture only at its matching timestamp, revision and
-seek epoch. A late tick can hold the last picture. A sustained miss
-(250 ms playing or 15 s paused), copy failure or worker exit restores Pixi.
+The editor owns time. The high-priority playback tick observes the audible
+clock while playing and the composition grid while paused. A seek or a
+play/pause request breaks the epoch. A nested preview reports the departure
+from the root. Main coalesces moving samples at 50 ms intervals. The worker
+predicts up to two frames ahead and stops predicting after one second
+without correction. Its three outputs cover the current frame and the lead.
 
-The worker applies a new immutable snapshot on a visual edit. It preserves
-compatible decoder cursors across changes to paint order, transform or
-opacity. A source change invalidates that cursor. Thumbnail, waveform and
-audio-only updates leave the picture alone. Hiding the Viewer, switching
-workspaces or suspending preview for export parks the worker. Parking
-drops media, targets and their credits while keeping the device and
-pipeline available for a compatible adapter. App shutdown ends the worker.
+Preload converts packed RGBA or an imported texture to a premultiplied
+ImageBitmap with colour conversion disabled. It acknowledges the bytes or
+releases the import when conversion finishes, before handing the bitmap to
+the page. The selection queue holds at most four bitmaps including its
+current choice. Only selection closes them. For the serving view, revision
+and epoch it chooses the newest picture due at the tick. Matching time is
+`exact`, earlier is `late`, a previous choice across a break is `hold`,
+and no usable picture is `none`.
 
-Main charges each independent cursor against the existing preview limits.
-The worker can borrow one spare decoder within 250 ms of a cut when a
-thread and capacity are available. A denied loan leaves ordinary decoding
-at the cut available. Foreground demand can displace idle cursors and
-cancel preparation. Credits return after the decoder owner retires.
+[Eligibility](../../src/renderer/render/native/ownership.ts) is checked on
+ticks and through subscriptions, including when visibility or export stops
+presentation. Pixi keeps composing until the first exact or late picture.
+The presenter copies that bitmap into a reusable composition-sized canvas
+with replacement blending, preserving transparent pixels. It adds one
+sprite immediately above the compositor and below editor overlays. Pixi
+submits the same stage at low priority in that tick. Its compositor stage
+is hidden and suspension releases its decoder pool. The sprite stays
+through a seek, play, pause or preparation of a replacement edit.
 
-Copy mode charges the decoder working set, a row-aligned staging buffer
-and packed host copies. Each picture has one JSON header followed by
-exactly `width * height * 4` bytes. Main checks the length against the
-admitted target before allocation. The worker converts premultiplied
-RGBA to straight alpha for ImageData. Preload creates a premultiplied
-bitmap and acknowledges the ticket even when a revision supersedes the
-conversion. Only one picture can be in transit.
+Pixi resumes on a hidden preview, export suspension, nested preview,
+transform, effect or colour override, crop or path editing, borrowed trim
+monitor, reduced resolution, explicit decode choice, a refused, denied,
+failed or ended view, or a drawing error. A first preparation cannot take
+the screen. An export retains its own suspension. On resumption Pixi can use the last
+canvas as its outgoing scene until the incoming clips are ready. This
+keeps a cold decoder from clearing the screen. The next eligible current
+picture can take over again. A failed draw skips that picture.
 
-On Windows, shared mode budgets one extra RGBA slot.
-The worker fences its D3D11On12 copy before publishing a picture. Preload
-returns the publication ticket after the GPU read barrier, independently
-of clock observations. Until then the producer can update its private
-target. Main releases the shared allocation after both the worker and
-Chromium have finished with it.
+[Desktop policy](../../src/main/playback/desktop/policy.ts) also returns the
+screen after five seconds without a current picture across a break, one
+second without advancement while playing, or more than 100 ms behind for
+over two seconds of playback. A long GOP can already cost nearly three
+seconds to seek. An earlier switch repeats that work. Frozen video with
+moving sound and persistent perceptible audio lead warrant giving up.
+These failures block only that view and revision, including subsequent
+seeks. A new revision or view gets another attempt.
 
-With the inspection flag `1`, the hardware tests above also exercise
-a held picture across revisions, resizing, parking, and crossing a cut
-on one audio observation with one or two decoder slots. For the Viewer
-test, set `WEFTCUT_NATIVE_VIDEO=copy` and `VITE_WEFTCUT_E2E=1`, build
-with `npx electron-vite build` and run
-`npx playwright test e2e/electron/native-viewer.spec.ts` from
-`apps/desktop` with FFmpeg and libx264 on PATH. It checks the canvas,
-editing and undo, decoder handoff, seeks, pause, fallback and teardown.
-The comparison test draws the same scenes with Pixi and with the selected
-native mode, both from the software decoder: every matrix and range, scaling,
-rotation, opacity, fades, each transition and a keyframed Group. What it allows
-is in [Conformance § Native engine](../../../../docs/conformance.md#native-engine).
+### Other readers and limits
+
+The colour picker borrows Pixi for a frozen composite or a tap on a filter
+input. A position capture pins both decoder anchors and composition to the
+requested time, waits for the frame to bind, and releases the pin even
+on readback failure. The display sample and PNG test hooks read the live
+stage, including a held picture. Layer trim and transition edge drags use
+`useEditPreview` to borrow the monitor. Pixi serves their temporary time
+until the gesture restores the playhead. Ordinary scrubs, project changes,
+font and Motif repaints update the live preview without a separate readback.
+Foreground export and agent stills suspend the preview and use
+the export worker's compositor. Background export and calibration have
+independent renderers. Review snapshots, thumbnails, filmstrips and Motif
+covers use their own rendering or media services.
+
+Screen ownership leaves the observation and worker lifetimes alone. A long
+stay at reduced resolution or in a Group can retain worker resources.
+Parking would need an explicit page request, retirement of loans and
+decoder credits in main, and a fresh epoch and observation on return.
+Capacity denial leaves Pixi drawing. A decoder hand-over would need
+main to identify a transferable denial and reserve the retry, the page to
+freeze a picture and yield its decoders, and main to confirm their actual
+retirement before retrying. Cancellation or refusal would restore Pixi.
+
+On close or replacement, the live page can briefly reopen Pixi decoders
+for the outgoing project on `ended` and releases them again as it switches.
+
+On Chromium GPU process loss main retires the shared view. A new view
+served within a second in the app trial, but the preview surface itself
+stayed lost with either producer. Both draw through that surface. Giving
+Pixi ownership cannot recover it.
+
+For the [Electron specs and pixel comparison](../../../../docs/conformance.md#native-engine)
+build the E2E app and run `npx playwright test native-viewer --workers=1`
+under each viewer value. The benchmark can sample `nativeVideoScreen()` for
+owner, reason, displayed position and identity, tick and outcome counts,
+give-backs by reason and Pixi's unchanged owner composite count. Record
+transport, post-break wait, progress, lag in time, and decoder occupancy
+on each machine before revisiting the lead and deadlines.

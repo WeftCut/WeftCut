@@ -48,10 +48,10 @@ export function pageClock(
     next = 0
   }
 
-  function stop(kind: 'clear' | 'preparing') {
+  function stop(message: Exclude<Control, { kind: 'open' }> | undefined) {
     cancel()
     opening = last = undefined
-    send({ kind })
+    if (message) send(delivery ? message : { kind: message.kind })
   }
 
   function flush() {

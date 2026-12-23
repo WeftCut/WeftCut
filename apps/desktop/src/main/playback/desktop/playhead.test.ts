@@ -97,7 +97,7 @@ test('the next opening starts above every epoch reached by the page', () => {
 
 test('stopping invalidates the opening even for a fresh observation', () => {
   const { clock, observe, position } = fixture()
-  clock.stop('preparing')
+  clock.stop({ kind: 'preparing' })
   clock.receive(position)
   expect(observe).not.toHaveBeenCalled()
 })
@@ -130,7 +130,7 @@ test('expiry, nested preview and detach each cancel a pending playing observatio
   expect(vi.getTimerCount()).toBe(0)
   clock.receive({ ...position, epoch: String(epoch + 2n), pageObservedUs: '21' })
   expect(vi.getTimerCount()).toBe(1)
-  clock.stop('clear')
+  clock.stop({ kind: 'clear' })
   expect(vi.getTimerCount()).toBe(0)
 })
 

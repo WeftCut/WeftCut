@@ -1,0 +1,166 @@
+import { expect, test, type Page } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { PNG } from 'pngjs'
+import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
+
+const mode = process.env.WEFTCUT_NATIVE_VIDEO
+test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
+const timeout = 90_000
+const canvas = { width: 320, height: 240, fpsNum: 30, fpsDen: 1 }
+const angle = 17
+type Scene = { name: string, layerId: string, time: number, pts: number }
+
+async function author(page: Page, parentFolder: string) {
+  await newProject(page, { parentFolder, name: 'Pictures', canvas })
+  const scenes: Scene[] = []
+  let start = 0
+  async function place(name: string, mediaId: string, pts = 500_000) {
+    const trackId = await invokeCmd<string>(page, 'add_track')
+    const tStartUs = start
+    start += 3_000_000
+    const layerId = await invokeCmd<string>(page, 'add_media_layer', { trackId, mediaId, tStartUs })
+    scenes.push({ name, layerId, time: tStartUs + pts, pts })
+    return { layerId, trackId, tStartUs }
+  }
+
+  const media: string[] = []
+  for (const [matrix, primaries, transfer] of [
+    ['bt709', 'bt709', 'bt709'], ['smpte170m', 'smpte170m', 'smpte170m'], ['bt2020nc', 'bt2020', 'bt2020-10'],
+  ]) {
+    for (const range of ['tv', 'pc']) {
+      const name = matrix + '-' + range
+      const path = join(parentFolder, name + '.mp4')
+      execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+        'testsrc2=size=320x240:rate=30:duration=2', '-vf', 'scale=in_range=tv:out_range=' + range,
+        '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-threads', '1', '-colorspace', matrix,
+        '-color_primaries', primaries, '-color_trc', transfer, '-color_range', range,
+        '-x264-params', `colorprim=${primaries}:transfer=${transfer}:colormatrix=${matrix}`, path])
+      const id = await invokeCmd<string>(page, 'import_media', { path })
+      media.push(id)
+      await place(name, id)
+    }
+  }
+  for (const [name, patch, pts] of [
+    ['down', { scale_x: 0.5, scale_y: 0.5 }], ['up', { scale_x: 2, scale_y: 2 }],
+    ['rotation', { rotation_deg: angle }], ['opacity', { opacity: 0.5 }],
+    ['fade in', { fade_in_us: 1_000_000 }], ['fade out', { fade_out_us: 1_000_000 }, 1_500_000],
+  ] as const) {
+    const { layerId } = await place(name, media[0], pts)
+    await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', ...patch } })
+  }
+  for (const [kind, direction] of [['Crossfade'], ['Wipe', 'right'], ['Slide', 'up']]) {
+    const { layerId, trackId, tStartUs } = await place(kind, media[0], 1_500_000)
+    const toLayerId = await invokeCmd<string>(page, 'add_color_layer', {
+      trackId, tStartUs: tStartUs + 2_000_000, durationUs: 1_000_000, color: { r: 31, g: 79, b: 163, a: 255 },
+    })
+    await invokeCmd(page, 'add_transition', { fromLayerId: layerId, toLayerId, durationUs: 1_000_000, kind, direction })
+  }
+  const { layerId } = await place('keyframed Group', media[0])
+  const group = await invokeCmd<{ layer_id: string }>(page, 'groups_create', { layerIds: [layerId] })
+  const value = [0.25, 0.75].map((value, i) => ({
+    id: randomUUID(), t_us: i * 1_000_000, value, segment: { kind: 'Linear' }, continuity: 'Broken',
+    in: { x: 2 / 3, y: 2 / 3, mode: 'Free' }, out: { x: 1 / 3, y: 1 / 3, mode: 'Free' },
+  }))
+  await invokeCmd(page, 'update_layer_param_track', { layerId: group.layer_id, paramKey: 'opacity',
+    track: { mode: 'Keyframed', value, extrapolate: { before: 'Hold', after: 'Hold' } } })
+  await invokeCmd(page, 'project_save')
+  return scenes
+}
+
+async function capture(page: Page, scene: Scene, engine: boolean) {
+  await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), scene.time)
+  await page.waitForFunction(({ scene, engine }) => {
+    const api = window.__weftcutTest!
+    if (api.previewResourceProbe()?.positionUs !== scene.time) return false
+    if (!engine) {
+      const clip = api.activeClipProbe(scene.layerId)
+      return clip?.spriteBound && clip.boundFramePtsUs === scene.pts
+    }
+    const s = api.nativeVideoScreen!()
+    return s?.owner === 'engine' && s.tick?.outcome === 'exact' && Number(s.picture?.positionUs) === scene.time
+  }, { scene, engine }, { timeout })
+  const result = await page.evaluate(id => window.__weftcutTest!.capturePreviewFrame(id), scene.layerId)
+  expect(result.positionUs).toBe(scene.time)
+  if (engine) {
+    expect(result.clip).toBeNull()
+    expect(await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()?.owner)).toBe('engine')
+  } else {
+    expect(result.clip).toMatchObject({ isSoftware: true, boundFramePtsUs: scene.pts, boundFrameKind: 'nv12' })
+  }
+  const frame = PNG.sync.read(Buffer.from(result.pngBase64, 'base64'))
+  expect([frame.width, frame.height]).toEqual([canvas.width, canvas.height])
+  expect(frame.data.some((v, i) => i % 4 === 3 && v > 0), scene.name).toBe(true)
+  return frame
+}
+
+// A pixel square projects onto either rotated axis with this half-width.
+// Only squares intersecting the transformed quad boundary get edge tolerance.
+function onEdge(x: number, y: number) {
+  const theta = angle * Math.PI / 180
+  const c = Math.cos(theta), s = Math.sin(theta)
+  const dx = x + 0.5 - canvas.width / 2, dy = y + 0.5 - canvas.height / 2
+  const u = Math.abs(dx * c + dy * s) - canvas.width / 2
+  const v = Math.abs(dy * c - dx * s) - canvas.height / 2
+  return Math.abs(Math.max(u, v)) <= (c + s) / 2
+}
+
+function compare(name: string, a: PNG, b: PNG) {
+  const interior = [0, 0, 0, 0], edge = [0, 0, 0, 0]
+  for (let i = 0; i < a.data.length; i += 4) {
+    const maxima = name === 'rotation' && onEdge(i / 4 % a.width, Math.floor(i / 4 / a.width)) ? edge : interior
+    for (let ch = 0; ch < 4; ch++) {
+      const code = (p: PNG) => ch === 3 ? p.data[i + ch] : Math.round(p.data[i + ch] * p.data[i + 3] / 255)
+      maxima[ch] = Math.max(maxima[ch], Math.abs(code(a) - code(b)))
+    }
+  }
+  console.log(name, { interior, edge })
+  expect.soft(Math.max(...interior), name + ' RGBA ' + interior).toBeLessThanOrEqual(3)
+  expect.soft(Math.max(...edge), name + ' rotated edge RGBA ' + edge).toBeLessThanOrEqual(3 + Math.ceil(255 / 4))
+}
+
+test('software decode of one saved project agrees across the entire captured RGBA frame @serial', async () => {
+  test.setTimeout(1_800_000)
+  const env = { WEFTCUT_FORCE_HW_LANE: 'software' }
+  const parent = tmpDir('viewer-scenes-')
+  const reference = await launchApp({ env: { ...env, WEFTCUT_NATIVE_VIDEO: '' } })
+  const frames = new Map<Scene, PNG>()
+  try {
+    const scenes = await author(reference.page, parent)
+    expect(await reference.page.evaluate(() => 'nativeVideoScreen' in window.__weftcutTest!)).toBe(false)
+    for (const scene of scenes) frames.set(scene, await capture(reference.page, scene, false))
+    await invokeCmd(reference.page, 'project_close')
+  } finally { await reference.app.close() }
+
+  const { app, page } = await launchApp({ env })
+  try {
+    await waitForHook(page, 'nativeVideoScreen')
+    await newProject(page, { parentFolder: parent, name: 'Empty', canvas })
+    await invokeCmd(page, 'project_open', { path: join(parent, 'Pictures') })
+    await page.waitForFunction(id => {
+      const api = window.__weftcutTest!
+      const p = api.projectStoreSummary()
+      return p && p.compositions[p.root_id].tracks.some(t => t.layers.some(l => l.id === id)) && !!api.previewResourceProbe()
+    }, [...frames.keys()][0].layerId, { timeout })
+    for (const [scene, expected] of frames) {
+      const actual = await capture(page, scene, true)
+      const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
+      const { events } = JSON.parse(await app.evaluate(({ app }) =>
+        (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
+        events: { kind: string, scope?: { view: string, revision: string }, lanes?: string[] }[]
+      }
+      expect(events, scene.name).toContainEqual(expect.objectContaining({
+        kind: 'Picture', body: expect.objectContaining({
+          scope: expect.objectContaining({ view: picture.view, revision: picture.revision }),
+          publication: expect.objectContaining({ epoch: picture.epoch, positionUs: String(scene.time) }),
+          selections: [expect.objectContaining({ ptsUs: String(scene.pts) })],
+        }),
+      }))
+      const lanes = events.findLast(e => e.kind === 'Planned' && e.scope?.view === picture.view
+        && e.scope.revision === picture.revision)?.lanes
+      expect(new Set(lanes)).toEqual(new Set(['sw']))
+      compare(scene.name, expected, actual)
+    }
+  } finally { await app.close() }
+})

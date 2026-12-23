@@ -11,7 +11,7 @@ test('the summary uses composition frame distances and counts only never-selecte
   const report = vi.fn()
   const viewer = createViewer(report)
   const opening = { view: '1', revision: '1', root: 'root', firstEpoch: '1' }
-  const open = { ...opening, kind: 'open' as const, cadenceMs: 10, viewer: { capacity: 2, summaryMs: 500 } }
+  const open = { ...opening, kind: 'open' as const, cadenceMs: 10, viewer: { capacity: 2, summaryMs: 500, limits: { firstMs: 50, stallMs: 10, lagUs: 100, lagWindowMs: 20 } } }
   viewer.control(open, 0)
   viewer.begin(scope)
   const tick = (position: number, now = 0) => viewer.select(opening, '1', true, position, now, 25, 1)
@@ -54,7 +54,7 @@ test('only the page port delivers and a stale completion is closed before the ne
 test.each(['clear', 'nested'])('preparing preserves only the hold and %s closes it', end => {
   const viewer = createViewer(vi.fn())
   const opening = { view: '1', revision: '1', root: 'root', firstEpoch: '1' }
-  viewer.control({ ...opening, kind: 'open', cadenceMs: 10, viewer: { capacity: 2, summaryMs: 500 } }, 0)
+  viewer.control({ ...opening, kind: 'open', cadenceMs: 10, viewer: { capacity: 2, summaryMs: 500, limits: { firstMs: 50, stallMs: 10, lagUs: 100, lagWindowMs: 20 } } }, 0)
   viewer.begin(scope)
   const held = { close: vi.fn() }
   const queued = { close: vi.fn() }

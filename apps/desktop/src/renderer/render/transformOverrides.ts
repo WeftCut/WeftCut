@@ -50,6 +50,8 @@ export interface TransformDelta {
 const deltas = new Map<string, TransformDelta>();
 const listeners = new Set<() => void>();
 
+export function hasTransformOverrides(): boolean { return deltas.size > 0; }
+
 function emit(): void {
   for (const l of listeners) l();
 }

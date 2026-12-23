@@ -2,6 +2,8 @@ import { UPDATE_PRIORITY, type Application } from "pixi.js";
 
 import { STAGE, stageAdd, stageNow } from "./perf/stageTimers";
 
+export const previewRenderFailures = new WeakMap<Application, () => void>();
+
 const presentationState = new WeakMap<Application, boolean>();
 const submitObservers = new WeakMap<Application, () => void>();
 
@@ -36,6 +38,7 @@ function timedPresentFor(app: Application): () => void {
         app.render();
         submitObservers.get(app)?.();
       } catch (e) {
+        previewRenderFailures.get(app)?.();
         if (failures++ % RENDER_ERROR_LOG_EVERY === 0) {
           // eslint-disable-next-line no-console
           console.error(`[weftcut/pixi] preview render threw (${failures}×) — keeping ticker alive:`, e);

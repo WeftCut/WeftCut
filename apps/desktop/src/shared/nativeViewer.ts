@@ -29,13 +29,36 @@ export interface Opening {
   root: string
 }
 
+export interface PresentationLimits {
+  firstMs: number
+  stallMs: number
+  lagUs: number
+  lagWindowMs: number
+}
+
+export type ViewEnd = 'refused' | 'denied' | 'failed' | 'ended'
+export type GiveBack = ViewEnd | 'hidden' | 'export' | 'nested' | 'transform' | 'effect' | 'color'
+  | 'crop' | 'path' | 'monitor' | 'resolution' | 'decode' | 'capture' | 'draw' | 'first' | 'stall' | 'lag' | 'none'
+export interface Screen {
+  owner: 'engine' | 'pixi'
+  reason: GiveBack | 'preparing' | 'waiting' | null
+  positionUs: number
+  picture: PictureIdentity | null
+  tick: Tick | null
+  ticks: Record<Outcome, number>
+  giveBacks: Partial<Record<GiveBack, number>>
+  ownerCompositeCount: number
+}
+
 export type Open = Opening & {
   kind: 'open'
   cadenceMs: number
-  viewer?: { capacity: number, summaryMs: number }
+  viewer?: { capacity: number, summaryMs: number, limits: PresentationLimits }
 }
 
-export type Control = Open | { kind: 'preparing' | 'clear' }
+export type Control = Open
+  | { kind: 'preparing', scope?: Pick<Opening, 'view' | 'revision'> }
+  | { kind: 'clear', reason?: ViewEnd }
 export type ViewerMessage = Control | { kind: 'picture', picture: PictureIdentity, bytes: Uint8Array }
 export type TextureTag = { type: typeof viewerIpc.texture, picture: PictureIdentity }
 export type ViewerRelease = PictureIdentity['id']

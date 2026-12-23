@@ -719,6 +719,7 @@ export class Compositor {
   compositeFrame(tUs: number, effectInput?: import('./effects/EffectInputCapture').EffectInputRequest): void {
     if (this.disposed) return;
     if (this.suspended) return;
+    if (this.viewer?.captureUs !== undefined) tUs = this.viewer.captureUs;
     this.lastTUs = tUs;
     if (!this.projectSummary) return;
     const compositeStart = performance.now();
@@ -780,8 +781,10 @@ export class Compositor {
     this.sweepCapacityBlocked = false;
     this.sync.begin(tUsSnapped);
 
+    this.viewer?.beforeVisual();
     this.root.compositeVisual(tUsSnapped, effectInput ? { previewEffectsEnabled, effectInput } : { previewEffectsEnabled });
 
+    this.viewer?.afterVisual(tUsSnapped);
     // Fire `onUnsupported` ONLY on membership change — size first (cheap),
     // then an early-exit membership scan. An unconditional fire would drive
     // React `setState` per frame — the whole-tree re-render memory ratchet
@@ -873,6 +876,7 @@ export class Compositor {
     if (this.scrubbing) return;
     if (this.suspended) return;
     if (!this.presentationVisible) return;
+    if (this.viewer?.captureUs !== undefined) tUs = this.viewer.captureUs;
     // Use the same exact-rational snap as `compositeFrame` so the
     // decoder's anchor matches the frame we're actually painting.
     // See `snapFrameFloor` and the long comment in `compositeFrame`
@@ -920,12 +924,24 @@ export class Compositor {
     this.sync.reset();
   }
 
+  /// Installed by the native viewer while this preview is mounted. Independent
+  /// captures borrow Pixi and pin its decoder and visual passes to one time.
+  declare viewer?: import("./native/presentation").PreviewBridge;
+
+  /// The viewer waits for the requested frames to bind before reading back
+  /// a borrowed composite. A populated stage can still show an earlier time.
+  captureReady(): boolean {
+    return this.decodePriorityPlanCache?.plan.activeTargets.every(({ layer, path, sourceUs }) =>
+      this.root.captureReady(layer.id, path, sourceUs)) ?? false;
+  }
+
   /// The untransformed content size of a live layer of the OPEN composition,
   /// in composition pixels — what the on-canvas gizmo builds its box from.
   /// Null when the layer has no staged sprite yet (off-playhead, or still
   /// decoding its first frame). Read-only. Per-kind rules:
   /// `CompositionNode.naturalSizeOf`.
   naturalSizeOf(layerId: string): { w: number; h: number } | null {
+    if (this.viewer?.picture()) return this.root.viewerSizeOf(layerId);
     return this.root.naturalSizeOf(layerId);
   }
 

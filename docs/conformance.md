@@ -195,19 +195,76 @@ asks the same predicate, so it sizes the decode the Worker runs.
 
 ## Native engine
 
-The native engine's reference is arithmetic, not Pixi: `weftcut-color` defines
-every conversion in double precision, and its GPU tests hold the shaders to
-that. `e2e/electron/native-viewer.spec.ts` then draws the same project with both
-engines, from the same software-decoded source frame, to find a layer property
-one of them reads differently. It allows two differences:
+`weftcut-color` supplies the double-precision reference for the native
+shaders. The desktop comparison checks the visible result of the whole
+pipeline, including the viewer upload and Pixi's stage. In an unpackaged
+build `WEFTCUT_NATIVE_VIDEO=viewer` enables shared textures on eligible
+Windows stages and planes elsewhere. `copy` always uses planes. Unset
+leaves the feature off and `1` runs inspection without changing the screen.
 
-- **3 code values anywhere**: Pixi rounds a Group and its draws to eight bits,
-  the native engine only its output.
-- **A quarter of full coverage on a slanted edge**: Pixi covers edge pixels in
-  quarters, the native engine by exact share.
+The page drives playback from its audible clock and paused positions from
+the frame grid. The newest due picture of the serving epoch is exact or
+late. The first such picture suspends the Pixi compositor. A hold bridges
+a break. With no picture Pixi draws. Visibility, export, nested editing,
+transient edits, reduced resolution, forced decoding, view termination,
+errors and sustained misses return ownership to Pixi. See
+[Play in the Viewer](../apps/desktop/native/video/README.md#play-in-the-viewer)
+for the deadlines and return rules.
 
-A larger difference is a defect in one of the two. The run needs a native-video
-worker ([build and flags](../apps/desktop/native/video/README.md)).
+`e2e/electron/native-viewer.spec.ts` checks on-screen samples and captures,
+selection identity through transport changes, edit and undo, a capture
+away from the playhead, continued playback through an unsupported effect,
+recovery, and resource return on project and process teardown.
+
+`e2e/electron/native-viewer-pixels.spec.ts` authors one project and reads it
+twice. The first editor runs with the switch off. The second uses the
+selected viewer. Both pin software decoding on the same files while the UI
+setting stays Auto. The spec checks Pixi's bound frame and the worker plan
+and publication for the requested source PTS. Software decoding also means
+planes on Windows. The transport spec exercises shared delivery separately
+on a D3D11VA machine.
+
+The scenes cover limited and full range for BT.709, BT.601 (SMPTE 170M)
+and BT.2020 non-constant luminance, half and double scale, 17° rotation,
+half opacity, fade in and out, Crossfade, Wipe right, Slide up and a
+keyframed Group. At each paused position the test captures the full
+composition PNG, multiplies straight RGB by alpha over black, and reports
+the largest absolute difference in each of R, G, B and alpha. Every pixel
+counts.
+
+| Region | Allowed difference in eight-bit codes per channel | Cause |
+| --- | --- | --- |
+| All scenes, including the rotation interior | 3 | Pixi rounds intermediate draws and Group targets to eight bits. The native pipeline rounds at output. |
+| Pixel squares intersecting the rotated quad boundary only | 3 + 64 | Pixi quantizes coverage in quarters. Exact area coverage can differ by a quarter of 255, rounded up, in addition to the draw rounding. |
+
+Exceeding either bound fails the run. Record the scene, platform, transport
+and channel maxima as a finding.
+
+### Run the desktop comparison
+
+From a bootstrapped `apps/desktop` with the native addons and
+[release worker](../apps/desktop/native/video/README.md#build-the-worker-and-inspect-the-live-editor)
+built, put FFmpeg with libx264 on PATH. Use a graphical session and a
+working adapter. On Windows use a D3D11VA-capable machine for shared
+delivery. Run these PowerShell commands.
+
+```powershell
+npm run build:e2e
+$env:WEFTCUT_NATIVE_VIDEO = 'viewer'
+npx playwright test native-viewer --workers=1
+$env:WEFTCUT_NATIVE_VIDEO = 'copy'
+npx playwright test native-viewer --workers=1
+Remove-Item Env:WEFTCUT_NATIVE_VIDEO
+```
+
+On macOS use Metal. On Linux use Vulkan and a display, or prefix each
+`npx` command with `xvfb-run -a` for a virtual display.
+
+```sh
+npm run build:e2e
+WEFTCUT_NATIVE_VIDEO=viewer npx playwright test native-viewer --workers=1
+WEFTCUT_NATIVE_VIDEO=copy npx playwright test native-viewer --workers=1
+```
 
 ## Proxies
 
