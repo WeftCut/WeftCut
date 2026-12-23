@@ -42,9 +42,7 @@ export const inspection = {
     allowSpare: false, outputCount: 1, // Synchronous inspection destination.
     storage: { planes: 'copy', 'shared-d3d11': 'shared' },
   },
-  // Poll at half the progress interval. Allow two polls of scheduling
-  // jitter before interpreting a forward clock jump as a playing seek.
-  pollMs: 50, seekSlopUs: 100_000,
+  cadenceMs: 50, // Two clock corrections per progress interval, well inside expiry.
   summaryMs: 1000, // One representative publication per second.
   proxyConcurrency: 2, // Keep a pair of proxy opens moving without flooding native IO.
   // Match the disposable Mac probe's one CPU reservation, memory and
@@ -65,13 +63,18 @@ export function installation(dir: string, platform: NodeJS.Platform, environment
   return { binary, env }
 }
 
-// A held picture, a delivery and a writer. A process can have a retiring
-// generation beside its replacement. The successor process gets the same
-// allowance. Retired sets with readers still occupy these places.
-const outputs = 3
+// Allow two frame intervals for production, worker-to-main delivery and
+// page conversion. Benchmark the lead against late ticks on each route.
+const leadFrames = 2
+// Publish the current frame and the whole lead without waiting for a return.
+// A retiring generation can overlap its replacement in each of two launches.
+const outputs = leadFrames + 1
 const generations = 2
 const pictures = outputs * generations
 export const viewer = {
+  policy: { ...inspection.policy, leadFrames },
+  // Retain a selection (possibly a hold) alongside a full incoming horizon.
+  page: { capacity: outputs + 1, summaryMs: inspection.summaryMs },
   outputCount: outputs,
   sets: generations * 2,
   // One packed UHD frame, including portrait and equal-area compositions.

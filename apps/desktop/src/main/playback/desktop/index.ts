@@ -1,17 +1,19 @@
+import type { Control } from '../../../shared/nativeViewer'
 import { createDocument, type DocumentEvent, type DocumentHost, type ProjectSource } from '../document'
 import type { GovernorOptions } from '../governor'
 import { startWorker, type Event, type Host } from '../worker'
 import { admission } from './admission'
 import { proxyFiles, type Files } from './files'
 import { json, playbackLog, type Log } from './log'
-import { followPlayhead, type Read } from './playhead'
+import { pageClock } from './playhead'
 import { inspection, viewer } from './policy'
 import { createViewer, type ViewerPage } from './viewer'
 
 export interface Desktop {
   viewer?: ViewerPage
   project(): ProjectSource | null
-  read: Read
+  control(message: Control): void
+  epochBase?: bigint
   files: Files
   resolve: DocumentHost['resolve']
   budgets: Pick<GovernorOptions, 'preview' | 'buffers' | 'resources'>
@@ -31,15 +33,17 @@ export function createPlayback(desktop: Desktop) {
   let disabled = false
   let quitting = false
   let attached: ProjectSource | undefined
-  let stopReading: (() => void) | undefined
+  const clock = pageClock(message => {
+    try { desktop.control(message) }
+    catch { log.line('Editor document unavailable', true) }
+  }, sample => document.observe(sample), page && { observe: page.observe, summary: log.summary }, desktop.epochBase)
   let unsubscribe: (() => void) | undefined
   let serial = 0n
 
   function detach() {
     page?.end()
     log.cancel()
-    stopReading?.()
-    stopReading = undefined
+    if (attached) clock.stop('clear')
     unsubscribe?.()
     unsubscribe = undefined
     sharedLaunch = false
@@ -69,7 +73,7 @@ export function createPlayback(desktop: Desktop) {
   const document = createDocument({
     mode: page ? 'viewer' : inspection.mode, shared: desktop.viewer?.shared ?? inspection.shared,
     requireHardware: inspection.requireHardware,
-    policy: inspection.policy, defer: queueMicrotask,
+    policy: page ? viewer.policy : inspection.policy, defer: queueMicrotask,
     ...proxyFiles(desktop.files), resolve: desktop.resolve,
     launch(options, send) {
       const worker = ++serial
@@ -82,6 +86,7 @@ export function createPlayback(desktop: Desktop) {
       let negotiated = false
       return (desktop.start ?? startWorker)({
         ...desktop.process, launch: { ...(page ? viewer.launch(options.transport) : inspection.launch), ...options, worker },
+        sampleOnBackpressure: true,
         deadlines: inspection.deadlines, queue: page ? viewer.queue : inspection.queue, tailBytes: inspection.tailBytes,
         after(ms, run) {
           const timer = setTimeout(run, Number(ms))
@@ -115,17 +120,18 @@ export function createPlayback(desktop: Desktop) {
       log.document(event)
       desktop.documentEvent?.(event)
       if ('view' in event) {
-        stopReading?.()
-        if (event.kind === 'preparing') page?.preparing()
-        if (event.kind === 'serving') page?.serve(event.scope)
-        if (event.kind === 'refused' || event.kind === 'denied') page?.clear()
-        if (event.kind === 'failed') page?.end()
-        stopReading = event.kind === 'serving' && attached
-          ? followPlayhead(attached.snapshot().root_id, desktop.read, sample => {
-            const accepted = document.observe(sample)
-            if (accepted) page?.observe(sample.epoch)
-            return accepted
-          }, desktop.viewer?.epochBase) : undefined
+        if (event.kind === 'preparing') {
+          page?.preparing()
+          clock.stop('preparing')
+        } else if (event.kind === 'serving' && attached) {
+          page?.serve(event.scope)
+          if (page) log.serving()
+          clock.serve(event.view, event.revision, attached.snapshot().root_id)
+        } else if (event.kind !== 'staged') {
+          if (event.kind === 'failed') page?.end()
+          else page?.preparing()
+          clock.stop('clear')
+        }
       } else if (event.kind === 'Picture') {
         if (page) page.publish(event)
         else event.release()
@@ -135,12 +141,13 @@ export function createPlayback(desktop: Desktop) {
 
   return {
     editorLoaded() {
-      if (!watching) page?.open()
       watching = true
       attach()
     },
     editorGone() { watching = false; detach(); page?.gone() },
     acknowledge: page?.acknowledge,
+    observe: clock.receive,
+    summary: clock.summary,
     gpuLost() {
       page?.gpuLost()
       if (page && sharedLaunch && attached) {

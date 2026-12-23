@@ -28,6 +28,7 @@ export class PlaybackEngine {
   private readonly scrubCoalescer: ScrubCoalescer;
   private lastTickPositionUs: number | null = null;
   private readonly cleanups: Array<() => void> = [];
+  observer?: { tick(tUs: number): void; dispose(): void };
   constructor(init: PlaybackEngineInit) {
     this.compositor = init.compositor;
     this.ticker = init.ticker;
@@ -81,6 +82,7 @@ export class PlaybackEngine {
   getAudioMeter() { return this.audio.graph.meterSnapshot(); }
   resetWarmupStats(): void { this.audio.resetStats(); }
   dispose(): void {
+    this.observer?.dispose();
     this.compositor.setOutputClock(null);
     this.ticker.remove(this.tick, this);
     this.scrubCoalescer.cancel();
@@ -92,6 +94,10 @@ export class PlaybackEngine {
       const start = stageNow();
       const tUs = this.audio.positionUs();
       stageAdd(STAGE.ClockTick, start);
+      if (this.observer) {
+        try { this.observer.tick(tUs); }
+        catch (error) { console.error("[native-video] clock observer failed", error); }
+      }
       const anchor = stageNow();
       this.compositor.setAnchorTime(tUs);
       stageAdd(STAGE.Anchor, anchor);

@@ -6,9 +6,9 @@ Pixi presents the preview in every mode.
 
 | Value | Worker | Editor preload |
 | --- | --- | --- |
-| `1` | Inspection | Unchanged |
-| `viewer` | Viewer, shared on eligible Windows stages, planes otherwise | Holds one picture |
-| `copy` | Viewer, always planes | Holds one picture |
+| `1` | Inspection | Clock only |
+| `viewer` | Viewer, shared on eligible Windows stages, planes otherwise | Clock and bitmap conversion |
+| `copy` | Viewer, always planes | Clock and bitmap conversion |
 
 [createPlayback](index.ts) owns one [document attachment](../document/README.md).
 For each launch it pairs a [worker](../worker/README.md) with a fresh
@@ -33,7 +33,7 @@ Either can arrive first. Repeated load or open notifications keep the view.
   This resets the attachment against the current snapshot. [Proxy waits](files.ts)
   and [hardware resolution](hardware.ts) belong to the preparing revision.
   Inspection reads the shipped capability store and discards writes.
-- Detach stops polling and release notifications, aborts preparation and
+- Detach stops observations and release notifications, aborts preparation and
   requests worker shutdown synchronously. The adapter calls `quit` on
   `will-quit` to close admission permanently and detach. The application
   owns quit. The worker can receive Shutdown, lose stdin on parent exit or
@@ -63,22 +63,25 @@ for another edit or reset. A budget release cannot fix either refusal.
 [Delivery](viewer.ts) binds Ready's actual output set to its launch and
 session. The document forwards current pictures. The host also rejects
 pictures from older playhead epochs. A monotonic delivery ID spans launches
-and views. Open sets the new document's lower bound.
+and views. Shared sends can cross one another, so the receiver rejects
+a delivery ID behind one it has already started.
 
-The [preload](../../../preload/nativeViewer.ts) holds the newest delivery
-until its replacement arrives, including across seeks, play or pause and
-new revisions of the same view. Its identity still names the original
-revision, epoch and position. Main returns unsent loans when they go stale.
-A refusal, denial, failure or view end clears the page through the last
-delivery ID, including late shared sends. Unload releases the held picture
-and closes the receiver. See the [IPC contract](../../../shared/nativeViewer.ts).
+The [preload](../../../preload/nativeViewer.ts) serializes conversion to
+premultiplied ImageBitmaps with colour conversion disabled. A same-renderer
+MessagePort transfers ownership to the page. One bitmap may be in flight.
+The page receipt allows the next conversion.
+Worker ownership ends independently of the page's selection. See the
+[IPC contract](../../../shared/nativeViewer.ts).
 
 - Planes use one exact Uint8Array per destination. The wire reader copies
-  pipe chunks into it. WebContents.send structured-clones that view into
-  the preload, which keeps the received view. The matching frame returns
-  its ID on release. Ending the view settles any remaining worker loans.
-- Shared pictures each take a new import. Main drops its reference after
-  send settlement. Chromium's final-reference callback returns the loan.
+  pipe chunks into it. WebContents.send structured-clones the view into
+  the preload. ImageData views the same straight RGBA8 bytes. Conversion
+  premultiplies them. The matching frame acknowledges its delivery on
+  completion or failure. Ending the view settles any unanswered loans.
+- Shared textures already contain premultiplied RGBA8. The preload closes
+  its temporary VideoFrame before releasing the import on either outcome.
+  Main drops its reference after send settlement. Chromium's final-reference
+  callback returns the loan.
   Missing callbacks quarantine the entire set, still charged, through
   worker retirement and indefinitely afterwards. A confirmed GPU process
   loss invalidates imports and ends the shared view. In that case the host
@@ -90,15 +93,34 @@ and closes the receiver. See the [IPC contract](../../../shared/nativeViewer.ts)
 
 ## Clock and evidence
 
-[Playhead polling](playhead.ts) starts immediately on serving and stops
-when the revision leaves that state. Only changed reports for the attached
-root composition count. A play-state change, paused move, backwards move
-or forward jump outside the tolerance for 1× playback starts an epoch.
-Continuous motion advances the sequence within the epoch.
+[Main](playhead.ts) opens the clock on each serving scope with a first
+epoch above its high-water mark across revisions, launches and documents.
+The [page](../../../renderer/render/native/page.ts) observes the preview
+target and the audio read at the playback tick. Seeks and requested state
+changes interrupt continuity even when the next position looks continuous.
+Preparation emits no intermediate paused sample. Playing corrections use
+the raw position. Paused positions and edit previews use the grid. A
+nested target sends only a discontinuity. Hidden or stopped ticks produce
+no observations. Playing prediction expires in the worker.
 
-The editor supplies no seek identity. A short forward seek can look like
-ordinary playback. Conversely, playback at speeds other than 1× can look
-like a series of seeks.
+Only the editor main frame can submit the current opening. The preload
+keeps one invocation and the newest pending value. Main checks identity,
+shape, range and order. Each new epoch gets an immediate send attempt.
+Only corrections and retries within that epoch wait for the cadence.
+Even with a break on every tick, main keeps one pending observation and
+one retry timer. Observe is refused before wire acceptance when the FIFO
+has queued records or stdin needs drain. A writable pipe can receive every
+break. Control messages stay independent.
+The worker uses its arrival time and echoes the page read and main send times.
+
+[Selection](../../../renderer/render/native/selection.ts) owns the page's
+bitmaps. Each tick borrows the newest due one. It can be exact, late,
+a hold from before a break, or absent. The capacity includes the selection.
+A break retires all queued pictures. A replacement selection closes the
+hold. Clear, unload and a nested preview close everything. A paused epoch
+has one observation and one publication. If conversion fails, there is no
+retry and the selection stays on hold or absent until the next break.
+Pixi retains presentation throughout.
 
 Look for `[native-video]` in the main log for revisions, denials, sampled
 source selections and process summaries. The serving line pairs the transport
@@ -109,7 +131,9 @@ outside the observed range may never open a decoder.
 
 In E2E builds, `app.nativeVideoInspection()` returns recent events, worker
 PIDs and budget snapshots. The [viewer spec](../../../../e2e/electron/native-viewer.spec.ts)
-also reads the held identity and selected RGBA pixels through
-`window.__weftcutTest.nativeVideoPicture(points)`. Shared reads take a
-temporary VideoFrame and close it synchronously after canvas readback.
-The viewer does no presentation and owns no page clock.
+reads the last tick, selected identity and RGBA pixels through
+`window.__weftcutTest.nativeVideoPicture(points)` and records individual
+ticks through `nativeVideoTicks(listener)`. The viewer summary includes
+tick outcomes, median and maximum lag in frames, and unselected discards
+by reason. Only intervals with a picture or a late, hold or absent tick
+produce a viewer summary line.

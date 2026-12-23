@@ -11,6 +11,19 @@ import { Script, timeline } from '../document/testing/fixture'
 import { device } from './testing/device'
 import { viewer } from './policy'
 
+function ipc() {
+  const events = new EventEmitter()
+  return Object.assign(events, { handle: events.on.bind(events) })
+}
+
+function report(editor: { send: ReturnType<typeof vi.fn>, ipc: EventEmitter }, senderFrame: object) {
+  const { view, revision, firstEpoch, root } = editor.send.mock.calls.at(-1)![1]
+  editor.ipc.emit(viewerIpc.observe, { senderFrame }, {
+    kind: 'position', view, revision, firstEpoch, root, epoch: firstEpoch, sequence: '1',
+    playing: false, audibleUs: '0', pageObservedUs: '7',
+  })
+}
+
 const spies = vi.hoisted(() => ({ loaded: vi.fn(), spawn: vi.fn(), quit: vi.fn(), fork: vi.fn() }))
 vi.mock('electron', () => ({ app: Object.assign(new EventEmitter(), { quit: spies.quit }), utilityProcess: { fork: spies.fork } }))
 vi.mock('node:fs', async actual => ({ ...await actual<typeof import('node:fs')>(), existsSync: () => true }))
@@ -30,17 +43,17 @@ beforeEach(() => {
 })
 
 test('packaging and the switch gate the module, subscriptions and launches before the first open', async () => {
-  const editor = Object.assign(new EventEmitter(), { ipc: new EventEmitter(), send: vi.fn() })
+  const editor = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn() })
   const project = new Script(timeline().p)
   const subscribe = vi.spyOn(project, 'subscribe')
   async function boot(packaged: boolean, mode?: string) {
     const module = await loadInspection(packaged, mode)
     const host = module?.startInspection({
       gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
-      read: vi.fn(), guard: vi.fn(), release: vi.fn(),
+      guard: vi.fn(), release: vi.fn(),
       environment: hardwareEnvironment([], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
     })
-    expect(host?.arguments ?? []).toEqual(!packaged && (mode === 'viewer' || mode === 'copy') ? [viewerIpc.argument] : [])
+    expect(host?.arguments ?? []).toEqual(!packaged && (mode === 'viewer' || mode === 'copy') ? [viewerIpc.argument] : !packaged && mode === '1' ? [viewerIpc.clockArgument] : [])
     host?.watch(editor as unknown as Electron.WebContents)
     editor.emit('did-finish-load')
     await vi.advanceTimersByTimeAsync(0)
@@ -55,8 +68,8 @@ test('packaging and the switch gate the module, subscriptions and launches befor
   expect(subscribe).not.toHaveBeenCalled()
   expect(spies.spawn).not.toHaveBeenCalled()
   await boot(false, '1')
-  expect(editor.ipc.eventNames()).toEqual([])
-  expect(editor.send).not.toHaveBeenCalled()
+  expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe])
+  expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, { kind: 'preparing' })
   expect(spies.loaded).toHaveBeenCalledOnce()
   expect(subscribe).toHaveBeenCalledOnce()
   expect(spies.spawn).toHaveBeenCalledOnce()
@@ -75,8 +88,8 @@ test('packaging and the switch gate the module, subscriptions and launches befor
     editor.removeAllListeners()
     editor.ipc.removeAllListeners()
     await boot(false, mode)
-    expect(editor.ipc.eventNames()).toEqual([viewerIpc.release])
-    expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, { kind: 'open', through: '0' })
+    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release])
+    expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, { kind: 'preparing' })
     editor.emit('destroyed')
   }
 })
@@ -86,7 +99,7 @@ test('will-quit returns immediately without preventing or re-entering applicatio
   const module = await loadInspection(false, '1')
   const host = module!.startInspection({
     gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
-    read: vi.fn(), guard: vi.fn(), release: vi.fn(),
+    guard: vi.fn(), release: vi.fn(),
     environment: hardwareEnvironment([], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
   })
   host.editorLoaded()
@@ -124,7 +137,7 @@ test.each(['throw', 'refuse', 'accept'])('probe guard %s preserves the probe and
     return child
   })
   const host = module!.startInspection({
-    gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() }, read: vi.fn(), guard, release,
+    gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() }, guard, release,
     environment: hardwareEnvironment(['nvdec'], vi.fn()), store: { get: () => null, put: vi.fn() },
   })
   host.editorLoaded()
@@ -140,18 +153,39 @@ test.each(['throw', 'refuse', 'accept'])('probe guard %s preserves the probe and
   host.quit()
 })
 
+test('replacing the editor revokes the previous main frame even with a valid opening', async () => {
+  const module = (await loadInspection(false, '1'))!
+  const project = new Script(timeline().p)
+  const app = module.startInspection({
+    gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
+    guard: vi.fn(), release: vi.fn(),
+    environment: hardwareEnvironment([], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
+  })
+  const old = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn(), mainFrame: {} })
+  const current = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn(), mainFrame: {} })
+  app.watch(old as unknown as Electron.WebContents)
+  old.emit('did-finish-load')
+  await vi.advanceTimersByTimeAsync(0)
+  const worker = spies.spawn.mock.calls[0][1] as ScriptedWorker
+  worker.serve()
+  app.watch(current as unknown as Electron.WebContents)
+  report(old, old.mainFrame)
+  expect(worker.observe).not.toHaveBeenCalled()
+  report({ ipc: current.ipc, send: old.send }, current.mainFrame)
+  expect(worker.observe).toHaveBeenCalledOnce()
+  app.quit()
+})
+
 test('only the loaded main frame returns a byte loan and its renderer loss settles the remainder', async () => {
   const module = (await loadInspection(false, 'copy'))!
   const desktop = await import('.')
   const { options } = setup()
   const create = desktop.createPlayback
   vi.spyOn(desktop, 'createPlayback').mockImplementation(inputs => create({ ...inputs, budgets: options }))
-  const editor = Object.assign(new EventEmitter(), { ipc: new EventEmitter(), send: vi.fn(), mainFrame: {} })
+  const editor = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn(), mainFrame: {} })
   const project = new Script(timeline().p)
-  const root = project.project.root_id
   module.startInspection({
     gpu: null, luid: null, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
-    read: async () => ({ root_id: root, composition_id: root, t_us: 0, playing: false }),
     guard: vi.fn(), release: vi.fn(),
     environment: hardwareEnvironment([], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
   }).watch(editor as unknown as Electron.WebContents)
@@ -163,6 +197,10 @@ test('only the loaded main frame returns a byte loan and its renderer loss settl
   if (grant.outputs.kind !== 'bytes') throw Error('wrong route')
   worker.send({ kind: 'Ready', body: { ...ready, scope } })
   await vi.advanceTimersByTimeAsync(0)
+  report(editor, {})
+  expect(worker.observe).not.toHaveBeenCalled()
+  report(editor, editor.mainFrame)
+  expect(worker.observe).toHaveBeenCalledOnce()
   const releases = grant.outputs.views.map((bytes, output) => {
     const release = vi.fn()
     worker.send({ kind: 'Picture', release, bytes, body: { ...picture, scope, publication: { ...picture.publication, output } } })
@@ -188,7 +226,7 @@ test('the viewer uses the application pool interface and its adapter identity', 
   const luid = '12345678:87654321'
   const host = module.startInspection({
     gpu, luid, project: () => null, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
-    read: vi.fn(), guard: vi.fn(), release: vi.fn(),
+    guard: vi.fn(), release: vi.fn(),
     environment: hardwareEnvironment([], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
   })
   const page = create.mock.calls[0][0].viewer
@@ -207,15 +245,13 @@ async function windowsEditor(mode: 'viewer' | 'copy') {
     resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
   }))
   const project = new Script(timeline().p)
-  const root = project.project.root_id
-  const editor = Object.assign(new EventEmitter(), { ipc: new EventEmitter(), send: vi.fn() })
-  const frame = vi.fn(() => { throw Error('frame detached') })
+  const editor = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn() })
+  const frame = vi.fn((): object => { throw Error('frame detached') })
   Object.defineProperty(editor, 'mainFrame', { get: frame })
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }))
   try {
     module.startInspection({
       ...device(), project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
-      read: async () => ({ root_id: root, composition_id: root, t_us: 0, playing: false }),
       guard: vi.fn(), release: vi.fn(),
       environment: hardwareEnvironment(['d3d11va'], vi.fn()), store: { get: vi.fn(), put: vi.fn() },
     }).watch(editor as unknown as Electron.WebContents)
@@ -233,6 +269,10 @@ test('a detached main frame returns the shared picture before any import', async
   const grant = accepted(host.governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
   worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
   await vi.advanceTimersByTimeAsync(0)
+  const sender = {}
+  frame.mockReturnValueOnce(sender)
+  report(editor, sender)
+  frame.mockClear()
   const release = vi.fn()
   worker.send({ kind: 'Picture', body: { ...picture, payloadKind: 'shared', scope }, release })
   await vi.advanceTimersByTimeAsync(0)

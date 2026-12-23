@@ -1,93 +1,137 @@
 import type { contextBridge, ipcRenderer, SharedTextureImported } from 'electron'
 import {
-  viewerIpc, type PictureIdentity, type ReadPicture, type TextureTag, type ViewerMessage, type ViewerRelease,
+  viewerIpc, type BitmapDelivery, type ClockBridge, type Control, type Observation, type PictureIdentity,
+  type TextureTag, type ViewerMessage, type ViewerRelease,
 } from '../shared/nativeViewer'
 import type { SlotReader } from './slotReader'
 
 type Texture = Pick<SharedTextureImported, 'getVideoFrame' | 'release'>
-type Held = {
-  picture: PictureIdentity
-  source: Uint8Array | Texture
-  release(): void
-}
+type Deliver = (picture: PictureIdentity, bitmap: ImageBitmap) => void | Promise<void>
 
-export function createReceiver(acknowledge: (id: ViewerRelease) => void) {
-  let held: Held | undefined
-  let open = false
-  let closed = false
+export function createReceiver(acknowledge: (id: ViewerRelease) => void, deliver: Deliver) {
   let through = 0n
+  let closed = false
+  const pending = new Set<() => void>()
+  let tail = Promise.resolve()
 
-  function drop() {
-    const previous = held
-    held = undefined
-    try { previous?.release() } catch { /* renderer or GPU process gone */ }
-  }
-
-  function receive(picture: PictureIdentity, source: Held['source'], release: Held['release']) {
-    // Shared sends can complete out of order and can cross a clear.
-    if (!open || BigInt(picture.id) <= through) {
-      try { release() } catch { /* renderer or GPU process gone */ }
-      return
+  function receive(picture: PictureIdentity, source: Uint8Array | Texture) {
+    let frame: VideoFrame | undefined
+    function release() {
+      if (!pending.delete(release)) return
+      try { frame?.close() } finally {
+        try {
+          if (source instanceof Uint8Array) acknowledge(picture.id)
+          else source.release()
+        } catch { /* renderer or GPU process gone */ }
+      }
+    }
+    pending.add(release)
+    // Shared imports can arrive out of order. They must never displace a
+    // later delivery, even if that delivery has already been converted.
+    if (closed || BigInt(picture.id) <= through) {
+      release()
+      return Promise.resolve()
     }
     through = BigInt(picture.id)
-    drop()
-    held = { picture, source, release }
-  }
-
-  const read: ReadPicture = points => {
-    if (!held) return null
-    const { source, picture } = held
-    const { width, height } = picture
-    if (!points.length) return { ...picture, pixels: [] }
-    if (source instanceof Uint8Array) {
-      const pixels = points.map(([x, y]) => {
-        const offset = 4 * (y * width + x)
-        return Array.from(source.subarray(offset, offset + 4))
-      })
-      return { ...picture, pixels }
-    }
-    const frame = source.getVideoFrame()
-    try {
-      const canvas = new OffscreenCanvas(width, height)
-      const context = canvas.getContext('2d')!
-      context.drawImage(frame, 0, 0)
-      const pixels = points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data))
-      return { ...picture, pixels }
-    } finally { frame.close() }
+    tail = tail.then(async () => {
+      if (closed) return
+      let bitmap: ImageBitmap
+      try {
+        const input = source instanceof Uint8Array
+          ? new ImageData(new Uint8ClampedArray(source.buffer as ArrayBuffer, source.byteOffset, source.byteLength),
+            picture.width, picture.height)
+          : (frame = source.getVideoFrame())
+        bitmap = await createImageBitmap(input, { colorSpaceConversion: 'none', premultiplyAlpha: 'premultiply' })
+      } catch {
+        return
+      } finally { release() }
+      if (closed) return bitmap.close()
+      try { await deliver(picture, bitmap) }
+      catch { bitmap.close() }
+    })
+    return tail
   }
 
   return {
-    read,
-    message(message: ViewerMessage) {
-      if (message.kind === 'picture') {
-        receive(message.picture, message.bytes, () => acknowledge(message.picture.id))
-        return
-      }
-      if (message.kind === 'open' && !closed) open = true
-      const last = BigInt(message.through)
-      if (last < through) return
-      through = last
-      drop()
+    bytes(picture: PictureIdentity, bytes: Uint8Array) { return receive(picture, bytes) },
+    texture(texture: Texture, picture: PictureIdentity) { return receive(picture, texture) },
+    close() {
+      closed = true
+      for (const release of pending) release()
     },
-    texture(texture: Texture, picture: PictureIdentity) {
-      receive(picture, texture, () => texture.release())
-    },
-    close() { closed = true; open = false; drop() },
+  }
+}
+
+function latest<T>(send: (value: T) => Promise<unknown>) {
+  let pending: T | undefined
+  let busy = false
+  return async (value: T) => {
+    pending = value
+    if (busy) return
+    busy = true
+    while (pending !== undefined) {
+      const next: T = pending
+      pending = undefined
+      try { await send(next) } catch { /* document gone */ }
+    }
+    busy = false
   }
 }
 
 export function installViewer(
-  args: string[], ipc: Pick<typeof ipcRenderer, 'on' | 'send'>, bridge: Pick<typeof contextBridge, 'exposeInMainWorld'>,
+  args: string[], ipc: Pick<typeof ipcRenderer, 'on' | 'send' | 'invoke'>, bridge: Pick<typeof contextBridge, 'exposeInMainWorld'>,
   slots: SlotReader['receive'],
 ): SlotReader['receive'] {
-  if (!args.includes(viewerIpc.argument)) return slots
-  const page = createReceiver(id => ipc.send(viewerIpc.release, id))
-  ipc.on(viewerIpc.message, (_, message: ViewerMessage) => page.message(message))
-  window.addEventListener('pagehide', page.close)
-  if (args.includes(viewerIpc.testArgument)) bridge.exposeInMainWorld('__weftcutReadPicture', page.read)
+  const viewer = args.includes(viewerIpc.argument)
+  if (!viewer && !args.includes(viewerIpc.clockArgument)) return slots
+  let control: ((message: Control) => void) | undefined
+  let port: MessagePort | undefined
+  let received: (() => void) | undefined
+  let current: Control = { kind: 'clear' }
+  const receiver = viewer ? createReceiver(id => ipc.send(viewerIpc.release, id), (picture, bitmap) => {
+    if (!port) return bitmap.close()
+    // ImageBitmap cannot cross contextBridge. Transfer one at a time so a
+    // stalled page cannot accumulate an unbounded queue of converted images.
+    port.postMessage({ picture, bitmap } satisfies BitmapDelivery, [bitmap])
+    return new Promise<void>(resolve => { received = resolve })
+  }) : undefined
+  const observe = latest((sample: Observation) => ipc.invoke(viewerIpc.observe, sample))
+  const api: ClockBridge = {
+    connect(listener) {
+      if (control) return
+      control = listener
+      if (viewer) {
+        const { port1, port2 } = new MessageChannel()
+        port = port1
+        port.onmessage = () => { received?.(); received = undefined }
+        window.postMessage(viewerIpc.port, '*', [port2])
+      }
+      control(current)
+    },
+    observe(sample) { void observe(sample) },
+  }
+  if (viewer) {
+    const send = latest((args: Parameters<NonNullable<ClockBridge['summary']>>) => ipc.invoke(viewerIpc.summary, ...args))
+    api.summary = (...args) => { void send(args) }
+  }
+  bridge.exposeInMainWorld('__weftcutClock', api)
+  ipc.on(viewerIpc.message, (_, message: ViewerMessage) => {
+    if (message.kind === 'picture') void receiver?.bytes(message.picture, message.bytes)
+    else {
+      current = message
+      control?.(message)
+    }
+  })
+  window.addEventListener('pagehide', () => {
+    receiver?.close()
+    received?.()
+    port?.close()
+    control?.({ kind: 'clear' })
+  })
+  if (!receiver) return slots
   return (texture, tag) => {
     const value = tag as TextureTag | undefined
-    if (value?.type === viewerIpc.texture) page.texture(texture, value.picture)
+    if (value?.type === viewerIpc.texture) void receiver.texture(texture, value.picture)
     else slots(texture, tag)
   }
 }

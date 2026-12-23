@@ -124,6 +124,7 @@ type RunExport = (
 ) => Promise<void>;
 
 export interface E2EHook {
+  nativeVideoTicks?: (listener: (tick: import("../../shared/nativeViewer").Tick) => void) => () => void;
   nativeVideoPicture?: import("../../shared/nativeViewer").ReadPicture;
   /** Exercise the renderer's real accepted-command/view barrier. */
   publishedCommand(args: { command: string; args?: Record<string, unknown>; afterMutation?: boolean }): Promise<{ value: unknown; summary: ProjectSummary | null }>;
@@ -685,8 +686,19 @@ export function installBootstrapHook(
   enterEditor: () => void,
   exitToStartup: () => void,
 ): void {
-  const read = (window as Window & { __weftcutReadPicture?: E2EHook["nativeVideoPicture"] }).__weftcutReadPicture;
-  if (read) hookSlot().nativeVideoPicture = read;
+  if (window.__weftcutClock?.summary) void import("../render/native/page").then(({ current, listen }) => {
+    hookSlot().nativeVideoTicks = listen;
+    hookSlot().nativeVideoPicture = points => {
+      const result = current();
+      if (!result) return null;
+      const { tick, selection } = result;
+      if (selection.outcome === "none" || !points.length) return { ...tick, pixels: [] };
+      const { bitmap } = selection.entry;
+      const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+      ctx.drawImage(bitmap, 0, 0);
+      return { ...tick, pixels: points.map(([x, y]) => Array.from(ctx.getImageData(x, y, 1, 1).data)) };
+    };
+  });
   hookSlot().publishedCommand = async ({ command, args, afterMutation }) => {
     const value = await invoke(command, args);
     if (afterMutation) await settleProjectStore();

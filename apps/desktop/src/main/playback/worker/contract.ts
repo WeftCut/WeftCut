@@ -111,6 +111,8 @@ export interface Host {
   release?(pid: number): boolean | void
   after(ms: bigint, run: () => void): () => void
   deadlines: Record<'handshake' | 'graph' | 'shutdown' | 'exit', bigint>
+  /** Refuse Observe before acceptance while the pipe is backed up. */
+  sampleOnBackpressure?: boolean
   queue: { records: number, bytes: bigint }
   tailBytes: bigint
   stderr(line: string, truncated: boolean): void

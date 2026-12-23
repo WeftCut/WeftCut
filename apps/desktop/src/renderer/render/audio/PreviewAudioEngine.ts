@@ -87,6 +87,9 @@ export class PreviewAudioEngine {
   }
 
   snapshot(): PlaybackSnapshot { return this.state; }
+  presentationUs(): number | null {
+    return this.previewUs === null ? this.clock.rawPositionUs() : null;
+  }
   outputClockSnapshot(): import("../clock").ClockSyncSnapshot {
     if (this.state.phase === "playing") this.clock.tick();
     return this.clock.syncSnapshot();

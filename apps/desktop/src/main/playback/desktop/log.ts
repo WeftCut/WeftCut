@@ -1,4 +1,4 @@
-import type { PictureIdentity } from '../../../shared/nativeViewer'
+import type { PictureIdentity, Summary } from '../../../shared/nativeViewer'
 import type { DocumentEvent } from '../document'
 import type { Body, Scope } from '../wire'
 import type { Attempt, Event } from '../worker'
@@ -58,7 +58,13 @@ export function playbackLog(sink: Log) {
     sink.line(text)
     if (failed) sink.failure(text)
   }
+  let interval: ReturnType<typeof setInterval> | undefined
+  let stats: Summary | undefined
+  let publication: (PictureIdentity & { heldMs: number }) | undefined
+
   function cancel() {
+    clearInterval(interval)
+    interval = stats = publication = undefined
     clearTimeout(timer)
     timer = undefined
     latest = undefined
@@ -76,7 +82,18 @@ export function playbackLog(sink: Log) {
     else timer ??= setTimeout(summarize, Math.ceil(delay))
   }
   function picture(identity: PictureIdentity, heldMs: number) {
-    sample('Picture ' + json({ ...identity, heldMs }))
+    publication = { ...identity, heldMs }
+  }
+  function serving() {
+    interval = setInterval(() => {
+      if (publication || stats?.late || stats?.hold || stats?.none) {
+        line('Picture ' + json({ ...publication, ticks: stats ?? null }))
+      }
+      publication = stats = undefined
+    }, inspection.summaryMs)
+  }
+  function summary(value: Summary) {
+    stats = value
   }
   function document(event: DocumentEvent) {
     if ('view' in event) {
@@ -115,5 +132,5 @@ export function playbackLog(sink: Log) {
       sink.diagnostic(`[native-video] ${name} ${json(event)}`)
     }
   }
-  return { line, document, launch, cancel, picture }
+  return { line, document, launch, cancel, picture, serving, summary }
 }

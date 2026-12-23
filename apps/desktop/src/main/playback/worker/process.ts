@@ -130,6 +130,7 @@ export function startWorker(host: Host): Worker {
     usable: () => !diagnosis && !bye && !exit,
     send(intent) {
       if (!link || diagnosis || exit) return
+      if (host.sampleOnBackpressure && intent.kind === 'Observe' && (link.queuedRecords || child?.stdin.writableNeedDrain)) return
       try {
         const serial = link.send(intent)
         const records = link.queuedRecords

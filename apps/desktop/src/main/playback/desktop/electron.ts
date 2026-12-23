@@ -16,7 +16,7 @@ import { inspectionResolver, type Hardware } from './hardware'
 import { json } from './log'
 import { inspection, installation } from './policy'
 
-type Inputs = Pick<Desktop, 'files' | 'project' | 'read'> & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
+type Inputs = Pick<Desktop, 'files' | 'project'> & { read?(): Promise<unknown> } & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
 
 export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   let editor: WebContents | undefined
@@ -37,15 +37,14 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       )
     },
   }
-  const args: string[] = page ? [viewerIpc.argument] : []
+  const args = [page ? viewerIpc.argument : viewerIpc.clockArgument]
   const processHooks = { guard: inputs.guard, release: inputs.release }
-  const test: Pick<Desktop, 'documentEvent' | 'workerEvent'> = {}
+  const test: Pick<Desktop, 'documentEvent' | 'workerEvent' | 'epochBase'> = {}
   if (process.env.WEFTCUT_E2E_BUILD === '1') {
     if (page) {
-      args.push(viewerIpc.testArgument)
       // Exercise an epoch outside Number's exact range through the real
       // producer, both delivery paths and the test bridge on every seek.
-      page.epochBase = 1n << 63n
+      test.epochBase = 1n << 63n
     }
     const events: unknown[] = []
     const pids: number[] = []
@@ -76,6 +75,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   let warnedUnguarded = false
   const host = createPlayback({
     ...inputs, ...test, viewer: page, exists: existsSync,
+    control: message => editor!.send(viewerIpc.message, message),
     process: { ...installation(resolve(import.meta.dirname, '../..'), process.platform, process.env), ...processHooks },
     budgets: {
       preview: previewGpuBudget, buffers: gpuBufferBudget,
@@ -119,8 +119,16 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     arguments: args,
     watch(contents: WebContents) {
       editor = contents
+      const current = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
+        contents === editor && !!event.senderFrame && event.senderFrame === contents.mainFrame
+      contents.ipc.handle(viewerIpc.observe, (event, value: unknown) => {
+        if (current(event)) host.observe(value)
+      })
+      if (page) contents.ipc.handle(viewerIpc.summary, (event, scope: unknown, value: unknown) => {
+        if (current(event)) host.summary(scope, value)
+      })
       if (page) contents.ipc.on(viewerIpc.release, (event, id: ViewerRelease) => {
-        if (contents === editor && event.senderFrame === contents.mainFrame) host.acknowledge?.(id)
+        if (current(event) && typeof id === 'string') host.acknowledge?.(id)
       })
       contents.on('did-start-navigation', details => {
         if (details.isMainFrame && !details.isSameDocument) host.editorGone()

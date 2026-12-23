@@ -10,12 +10,12 @@ import { capacity, ended, inspection as published, picture, plan, ready, refused
 import { createPlayback, type Desktop } from '.'
 import { installation, inspection, viewer } from './policy'
 import { proxyFiles } from './files'
-import { followPlayhead } from './playhead'
+import type { Control, Open } from '../../../shared/nativeViewer'
 import { device } from './testing/device'
 
 beforeEach(() => { vi.useFakeTimers() })
 const flush = () => vi.advanceTimersByTimeAsync(0)
-const poll = () => vi.advanceTimersByTimeAsync(inspection.pollMs)
+const advance = () => vi.advanceTimersByTimeAsync(inspection.cadenceMs)
 
 function fixture(overrides: Partial<Desktop> = {}) {
   const { p } = timeline()
@@ -24,11 +24,24 @@ function fixture(overrides: Partial<Desktop> = {}) {
   const launches: Host[] = []
   const workers: ScriptedWorker[] = []
   const events: DocumentEvent[] = []
-  const read = vi.fn(async () => ({ root_id: p.root_id, composition_id: p.root_id, playing: false, t_us: 0 }))
+  const control = vi.fn<(message: Control) => void>()
+  let opening: Open
+  function tick(position = 0, delta = 0n) {
+    const { view, revision, firstEpoch, root } = opening
+    app.observe({ view, revision, firstEpoch, root, epoch: String(BigInt(firstEpoch) + delta),
+      sequence: '1', pageObservedUs: '11', kind: 'position', playing: false, audibleUs: String(position) })
+  }
   const log = { line: vi.fn<(s: string) => void>(), diagnostic: vi.fn(), failure: vi.fn() }
   const process = { binary: 'worker', env: {}, guard: vi.fn(), release: vi.fn() }
   const app = createPlayback({
-    process, exists: () => true, project: () => project, read, log,
+    process, exists: () => true, project: () => project, log,
+    control(message) {
+      control(message)
+      if (message.kind === 'open') {
+        opening = message
+        tick()
+      }
+    },
     files: { statAsync: async () => null, probeMedia: async () => { throw Error('unexpected proxy') } },
     resolve: async () => ({ ok: false, lane: null, device: null, reason: 'software' }),
     budgets: options, documentEvent: e => events.push(e),
@@ -40,7 +53,7 @@ function fixture(overrides: Partial<Desktop> = {}) {
     },
     ...overrides,
   })
-  return { app, project, launches, workers, events, read, log, process, preview, buffers, limits, settings }
+  return { app, project, launches, workers, events, tick, control, epoch: () => BigInt(opening.firstEpoch), log, process, preview, buffers, limits, settings }
 }
 
 test('launch prepends bundled libraries without losing or mutating the inherited environment', () => {
@@ -59,10 +72,10 @@ test('launch prepends bundled libraries without losing or mutating the inherited
   }
 })
 
-test('only the loaded editor with an admitted project owns a view and a serving poll', async () => {
+test('only the loaded editor with an admitted project owns a view and a serving clock', async () => {
   let admitted = false
   const f = fixture({ project: () => admitted ? f.project : null })
-  const { app, project, read, workers, launches } = f
+  const { app, project, control, workers, launches } = f
   app.editorLoaded()
   await flush()
   expect(project.listeners.size).toBe(0)
@@ -71,16 +84,16 @@ test('only the loaded editor with an admitted project owns a view and a serving 
   await flush()
   const first = workers[0]
   expect(launches[0]).toMatchObject({ ...f.process, launch: { mode: 'inspection' } })
-  expect(read).not.toHaveBeenCalled()
+  expect(first.observe).not.toHaveBeenCalled()
   first.serve()
   await flush()
-  expect(first.observe).toHaveBeenCalledWith(sample)
+  expect(first.observe).toHaveBeenCalledWith({ ...sample, pageObservedUs: 11n, mainSendUs: expect.any(BigInt) })
   project.edit(p => { rootComposition(p).width++ })
-  await poll()
-  expect(read).toHaveBeenCalledOnce()
+  await flush()
+  expect(control.mock.calls.filter(([m]) => m.kind === 'open')).toHaveLength(1)
   first.serve()
   await flush()
-  expect(first.observe).toHaveBeenCalledTimes(2)
+  expect(first.observe).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: sample.epoch + 1n }))
   app.filesChanged()
   await flush()
   expect(first.shutdown).toHaveBeenCalled()
@@ -91,9 +104,9 @@ test('only the loaded editor with an admitted project owns a view and a serving 
   expect(project.listeners.size).toBe(0)
   expect(workers[1].shutdown).toHaveBeenCalled()
   app.workspaceOpened()
-  await poll()
+  await flush()
   expect(workers).toHaveLength(2)
-  expect(read).toHaveBeenCalledTimes(3)
+  expect(workers[1].observe).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: sample.epoch + 2n }))
   app.editorLoaded()
   await flush()
   expect(workers[2].last.view).not.toBe(first.last.view)
@@ -116,15 +129,15 @@ test('duplicate open and load notifications keep the serving view', async () => 
   expect(workers[0].shutdown).not.toHaveBeenCalled()
 })
 
-test('a project replacement without a workspace notification drops the poll and permits a fresh view', async () => {
-  const { app, workers, project, read } = fixture()
+test('a project replacement without a workspace notification stops its clock and permits a fresh view', async () => {
+  const { app, workers, project, control } = fixture()
   app.editorLoaded()
   await flush()
   workers[0].serve()
   await flush()
   project.edit(() => {}, true)
-  await poll()
-  expect(read).toHaveBeenCalledOnce()
+  await flush()
+  expect(control.mock.calls.filter(([m]) => m.kind === 'open')).toHaveLength(1)
   expect(workers[0].shutdown).toHaveBeenCalled()
   app.workspaceOpened()
   await flush()
@@ -160,72 +173,6 @@ test('inspection immediately returns a forwarded picture because it has no reade
   worker.send({ kind: 'Picture', body: { ...picture, scope: worker.scope() }, release })
   expect(events.at(-1)?.kind).toBe('Picture')
   expect(release).toHaveBeenCalledOnce()
-})
-
-test('root playhead changes advance epochs on seeks and mode changes and sequence on continuous motion', async () => {
-  const observe = vi.fn(() => true)
-  const report = { root_id: 'root', composition_id: 'root', playing: false, t_us: 0 }
-  const read = vi.fn(async () => ({ ...report }))
-  const stop = followPlayhead('root', read, observe)
-  await poll()
-  report.t_us = 200_000
-  report.composition_id = 'group'
-  await poll()
-  report.composition_id = 'root'
-  report.root_id = 'old'
-  await poll()
-  expect(observe).toHaveBeenCalledOnce()
-  report.root_id = 'root'
-  await poll()
-  report.playing = true
-  await poll()
-  report.t_us += inspection.pollMs * 1000
-  await poll()
-  report.t_us += inspection.pollMs * 1000 + inspection.seekSlopUs + 1
-  await poll()
-  report.t_us--
-  await poll()
-  report.playing = false
-  await poll()
-  expect(observe.mock.calls).toEqual([
-    [sample], [{ ...sample, audibleUs: 200_000n, epoch: 2n }],
-    [{ ...sample, playing: true, audibleUs: 200_000n, epoch: 3n }],
-    [expect.objectContaining({ epoch: 3n, sequence: 2n })],
-    [expect.objectContaining({ epoch: 4n, sequence: 1n })],
-    [expect.objectContaining({ epoch: 5n, sequence: 1n })],
-    [expect.objectContaining({ epoch: 6n, playing: false })],
-  ])
-  stop()
-})
-
-test('the poll rejects negative and unsafe positions and returns its interval on stop', async () => {
-  const timers = vi.getTimerCount()
-  const observe = vi.fn(() => true)
-  const report = { root_id: 'root', composition_id: 'root', playing: false, t_us: -1 }
-  const stop = followPlayhead('root', async () => ({ ...report }), observe)
-  await flush()
-  report.t_us = Number.MAX_SAFE_INTEGER + 1
-  await poll()
-  report.t_us = 0
-  await poll()
-  expect(observe.mock.calls).toEqual([[sample]])
-  stop()
-  expect(vi.getTimerCount()).toBe(timers)
-})
-
-test('a late playhead cannot cross detach and a slow read is never stacked', async () => {
-  let answer!: () => void
-  const read = vi.fn(() => new Promise<Awaited<ReturnType<Desktop['read']>>>(resolve => {
-    answer = () => resolve({ root_id: 'root', composition_id: 'root', playing: false, t_us: 1 })
-  }))
-  const observe = vi.fn(() => true)
-  const stop = followPlayhead('root', read, observe)
-  await poll()
-  stop()
-  answer()
-  await poll()
-  expect(read).toHaveBeenCalledOnce()
-  expect(observe).not.toHaveBeenCalled()
 })
 
 test('proxy waits disconnect on abort, skip queued work and keep native stat and probe units', async () => {
@@ -550,7 +497,7 @@ function planesHost() {
     const { views } = grant.outputs
     worker.serve()
     await flush()
-    function publish(output = 0, epoch = sample.epoch) {
+    function publish(output = 0, epoch = f.epoch()) {
       const release = vi.fn()
       const body = { ...picture, scope, publication: { ...picture.publication, epoch, output } }
       worker.send({ kind: 'Picture', body, bytes: views[output], release })
@@ -579,22 +526,22 @@ test('each reloaded editor gets all its IPC places despite missing acknowledgeme
   }
 })
 
-test('the viewer launch reserves queue space for every outstanding return', async () => {
+test('the viewer stages its lead, samples under backpressure and reserves space for every return', async () => {
   const { load, launches } = planesHost()
-  const { unload } = await load()
-  const { queue, launch } = launches[0]
+  const { worker, unload } = await load()
+  expect(worker.last.policy.leadFrames).toBe(viewer.policy.leadFrames)
+  const { queue, launch, sampleOnBackpressure } = launches[0]
+  expect(sampleOnBackpressure).toBe(true)
   expect(queue).toEqual(viewer.queue)
   expect(queue.records).toBeGreaterThanOrEqual(inspection.queue.records + launch.pictures)
   unload()
 })
 
 test('a rejected seek leaves delivery on the last accepted epoch', async () => {
-  const { load, project, read, pictures } = planesHost()
+  const { load, tick, pictures } = planesHost()
   const { worker, publish, unload } = await load()
-  const root = project.project.root_id
-  read.mockResolvedValue({ root_id: root, composition_id: root, playing: false, t_us: 100 })
   worker.observe.mockReturnValueOnce(false)
-  await poll()
+  tick(100, 1n)
   const rejected = sample.epoch + 1n
   expect(worker.observe).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: rejected }))
   expect(publish(0, rejected)).toHaveBeenCalledOnce()
@@ -609,7 +556,7 @@ test('a duplicate load cannot reopen the receiver over a held picture', async ()
   const { app, load, send } = planesHost()
   const { publish, unload } = await load()
   const release = publish()
-  expect(send.mock.calls.map(([m]) => m.kind)).toEqual(['open', 'picture'])
+  expect(send.mock.calls.map(([m]) => m.kind)).toEqual(['picture'])
   send.mockClear()
   app.editorLoaded()
   expect(send).not.toHaveBeenCalled()
@@ -633,7 +580,7 @@ test('GPU loss leaves a planes view and its outstanding loan intact', async () =
 
 test.each(['loss', 'send', 'reload', 'replacement', 'quit'])('planes release after their last reader on %s', async path => {
   const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
-  const { app, launches, workers, project, read } = fixture({
+  const { app, launches, workers, project, tick } = fixture({
     viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() },
   })
   app.editorLoaded()
@@ -650,8 +597,8 @@ test.each(['loss', 'send', 'reload', 'replacement', 'quit'])('planes release aft
     worker.send({ kind: 'Picture', body: { ...picture, scope, publication: { ...picture.publication, epoch } }, bytes, release })
     return release
   }
-  read.mockResolvedValue({ root_id: project.project.root_id, composition_id: project.project.root_id, playing: false, t_us: 100 })
-  await poll()
+  tick(100, 1n)
+  await advance()
   const stale = publish(1n)
   expect(stale).toHaveBeenCalledOnce()
   expect(send.mock.calls.filter(([m]) => m.kind === 'picture')).toEqual([])
@@ -675,7 +622,7 @@ test.each(['loss', 'send', 'reload', 'replacement', 'quit'])('planes release aft
 test.each(['refused', 'denied', 'failed', 'end'] as const)(
   'a seek and edit keep the last delivery until the page clears on %s', async outcome => {
     const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
-    const { app, workers, launches, read, project, events } = fixture({
+    const { app, workers, launches, control, tick, project, events } = fixture({
       viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() },
     })
     app.editorLoaded()
@@ -693,9 +640,8 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
     if (held.kind !== 'picture') throw Error('no initial delivery')
     send.mockClear()
 
-    const root = project.project.root_id
-    read.mockResolvedValue({ root_id: root, composition_id: root, playing: false, t_us: 100 })
-    await poll()
+    tick(100, 1n)
+    await advance()
     expect(worker.observe).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: sample.epoch + 1n }))
     expect(send).not.toHaveBeenCalled()
     project.edit(p => { rootComposition(p).width++ })
@@ -712,7 +658,7 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
       } })
       expect(events.at(-1)?.kind).toBe(outcome)
     }
-    expect(send.mock.calls).toEqual([[{ kind: 'clear', through: held.picture.id }]])
+    expect(control).toHaveBeenLastCalledWith({ kind: 'clear' })
     if (outcome === 'refused' || outcome === 'denied') expect(release).not.toHaveBeenCalled()
     app.acknowledge!(held.picture.id)
     expect(release).toHaveBeenCalledOnce()
@@ -724,7 +670,7 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
 test('GPU loss replaces the shared view and its pools without reopening the project', async () => {
   const { gpu, pools, luid } = device()
   const texture = vi.fn<NonNullable<Desktop['viewer']>['texture']>(async () => {})
-  const { app, workers, project, launches } = fixture({
+  const { app, workers, project, launches, epoch } = fixture({
     resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
     viewer: { shared: true, gpu, luid, send: vi.fn(), texture },
   })
@@ -739,7 +685,7 @@ test('GPU loss replaces the shared view and its pools without reopening the proj
     await flush()
     const release = vi.fn()
     worker.send({ kind: 'Picture', body: {
-      ...picture, scope, payloadKind: 'shared', publication: { ...picture.publication, epoch: sample.epoch },
+      ...picture, scope, payloadKind: 'shared', publication: { ...picture.publication, epoch: epoch() },
     }, release })
     expect(texture).toHaveBeenLastCalledWith(expect.objectContaining({ view: String(scope.view) }),
       expect.anything(), expect.any(Function))

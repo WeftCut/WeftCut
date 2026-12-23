@@ -26,6 +26,8 @@ test('planes use entire separate packed buffers and refuse a frame above the lau
     expect(view.byteLength).toBe(view.buffer.byteLength)
   }
   const limits = viewer.launch('planes')
+  expect(viewer.outputCount).toBe(viewer.policy.leadFrames + 1)
+  expect(viewer.page.capacity).toBeGreaterThanOrEqual(1 + viewer.outputCount)
   expect(limits.pictures).toBe(2 * viewer.outputCount)
   expect(limits.pictureBytes).toBe(BigInt(limits.pictures) * limits.maxPayloadBytes)
   expect(config).toMatchObject({ pictures: limits.pictures, maxPayloadBytes: 0n, pictureBytes: 0n })
@@ -119,7 +121,7 @@ function fixture() {
     }
     return { ...r, publish, grant, releases }
   }
-  return { start, view, imports, tags, d, before, snapshot, sink }
+  return { start, view, imports, tags, d, before, snapshot, sink, log }
 }
 
 test('a shared set stays open for independent imports after the ledger returns its lease', () => {
@@ -235,15 +237,17 @@ test('missing callbacks quarantine whole sets up to the desktop limit, including
 })
 
 test('sampled viewer lines include page lifetime and transport without logging payloads', async () => {
-  const { start, imports, sink } = fixture()
+  const { start, imports, sink, log } = fixture()
+  log.serving()
   const worker = start()
   for (let i = 0; i < viewer.outputCount; i++) worker.publish(i)
-  await vi.advanceTimersByTimeAsync(inspection.pollMs)
+  await vi.advanceTimersByTimeAsync(inspection.cadenceMs)
   for (const ref of imports) ref.final()
+  await vi.advanceTimersByTimeAsync(inspection.summaryMs - inspection.cadenceMs)
   expect(sink.line).toHaveBeenCalledOnce()
-  expect(sink.line.mock.calls[0][0]).toContain(`"heldMs":${inspection.pollMs}`)
+  expect(sink.line.mock.calls[0][0]).toContain(`"heldMs":${inspection.cadenceMs}`)
   expect(sink.line.mock.calls[0][0]).toContain(transport)
-  await vi.advanceTimersByTimeAsync(inspection.summaryMs)
+  log.cancel()
   expect(sink.line.mock.calls.at(-1)![0]).toContain(`"id":"${imports.length}"`)
 })
 
@@ -339,7 +343,6 @@ test('a new document inherits no occupied IPC places from the lost renderer', ()
   const { view, ids, start, fill, limit } = planesPage()
   fill()
   view.gone()
-  view.open()
   const current = start()
   const release = current.publish()
   expect(ids).toHaveLength(limit + 1)
@@ -359,4 +362,25 @@ test('diagnostics preserve device paths and ratios while picture payloads stay o
   const message = 'open /dev/dri/renderD9 failed at 30000/1001'
   event({ kind: 'Failure', reason: { kind: 'io', error: Error(message) } })
   expect(sink.line.mock.calls[0][0]).toContain(message)
+})
+
+test('idle intervals are silent and each interval with a non-exact tick still reports', () => {
+  const { sink, log } = fixture()
+  const exact = { exact: 10, late: 0, hold: 0, none: 0, stale: 0, older: 0, space: 0, medianFrames: 0, maxFrames: 0 }
+  log.serving()
+  const advance = () => vi.advanceTimersByTime(inspection.summaryMs)
+  advance()
+  log.summary(exact)
+  advance()
+  expect(sink.line).not.toHaveBeenCalled()
+  for (const outcome of ['hold', 'hold', 'none', 'late']) {
+    const ticks = { ...exact, [outcome]: 1 }
+    log.summary(ticks)
+    advance()
+    expect(sink.line.mock.calls).toEqual([['[native-video] Picture ' + JSON.stringify({ ticks })]])
+    sink.line.mockClear()
+  }
+  advance()
+  expect(sink.line).not.toHaveBeenCalled()
+  log.cancel()
 })

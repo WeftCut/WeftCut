@@ -8,6 +8,8 @@ import type { DocumentEvent } from '../document'
 import { random, Script, timeline } from '../document/testing/fixture'
 import { setup } from '../governor/testing/budgets'
 import { startWorker, type Archive } from '../worker'
+import { createClock } from '../../../renderer/render/native/clock'
+import { timeUsAtFrame } from '../../state/snap'
 import { createPlayback } from '.'
 import { installation, viewer } from './policy'
 import { readerSchedule, seeds } from './testing/readerSchedule'
@@ -43,6 +45,18 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     let serving = false
     let position = 0
     let reads = 0
+    let frame = 0
+    const { num, den } = rootComposition(p).fps
+    const clock = createClock(sample => {
+      reads++
+      if (!serving) outside.push(sample)
+      host.observe(sample)
+    })
+    function tick(playing = false) {
+      clock.request(playing)
+      clock.tick({ target: p.root_id, positionUs: position, rawUs: position, playing,
+        nowMs: performance.now() })
+    }
     let probe: 'answer' | 'late' | 'never' = 'answer'
     let late: (() => void) | undefined
     let probing = false
@@ -50,9 +64,13 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
     type Loan = { calls: number, epoch: string, id?: string, view?: Uint8Array, copy?: Uint8Array }
     const readers: Loan[] = []
     const loans: Loan[] = []
+    const expiry = deliver && seed === seeds[0]
+    let expired = false
+    let resumed = false
+    let automatic = false
     const host = createPlayback({
       viewer: deliver ? {
-        gpu: null, luid: null, shared: false, epochBase: 1n << 63n,
+        gpu: null, luid: null, shared: false,
         async texture() { failures.push('unexpected texture') },
         send(message) {
           if (message.kind !== 'picture') return
@@ -62,7 +80,8 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
           if (readers.some(r => r.view === message.bytes)) failures.push('reused a lent destination')
           loan.copy = message.bytes.slice()
           loan.id = message.picture.id
-          readers.push(loan)
+          if (automatic) host.acknowledge!(loan.id)
+          else readers.push(loan)
         },
       } : undefined,
       project: () => script, budgets: options, exists: existsSync,
@@ -86,13 +105,14 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
         }),
       },
       resolve: async () => ({ ok: false, lane: null, device: null, reason: 'software' }),
-      read: async () => {
-        reads++
-        if (!serving) outside.push('read')
-        return { root_id: p.root_id, composition_id: p.root_id, t_us: position, playing: false }
+      epochBase: 1n << 63n,
+      control(message) {
+        clock.control(message)
+        if (message.kind === 'open') tick()
       },
       start(options) {
-        const worker = startWorker(options)
+        // A sampled Progress can miss the last report before idle.
+        const worker = startWorker(expiry ? { ...options, launch: { ...options.launch, progressUs: 0n } } : options)
         const observe = worker.observe.bind(worker)
         worker.observe = sample => {
           if (!serving) outside.push(sample)
@@ -113,6 +133,10 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
           loans.push(loan)
           const release = event.release
           event.release = () => { loan.calls++; release() }
+        }
+        if (event.kind === 'Progress') {
+          expired ||= event.body.counters.scheduling.predictionExpiries > 0n
+          resumed ||= event.body.counters.scheduling.predictionResumptions > 0n
         }
         if (event.kind === 'Failure') failures.push(event)
         if (event.kind === 'Settled') archives.set(worker, event.archive)
@@ -155,6 +179,10 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       await until(() => events.slice(from).some(e =>
         e.kind === (deliver ? 'Picture' : 'Inspection') && e.body.observation?.audibleUs === BigInt(position)))
       if (deliver) {
+        const publication = events.slice(from).find(e => e.kind === 'Picture')
+        if (publication?.kind !== 'Picture') throw Error('missing publication')
+        expect(publication.body.observation).toMatchObject({ pageObservedUs: expect.any(BigInt), mainSendUs: expect.any(BigInt) })
+        expect(publication.body.publication.positionUs).toBe(BigInt(position))
         expect(readers.length).toBeGreaterThan(0)
         held()
       }
@@ -176,7 +204,8 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       const schedule = readerSchedule(seed, viewer.outputCount)
       const move = async () => {
         const from = events.length
-        position += 40_000
+        position = timeUsAtFrame(++frame, num, den)
+        tick()
         await inspect(from)
       }
       while (readers.length < viewer.outputCount) await move()
@@ -198,7 +227,8 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
       const action = actions.splice(pick(actions.length), 1)[0]
       if (readers.length >= viewer.outputCount || (readers.length && pick(2))) ack(pick(readers.length))
       const from = events.length
-      position += 1 + pick(50_000)
+      position = timeUsAtFrame(++frame, num, den)
+      if (action === 'move') tick()
       if (action === 'edit') edit()
       if (action === 'burst') {
         edit()
@@ -232,6 +262,21 @@ test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))
         late = undefined
       }
       await inspect(from)
+    }
+    if (expiry) {
+      while (readers.length) ack(0)
+      automatic = true
+      position = 0
+      tick(true)
+      const sent = reads
+      await until(() => expired)
+      expect(reads).toBe(sent)
+      const before = loans.at(-1)!
+      position = 1_500_000
+      tick(true)
+      await until(() => loans.at(-1) !== before)
+      expect(loans.at(-1)!.epoch).toBe(before.epoch)
+      await until(() => resumed)
     }
     if (pick(2)) edit()
     serving = false

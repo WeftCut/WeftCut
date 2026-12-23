@@ -8,7 +8,6 @@ import type { playbackLog } from './log'
 
 export interface ViewerPage extends Device {
   shared: boolean
-  epochBase?: bigint
   send(message: ViewerMessage): void
   texture(picture: PictureIdentity, texture: SlotTexture, released: () => void): Promise<void>
 }
@@ -25,28 +24,15 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
   const bytes = new Map<string, (() => void) | undefined>()
   const waiting: { send(): void, release(): void }[] = []
   let serial = 0n
-  let sent = false
   let serving: Generation | undefined
   let epoch = 0n
-
-  function control(kind: 'open' | 'clear') {
-    try { page.send({ kind, through: String(serial) }) }
-    catch { log.line('Viewer document unavailable', true) }
-  }
 
   function discardWaiting() {
     for (const loan of waiting.splice(0)) loan.release()
   }
 
-  function clear() {
-    discardWaiting()
-    serving = undefined
-    if (sent) control('clear')
-    sent = false
-  }
-
   function end() {
-    clear()
+    discardWaiting()
     for (const [id, release] of bytes) {
       bytes.set(id, undefined)
       release?.()
@@ -106,7 +92,6 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
     if (data) {
       const send = () => {
         bytes.set(id, finish)
-        sent = true
         try { page.send({ kind: 'picture', picture, bytes: data }) }
         catch {
           acknowledge(id)
@@ -133,19 +118,16 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
       },
     }
     imports.add(loan)
-    sent = true
     // sendSharedPicture settles failed imports itself. Once imported,
     // even a rejected send needs Chromium's final-reference callback.
     void page.texture(picture, texture, loan.finish).catch(() => log.line('Viewer texture delivery failed', true))
   }
 
   return {
-    launch, publish, clear, end, acknowledge, preparing: discardWaiting,
-    open() { control('open') },
+    launch, publish, end, acknowledge, preparing: discardWaiting,
     gone() { bytes.clear() },
     serve(scope: Scope) {
       serving = ready.get(scope)
-      epoch = 0n
     },
     observe(next: bigint) {
       if (epoch !== next) discardWaiting()

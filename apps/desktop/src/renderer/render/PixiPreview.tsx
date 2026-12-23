@@ -504,6 +504,9 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       const resourceGeneration = ++previewResourceSequence;
       compositorRef.current = compositor;
       engineRef.current = engine;
+      if (window.__weftcutClock) void import("./native/page").then(({ observe }) => {
+        if (engineRef.current === engine) engine.observer = observe(audio, () => visibleRef.current);
+      });
 
       // Session-end underrun summary → status log. FCP-style "warn after
       // playback": the transport indicator shows the counts live; this row

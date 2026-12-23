@@ -1,6 +1,7 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import type { ClockBridge } from '../../src/shared/nativeViewer'
 import { forceCloseApp, importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 import { alive } from './helpers/standIn'
 
@@ -16,6 +17,7 @@ type Entry =
   | { kind: 'Failure' }
   | { kind: 'Inspection', body: {
     scope: Scope, publication: { positionUs: string },
+    observation: { pageObservedUs: string, mainSendUs: string, playing: boolean },
     selections: { clipIndex: number, requestedSourceUs: string, ptsUs: string }[],
   } }
 interface Snapshot {
@@ -50,11 +52,13 @@ async function selection(app: ElectronApplication, position: number, after?: Sco
       return {
         serving: events.some(state => state.kind === 'serving' && state.revision === current.revision && state.view === current.view),
         selections: e.body.selections,
+        observation: e.body.observation,
       }
     }
     return events.slice(-3)
   }, { timeout }).toMatchObject({
     serving: true,
+    observation: { pageObservedUs: expect.stringMatching(/^\d+$/), mainSendUs: expect.stringMatching(/^\d+$/), playing: false },
     selections: [{ clipIndex: 0, requestedSourceUs: String(position - start), ptsUs: String(position - start) }],
   })
   return scope!
@@ -76,6 +80,10 @@ test('source selection follows edits while Pixi keeps drawing through refusal, r
   const { app, page } = await launchApp()
   try {
     await waitForHook(page, 'newProjectAndEnter')
+    expect(await page.evaluate(() => {
+      const clock = (window as Window & { __weftcutClock?: ClockBridge }).__weftcutClock
+      return !!clock && !clock.summary && !window.__weftcutTest!.nativeVideoPicture
+    })).toBe(true)
     const { preview, buffers, reservedMiB } = await snapshot(app)
     const { path, layerId } = await place(page)
     await selection(app, 1_000_000)
