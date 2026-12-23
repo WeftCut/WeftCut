@@ -64,3 +64,23 @@ export function installation(dir: string, platform: NodeJS.Platform, environment
   const env = { ...environment, [key]: [lib, environment[key]].filter(Boolean).join(path.delimiter) }
   return { binary, env }
 }
+
+// A held picture, a delivery and a writer. A process can have a retiring
+// generation beside its replacement. The successor process gets the same
+// allowance. Retired sets with readers still occupy these places.
+const outputs = 3
+const generations = 2
+const pictures = outputs * generations
+export const viewer = {
+  outputCount: outputs,
+  sets: generations * 2,
+  // One packed UHD frame, including portrait and equal-area compositions.
+  maxPayloadBytes: 3840n * 2160n * 4n,
+  // Leave space for all outstanding returns in addition to inspection's
+  // observations and controls. Releases have no payload.
+  queue: { ...inspection.queue, records: inspection.queue.records + pictures },
+  launch(transport: 'planes' | 'shared-d3d11') {
+    const maxPayloadBytes = transport === 'planes' ? this.maxPayloadBytes : 0n
+    return { ...inspection.launch, pictures, maxPayloadBytes, pictureBytes: maxPayloadBytes * BigInt(pictures) }
+  },
+}

@@ -7,10 +7,11 @@ import { accepted, setup } from '../governor/testing/budgets'
 import type { Host } from '../worker'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { capacity, ended, inspection as published, picture, plan, ready, refused, sample } from '../worker/testing/scripted'
-import { createInspection, type Desktop } from '.'
-import { installation, inspection } from './policy'
+import { createPlayback, type Desktop } from '.'
+import { installation, inspection, viewer } from './policy'
 import { proxyFiles } from './files'
 import { followPlayhead } from './playhead'
+import { device } from './testing/device'
 
 beforeEach(() => { vi.useFakeTimers() })
 const flush = () => vi.advanceTimersByTimeAsync(0)
@@ -26,7 +27,7 @@ function fixture(overrides: Partial<Desktop> = {}) {
   const read = vi.fn(async () => ({ root_id: p.root_id, composition_id: p.root_id, playing: false, t_us: 0 }))
   const log = { line: vi.fn<(s: string) => void>(), diagnostic: vi.fn(), failure: vi.fn() }
   const process = { binary: 'worker', env: {}, guard: vi.fn(), release: vi.fn() }
-  const app = createInspection({
+  const app = createPlayback({
     process, exists: () => true, project: () => project, read, log,
     files: { statAsync: async () => null, probeMedia: async () => { throw Error('unexpected proxy') } },
     resolve: async () => ({ ok: false, lane: null, device: null, reason: 'software' }),
@@ -392,13 +393,16 @@ test('a predecessor return can fund a denied replacement plan even before Refuse
 })
 
 test('a missing executable has one diagnosis across opens and reloads', async () => {
-  const { app, log, workers, project } = fixture({ exists: () => false })
+  const binary = '/app/native/worker'
+  const { app, log, workers, project } = fixture({
+    exists: () => false, process: { binary, env: {}, guard: vi.fn(), release: vi.fn() },
+  })
   app.editorLoaded()
   app.editorGone()
   app.editorLoaded()
   app.workspaceOpened()
   await flush()
-  expect(log.failure.mock.calls).toEqual([[expect.stringMatching(/Missing worker binary.*worker/)]])
+  expect(log.failure.mock.calls).toEqual([[expect.stringContaining('Missing worker binary ' + binary)]])
   expect(workers).toHaveLength(0)
   expect(project.listeners.size).toBe(0)
 })
@@ -409,16 +413,17 @@ test('setup and early runtime exits disable new launches and preserve stderr and
     app.editorLoaded()
     await flush()
     const host = launches[0]
-    host.stderr('loader failure', false)
+    const diagnostic = 'loader failure at /app/lib/missing.so'
+    host.stderr(diagnostic, false)
     host.event({ kind: 'Failure', reason: { kind: 'boundary' } })
     expect(project.listeners.size).toBe(0)
     host.event({ kind: 'Exit', exit })
-    host.event({ kind: 'Settled', archive: { exit, attempts: [], stderr: 'loader failure', retained: [] } })
+    host.event({ kind: 'Settled', archive: { exit, attempts: [], stderr: diagnostic, retained: [] } })
     app.workspaceChanging()
     app.workspaceOpened()
     await flush()
     expect(launches).toHaveLength(1)
-    expect(log.line).toHaveBeenCalledWith(expect.stringContaining('loader failure'))
+    expect(log.line).toHaveBeenCalledWith(expect.stringContaining(diagnostic))
     expect(log.failure).toHaveBeenCalledWith(expect.stringContaining('"code":' + exit.code))
   }
 })
@@ -528,4 +533,240 @@ test('quit permanently closes admission to late workspace and editor notificatio
   await flush()
   expect(subscribe).not.toHaveBeenCalled()
   expect(workers).toHaveLength(1)
+})
+
+function planesHost() {
+  const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
+  const f = fixture({ viewer: { ...device(), shared: true, send, texture: vi.fn() } })
+  async function load() {
+    f.app.editorLoaded()
+    await flush()
+    const host = f.launches.at(-1)!
+    const worker = f.workers.at(-1)!
+    expect(host.launch.transport).toBe('planes')
+    const scope = worker.scope()
+    const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
+    if (grant.outputs.kind !== 'bytes') throw Error('missing storage')
+    const { views } = grant.outputs
+    worker.serve()
+    await flush()
+    function publish(output = 0, epoch = sample.epoch) {
+      const release = vi.fn()
+      const body = { ...picture, scope, publication: { ...picture.publication, epoch, output } }
+      worker.send({ kind: 'Picture', body, bytes: views[output], release })
+      return release
+    }
+    function unload() {
+      f.app.editorGone()
+      grant.fixed.release()
+      grant.outputs.lease.release()
+    }
+    return { worker, publish, unload }
+  }
+  const pictures = () => send.mock.calls.flatMap(([m]) => m.kind === 'picture' ? [m.picture] : [])
+  return { ...f, load, send, pictures }
+}
+
+test('each reloaded editor gets all its IPC places despite missing acknowledgements', async () => {
+  const { load, pictures } = planesHost()
+  for (let i = 0; i <= viewer.sets; ++i) {
+    const { publish, worker, unload } = await load()
+    const loans = Array.from({ length: viewer.outputCount }, (_, output) => publish(output))
+    const delivered = pictures().filter(p => p.view === String(worker.last.view))
+    expect(delivered).toHaveLength(loans.length)
+    unload()
+    for (const release of loans) expect(release).toHaveBeenCalledOnce()
+  }
+})
+
+test('the viewer launch reserves queue space for every outstanding return', async () => {
+  const { load, launches } = planesHost()
+  const { unload } = await load()
+  const { queue, launch } = launches[0]
+  expect(queue).toEqual(viewer.queue)
+  expect(queue.records).toBeGreaterThanOrEqual(inspection.queue.records + launch.pictures)
+  unload()
+})
+
+test('a rejected seek leaves delivery on the last accepted epoch', async () => {
+  const { load, project, read, pictures } = planesHost()
+  const { worker, publish, unload } = await load()
+  const root = project.project.root_id
+  read.mockResolvedValue({ root_id: root, composition_id: root, playing: false, t_us: 100 })
+  worker.observe.mockReturnValueOnce(false)
+  await poll()
+  const rejected = sample.epoch + 1n
+  expect(worker.observe).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: rejected }))
+  expect(publish(0, rejected)).toHaveBeenCalledOnce()
+  const current = publish(1)
+  expect(pictures().map(p => p.epoch)).toEqual([String(sample.epoch)])
+  expect(current).not.toHaveBeenCalled()
+  unload()
+  expect(current).toHaveBeenCalledOnce()
+})
+
+test('a duplicate load cannot reopen the receiver over a held picture', async () => {
+  const { app, load, send } = planesHost()
+  const { publish, unload } = await load()
+  const release = publish()
+  expect(send.mock.calls.map(([m]) => m.kind)).toEqual(['open', 'picture'])
+  send.mockClear()
+  app.editorLoaded()
+  expect(send).not.toHaveBeenCalled()
+  expect(release).not.toHaveBeenCalled()
+  unload()
+})
+
+test('GPU loss leaves a planes view and its outstanding loan intact', async () => {
+  const { app, load, pictures, workers } = planesHost()
+  const { worker, publish, unload } = await load()
+  const release = publish()
+  app.gpuLost()
+  await flush()
+  expect(worker.shutdown).not.toHaveBeenCalled()
+  expect(workers).toHaveLength(1)
+  expect(release).not.toHaveBeenCalled()
+  app.acknowledge!(pictures()[0].id)
+  expect(release).toHaveBeenCalledOnce()
+  unload()
+})
+
+test.each(['loss', 'send', 'reload', 'replacement', 'quit'])('planes release after their last reader on %s', async path => {
+  const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
+  const { app, launches, workers, project, read } = fixture({
+    viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() },
+  })
+  app.editorLoaded()
+  await flush()
+  const worker = workers[0]
+  const scope = worker.scope()
+  const grant = accepted(launches[0].governor.plan({ ...plan, scope }, new Map()))
+  if (grant.outputs.kind !== 'bytes') throw Error('missing storage')
+  const bytes = grant.outputs.views[0]
+  worker.serve()
+  await flush()
+  const publish = (epoch: bigint) => {
+    const release = vi.fn()
+    worker.send({ kind: 'Picture', body: { ...picture, scope, publication: { ...picture.publication, epoch } }, bytes, release })
+    return release
+  }
+  read.mockResolvedValue({ root_id: project.project.root_id, composition_id: project.project.root_id, playing: false, t_us: 100 })
+  await poll()
+  const stale = publish(1n)
+  expect(stale).toHaveBeenCalledOnce()
+  expect(send.mock.calls.filter(([m]) => m.kind === 'picture')).toEqual([])
+  if (path === 'send') send.mockImplementationOnce(() => { throw Error('document gone') })
+  const current = publish(2n)
+  const msg = send.mock.calls.at(-1)![0]
+  if (msg.kind !== 'picture') throw Error('no current delivery')
+  if (path !== 'send') expect(current).not.toHaveBeenCalled()
+  if (path === 'loss') worker.send({ kind: 'Exit', exit: { kind: 'signal', signal: 'SIGKILL' } })
+  if (path === 'reload') app.editorGone()
+  if (path === 'replacement') project.edit(() => {}, true)
+  if (path === 'quit') app.quit()
+  expect(current).toHaveBeenCalledOnce()
+  app.acknowledge!(msg.picture.id)
+  expect(current).toHaveBeenCalledOnce()
+  if (path === 'send') app.editorGone()
+  expect(publish(2n)).toHaveBeenCalledOnce()
+  expect(send.mock.calls.filter(([m]) => m.kind === 'picture')).toEqual([[msg]])
+})
+
+test.each(['refused', 'denied', 'failed', 'end'] as const)(
+  'a seek and edit keep the last delivery until the page clears on %s', async outcome => {
+    const send = vi.fn<NonNullable<Desktop['viewer']>['send']>()
+    const { app, workers, launches, read, project, events } = fixture({
+      viewer: { shared: false, gpu: null, luid: null, send, texture: vi.fn() },
+    })
+    app.editorLoaded()
+    await flush()
+    const worker = workers[0]
+    const scope = worker.scope()
+    const grant = accepted(launches[0].governor.plan({ ...plan, scope }, new Map()))
+    if (grant.outputs.kind !== 'bytes') throw Error('missing storage')
+    worker.serve()
+    await flush()
+    const release = vi.fn()
+    const body = { ...picture, scope, publication: { ...picture.publication, epoch: sample.epoch } }
+    worker.send({ kind: 'Picture', body, bytes: grant.outputs.views[0], release })
+    const held = send.mock.calls.at(-1)![0]
+    if (held.kind !== 'picture') throw Error('no initial delivery')
+    send.mockClear()
+
+    const root = project.project.root_id
+    read.mockResolvedValue({ root_id: root, composition_id: root, playing: false, t_us: 100 })
+    await poll()
+    expect(worker.observe).toHaveBeenLastCalledWith(expect.objectContaining({ epoch: sample.epoch + 1n }))
+    expect(send).not.toHaveBeenCalled()
+    project.edit(p => { rootComposition(p).width++ })
+    await flush()
+    expect(worker.last.revision).toBeGreaterThan(scope.revision)
+    expect(send).not.toHaveBeenCalled()
+    expect(release).not.toHaveBeenCalled()
+
+    if (outcome === 'end') app.workspaceChanging()
+    else {
+      if (outcome === 'failed') worker.send({ kind: 'Exit', exit: { kind: 'runtime', code: 1 } })
+      else worker.send({ kind: 'Refused', body: {
+        ...refused, scope: worker.scope(), reason: outcome === 'denied' ? { admissionDenied: 'bytes' } : refused.reason,
+      } })
+      expect(events.at(-1)?.kind).toBe(outcome)
+    }
+    expect(send.mock.calls).toEqual([[{ kind: 'clear', through: held.picture.id }]])
+    if (outcome === 'refused' || outcome === 'denied') expect(release).not.toHaveBeenCalled()
+    app.acknowledge!(held.picture.id)
+    expect(release).toHaveBeenCalledOnce()
+    app.quit()
+    grant.fixed.release()
+    grant.outputs.lease.release()
+  })
+
+test('GPU loss replaces the shared view and its pools without reopening the project', async () => {
+  const { gpu, pools, luid } = device()
+  const texture = vi.fn<NonNullable<Desktop['viewer']>['texture']>(async () => {})
+  const { app, workers, project, launches } = fixture({
+    resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
+    viewer: { shared: true, gpu, luid, send: vi.fn(), texture },
+  })
+  const transport = 'shared-d3d11'
+  async function serve(index: number) {
+    const worker = workers[index]
+    const scope = worker.scope()
+    expect(launches[index].launch).toMatchObject({ mode: 'viewer', transport })
+    expect(worker.last.requireHardware).toBe(true)
+    const grant = accepted(launches[index].governor.plan({ ...plan, scope, transport, requireHardware: true }, new Map()))
+    worker.send({ kind: 'Ready', body: { ...ready, scope, transport, outputCount: viewer.outputCount } })
+    await flush()
+    const release = vi.fn()
+    worker.send({ kind: 'Picture', body: {
+      ...picture, scope, payloadKind: 'shared', publication: { ...picture.publication, epoch: sample.epoch },
+    }, release })
+    expect(texture).toHaveBeenLastCalledWith(expect.objectContaining({ view: String(scope.view) }),
+      expect.anything(), expect.any(Function))
+    return { grant, release, scope }
+  }
+  app.editorLoaded()
+  await flush()
+  const old = await serve(0)
+  const previous = pools.map(p => p.handle)
+  app.gpuLost()
+  expect(workers[0].shutdown).toHaveBeenCalledOnce()
+  await flush()
+  expect(project.listeners.size).toBe(1)
+  expect(workers).toHaveLength(2)
+  expect(workers[1].last.view).not.toBe(workers[0].last.view)
+  const next = await serve(1)
+  expect(previous).not.toContainEqual(texture.mock.calls.at(-1)![1].handle)
+  expect(old.release).not.toHaveBeenCalled()
+  workers[0].send({ kind: 'Ended', body: { ...ended, scope: old.scope } })
+  texture.mock.calls[0][2]()
+  expect(old.release).toHaveBeenCalledOnce()
+  expect(next.release).not.toHaveBeenCalled()
+  texture.mock.calls[1][2]()
+  expect(next.release).toHaveBeenCalledOnce()
+  app.quit()
+  for (const { grant } of [old, next]) {
+    grant.fixed.release()
+    grant.outputs.lease.release()
+  }
 })

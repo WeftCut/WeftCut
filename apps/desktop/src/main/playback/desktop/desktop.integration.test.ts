@@ -8,11 +8,13 @@ import type { DocumentEvent } from '../document'
 import { random, Script, timeline } from '../document/testing/fixture'
 import { setup } from '../governor/testing/budgets'
 import { startWorker, type Archive } from '../worker'
-import { createInspection } from '.'
-import { installation } from './policy'
+import { createPlayback } from '.'
+import { installation, viewer } from './policy'
+import { readerSchedule, seeds } from './testing/readerSchedule'
 
-test.for([71, 203, 997])('desktop inspection across editor and workspace changes, seed %i',
-  { timeout: 120_000 }, async (seed, context) => {
+test.for(seeds.flatMap(seed => [false, true].map(deliver => ({ seed, deliver }))))(
+  'desktop across editor and workspace changes, viewer=$deliver seed=$seed',
+  { timeout: 120_000 }, async ({ seed, deliver }, context) => {
     const installed = installation(process.cwd(), process.platform, process.env)
     const binary = process.env.WEFTCUT_VIDEO_HOST_BIN ?? installed.binary
     if (!isAbsolute(binary)) throw Error('WEFTCUT_VIDEO_HOST_BIN must be absolute')
@@ -45,7 +47,24 @@ test.for([71, 203, 997])('desktop inspection across editor and workspace changes
     let late: (() => void) | undefined
     let probing = false
     let wake: (() => void) | undefined
-    const host = createInspection({
+    type Loan = { calls: number, epoch: string, id?: string, view?: Uint8Array, copy?: Uint8Array }
+    const readers: Loan[] = []
+    const loans: Loan[] = []
+    const host = createPlayback({
+      viewer: deliver ? {
+        gpu: null, luid: null, shared: false, epochBase: 1n << 63n,
+        async texture() { failures.push('unexpected texture') },
+        send(message) {
+          if (message.kind !== 'picture') return
+          const loan = loans.at(-1)!
+          if (message.picture.epoch !== loan.epoch) failures.push('epoch lost precision')
+          if (loan.view !== message.bytes) failures.push('copied before IPC')
+          if (readers.some(r => r.view === message.bytes)) failures.push('reused a lent destination')
+          loan.copy = message.bytes.slice()
+          loan.id = message.picture.id
+          readers.push(loan)
+        },
+      } : undefined,
       project: () => script, budgets: options, exists: existsSync,
       process: {
         ...installed, binary,
@@ -89,6 +108,12 @@ test.for([71, 203, 997])('desktop inspection across editor and workspace changes
         wake?.()
       },
       workerEvent(worker, event) {
+        if (event.kind === 'Picture') {
+          const loan = { calls: 0, view: event.bytes, epoch: String(event.body.publication.epoch) }
+          loans.push(loan)
+          const release = event.release
+          event.release = () => { loan.calls++; release() }
+        }
         if (event.kind === 'Failure') failures.push(event)
         if (event.kind === 'Settled') archives.set(worker, event.archive)
         wake?.()
@@ -106,10 +131,36 @@ test.for([71, 203, 997])('desktop inspection across editor and workspace changes
         wake = undefined
       }
     }
-    const inspect = async (from: number) => until(() => events.slice(from).some(e =>
-      e.kind === 'Inspection' && e.body.observation?.audibleUs === BigInt(position)))
+    function held() {
+      for (const r of readers) {
+        expect(r.calls, 'only the reader may return a live publication').toBe(0)
+        expect(Buffer.compare(r.copy!, r.view!), 'wrote under a reader').toBe(0)
+      }
+    }
+    function ack(index: number) {
+      held()
+      const [loan] = readers.splice(index, 1)
+      host.acknowledge!(loan.id!)
+      host.acknowledge!(loan.id!)
+      expect(loan.calls).toBe(1)
+      held()
+    }
+    function ended() {
+      for (const loan of readers.splice(0)) {
+        expect(loan.calls, 'view end returns an unanswered loan').toBe(1)
+        host.acknowledge!(loan.id!)
+      }
+    }
+    async function inspect(from: number) {
+      await until(() => events.slice(from).some(e =>
+        e.kind === (deliver ? 'Picture' : 'Inspection') && e.body.observation?.audibleUs === BigInt(position)))
+      if (deliver) {
+        expect(readers.length).toBeGreaterThan(0)
+        held()
+      }
+    }
     function open() { script = new Script(structuredClone(p)); host.workspaceOpened() }
-    function close() { serving = false; host.workspaceChanging(); script = null }
+    function close() { serving = false; host.workspaceChanging(); ended(); script = null }
     function edit() { script!.edit(project => { rootComposition(project).width += 2 * (pick(4) + 1) }) }
 
     host.editorLoaded()
@@ -121,9 +172,31 @@ test.for([71, 203, 997])('desktop inspection across editor and workspace changes
     expect(report.transport).toBe('planes')
     expect(report.sources).toEqual(expect.arrayContaining([first, other].map(mediaId =>
       expect.objectContaining({ mediaId, decodePath: { lane: 'sw' } }))))
+    if (deliver) {
+      const schedule = readerSchedule(seed, viewer.outputCount)
+      const move = async () => {
+        const from = events.length
+        position += 40_000
+        await inspect(from)
+      }
+      while (readers.length < viewer.outputCount) await move()
+      const batch = readers.slice()
+      ack(schedule.first)
+      await move()
+      for (const i of schedule.late) ack(readers.indexOf(batch[i]))
+      expect(readers).toContain(batch[schedule.last])
+      host.editorGone()
+      ended()
+      const from = events.length
+      host.editorLoaded()
+      await inspect(from)
+      host.acknowledge!(batch[schedule.last].id!)
+      held()
+    }
     const actions = ['edit', 'move', 'reload', 'late', 'never', 'change', 'close', 'move', 'burst']
     while (actions.length) {
       const action = actions.splice(pick(actions.length), 1)[0]
+      if (readers.length >= viewer.outputCount || (readers.length && pick(2))) ack(pick(readers.length))
       const from = events.length
       position += 1 + pick(50_000)
       if (action === 'edit') edit()
@@ -135,6 +208,7 @@ test.for([71, 203, 997])('desktop inspection across editor and workspace changes
       if (action === 'reload') {
         serving = false
         host.editorGone()
+        ended()
         edit()
         host.editorLoaded()
       }
@@ -162,7 +236,9 @@ test.for([71, 203, 997])('desktop inspection across editor and workspace changes
     if (pick(2)) edit()
     serving = false
     host.quit()
+    ended()
     await until(() => archives.size === children.length)
+    for (const loan of loans) expect(loan.calls, 'each worker publication returned once').toBe(1)
     expect(guarded).toEqual(new Set(children.map(child => child.pid)))
     expect(released).toEqual(guarded)
     expect(archives.size).toBe(children.length)

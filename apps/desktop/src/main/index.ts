@@ -382,7 +382,7 @@ async function createWindow(): Promise<BrowserWindow> {
     webPreferences: {
       preload: path.join(import.meta.dirname, '../preload/index.js'),
       // Theme the splash's first frame; settings hydration lands after it.
-      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning)],
+      additionalArguments: [layoutThemeArgument(layoutTheme), motifTuningArgument(motifTuning), ...(inspection?.arguments ?? [])],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -2298,6 +2298,7 @@ void app.whenReady().then(async () => {
   const resolveHardware = hardwareResolver(decodeCapability)
   const load = loadInspection(app.isPackaged, process.env.WEFTCUT_NATIVE_VIDEO)
   if (load) inspection = (await load).startInspection({
+    gpu: motifGpuNative, luid: performanceGpu?.luid ?? null,
     project: () => workspaceAdmissionOpen && workspaceEvents.current() !== null && tsHost?.openedProject() ? tsHost.actor : null,
     files: { statAsync: poolFs.statAsync, probeMedia: computeFacade.probeMedia },
     read: () => playheadReader.read(), guard: guardProcess, release: releaseProcess,

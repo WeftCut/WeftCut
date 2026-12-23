@@ -1,3 +1,4 @@
+import type { PictureIdentity } from '../../../shared/nativeViewer'
 import type { DocumentEvent } from '../document'
 import type { Body, Scope } from '../wire'
 import type { Attempt, Event } from '../worker'
@@ -50,7 +51,7 @@ export function playbackLog(sink: Log) {
   const ready = new WeakMap<Scope, { transport: Body<'Ready'>['transport'], sources: Source[] }>()
   let next = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  let latest: Extract<DocumentEvent, { kind: 'Inspection' }> | undefined
+  let latest: string | undefined
 
   function line(message: string, failed = false) {
     const text = '[native-video] ' + message
@@ -64,10 +65,18 @@ export function playbackLog(sink: Log) {
   }
   function summarize() {
     if (!latest) return
-    const { scope, publication, selections } = latest.body
-    line('Inspection ' + json({ scope, positionUs: publication.positionUs, selections }))
+    line(latest)
     next = performance.now() + inspection.summaryMs
     cancel()
+  }
+  function sample(message: string) {
+    latest = message
+    const delay = next - performance.now()
+    if (delay <= 0) summarize()
+    else timer ??= setTimeout(summarize, Math.ceil(delay))
+  }
+  function picture(identity: PictureIdentity, heldMs: number) {
+    sample('Picture ' + json({ ...identity, heldMs }))
   }
   function document(event: DocumentEvent) {
     if ('view' in event) {
@@ -76,10 +85,8 @@ export function playbackLog(sink: Log) {
       line(json(report), event.kind === 'failed' || event.kind === 'denied' || event.kind === 'refused')
     } else if (event.kind === 'Inspection') {
       // Keep the last paused seek even if no further picture arrives.
-      latest = event
-      const delay = next - performance.now()
-      if (delay <= 0) summarize()
-      else timer ??= setTimeout(summarize, Math.ceil(delay))
+      const { scope, publication, selections } = event.body
+      sample('Inspection ' + json({ scope, positionUs: publication.positionUs, selections }))
     }
   }
   function launch(worker: bigint) {
@@ -104,9 +111,9 @@ export function playbackLog(sink: Log) {
         exit.kind !== 'clean' || !!diagnosis || !!bye?.fatal || !!bye?.reportingFailed)
     } else if (event.kind === 'GuardError' || event.kind === 'Failure' || event.kind === 'Unsent') {
       line(`${name} ${json(event)}`, true)
-    } else if (event.kind !== 'Inspection') {
+    } else if (event.kind !== 'Inspection' && event.kind !== 'Picture') {
       sink.diagnostic(`[native-video] ${name} ${json(event)}`)
     }
   }
-  return { line, document, launch, cancel }
+  return { line, document, launch, cancel, picture }
 }

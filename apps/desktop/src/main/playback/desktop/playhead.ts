@@ -4,9 +4,8 @@ import { inspection } from './policy'
 
 export type Read = () => Promise<Pick<EditorPlayheadReport, 'root_id' | 'composition_id' | 't_us' | 'playing'>>
 
-export function followPlayhead(root: string, read: Read, observe: DocumentAttachment['observe']) {
+export function followPlayhead(root: string, read: Read, observe: DocumentAttachment['observe'], epoch = 0n) {
   let last: { playing: boolean, position: number, at: number } | undefined
-  let epoch = 0n
   let sequence = 0n
   let pending = false
   let stopped = false

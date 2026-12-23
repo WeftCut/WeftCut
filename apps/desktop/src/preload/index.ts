@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, sharedTexture, webUtils } from 'electron'
 import { installMotifFrames } from './motifFrames'
 import { MotifReadBarrier } from './motifReadBarrier'
 import { createDecodeSessionPorts } from './decodeSessionPorts'
+import { installViewer } from './nativeViewer'
 import { createSlotReader } from './slotReader'
 import { createReadCompletionProof } from '../shared/readCompletion'
 import { readLayoutThemeArgument } from '../shared/layout-theme'
@@ -41,8 +42,9 @@ type Listener = (payload: unknown) => void
 // Shared textures arrive here, in the isolated world, the only one that can
 // receive them. Motif pools and decode sessions read them through the slot reader.
 const slotReader = createSlotReader()
+const receiveTexture = installViewer(process.argv, ipcRenderer, contextBridge, slotReader.receive)
 sharedTexture.setSharedTextureReceiver(async (data, tag: unknown) => {
-  slotReader.receive(data.importedSharedTexture, tag)
+  receiveTexture(data.importedSharedTexture, tag)
 })
 window.addEventListener('pagehide', () => slotReader.close())
 ipcRenderer.on('evt:motifGpu:close', (_e, { key }: { key: string }) => slotReader.drop(key))

@@ -124,6 +124,7 @@ type RunExport = (
 ) => Promise<void>;
 
 export interface E2EHook {
+  nativeVideoPicture?: import("../../shared/nativeViewer").ReadPicture;
   /** Exercise the renderer's real accepted-command/view barrier. */
   publishedCommand(args: { command: string; args?: Record<string, unknown>; afterMutation?: boolean }): Promise<{ value: unknown; summary: ProjectSummary | null }>;
   projectStoreSummary(): ProjectSummary | null;
@@ -684,6 +685,8 @@ export function installBootstrapHook(
   enterEditor: () => void,
   exitToStartup: () => void,
 ): void {
+  const read = (window as Window & { __weftcutReadPicture?: E2EHook["nativeVideoPicture"] }).__weftcutReadPicture;
+  if (read) hookSlot().nativeVideoPicture = read;
   hookSlot().publishedCommand = async ({ command, args, afterMutation }) => {
     const value = await invoke(command, args);
     if (afterMutation) await settleProjectStore();

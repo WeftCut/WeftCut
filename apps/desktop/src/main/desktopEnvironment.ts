@@ -2,8 +2,11 @@ import fs from 'node:fs'
 
 export function loadInspection(packaged: boolean, mode: string | undefined) {
   if (packaged) return
-  if (mode === '1') return import('./playback/desktop/electron.js')
-  if (mode === 'viewer' || mode === 'copy') console.warn(`[native-video] ${mode} is not available yet`)
+  if (mode === '1' || mode === 'viewer' || mode === 'copy') {
+    return import('./playback/desktop/electron.js').then(({ startInspection }) => ({
+      startInspection: (inputs: Parameters<typeof startInspection>[0]) => startInspection(inputs, mode),
+    }))
+  }
 }
 
 // A driver update or GPU swap invalidates machine verdicts. An unknown

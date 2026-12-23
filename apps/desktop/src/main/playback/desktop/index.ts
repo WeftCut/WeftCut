@@ -5,9 +5,11 @@ import { admission } from './admission'
 import { proxyFiles, type Files } from './files'
 import { json, playbackLog, type Log } from './log'
 import { followPlayhead, type Read } from './playhead'
-import { inspection } from './policy'
+import { inspection, viewer } from './policy'
+import { createViewer, type ViewerPage } from './viewer'
 
 export interface Desktop {
+  viewer?: ViewerPage
   project(): ProjectSource | null
   read: Read
   files: Files
@@ -21,8 +23,10 @@ export interface Desktop {
   workerEvent?(worker: bigint, event: Event): void
 }
 
-export function createInspection(desktop: Desktop) {
+export function createPlayback(desktop: Desktop) {
   const log = playbackLog(desktop.log)
+  const page = desktop.viewer && createViewer(desktop.viewer, log)
+  let sharedLaunch = false
   let watching = false
   let disabled = false
   let quitting = false
@@ -32,11 +36,13 @@ export function createInspection(desktop: Desktop) {
   let serial = 0n
 
   function detach() {
+    page?.end()
     log.cancel()
     stopReading?.()
     stopReading = undefined
     unsubscribe?.()
     unsubscribe = undefined
+    sharedLaunch = false
     attached = undefined
     document.detach()
   }
@@ -61,19 +67,22 @@ export function createInspection(desktop: Desktop) {
   }
 
   const document = createDocument({
-    mode: inspection.mode, shared: inspection.shared, requireHardware: inspection.requireHardware,
+    mode: page ? 'viewer' : inspection.mode, shared: desktop.viewer?.shared ?? inspection.shared,
+    requireHardware: inspection.requireHardware,
     policy: inspection.policy, defer: queueMicrotask,
     ...proxyFiles(desktop.files), resolve: desktop.resolve,
     launch(options, send) {
       const worker = ++serial
       const supervisor = log.launch(worker)
       unsubscribe?.()
-      const governor = admission(desktop.budgets, options.transport, document.capacityChanged)
+      sharedLaunch = options.transport === 'shared-d3d11'
+      const delivery = page?.launch(options.transport)
+      const governor = admission(desktop.budgets, options.transport, document.capacityChanged, delivery?.provider, desktop.viewer?.luid)
       unsubscribe = governor.unsubscribe
       let negotiated = false
       return (desktop.start ?? startWorker)({
-        ...desktop.process, launch: { ...inspection.launch, ...options, worker },
-        deadlines: inspection.deadlines, queue: inspection.queue, tailBytes: inspection.tailBytes,
+        ...desktop.process, launch: { ...(page ? viewer.launch(options.transport) : inspection.launch), ...options, worker },
+        deadlines: inspection.deadlines, queue: page ? viewer.queue : inspection.queue, tailBytes: inspection.tailBytes,
         after(ms, run) {
           const timer = setTimeout(run, Number(ms))
           return () => clearTimeout(timer)
@@ -90,6 +99,7 @@ export function createInspection(desktop: Desktop) {
           },
         },
         event(event) {
+          delivery?.event(event)
           supervisor(event)
           desktop.workerEvent?.(worker, event)
           if (event.kind === 'HelloAck') negotiated = true
@@ -106,15 +116,39 @@ export function createInspection(desktop: Desktop) {
       desktop.documentEvent?.(event)
       if ('view' in event) {
         stopReading?.()
+        if (event.kind === 'preparing') page?.preparing()
+        if (event.kind === 'serving') page?.serve(event.scope)
+        if (event.kind === 'refused' || event.kind === 'denied') page?.clear()
+        if (event.kind === 'failed') page?.end()
         stopReading = event.kind === 'serving' && attached
-          ? followPlayhead(attached.snapshot().root_id, desktop.read, document.observe) : undefined
-      } else if (event.kind === 'Picture') event.release()
+          ? followPlayhead(attached.snapshot().root_id, desktop.read, sample => {
+            const accepted = document.observe(sample)
+            if (accepted) page?.observe(sample.epoch)
+            return accepted
+          }, desktop.viewer?.epochBase) : undefined
+      } else if (event.kind === 'Picture') {
+        if (page) page.publish(event)
+        else event.release()
+      }
     },
   })
 
   return {
-    editorLoaded() { watching = true; attach() },
-    editorGone() { watching = false; detach() },
+    editorLoaded() {
+      if (!watching) page?.open()
+      watching = true
+      attach()
+    },
+    editorGone() { watching = false; detach(); page?.gone() },
+    acknowledge: page?.acknowledge,
+    gpuLost() {
+      page?.gpuLost()
+      if (page && sharedLaunch && attached) {
+        log.line('GPU process lost, retiring shared view', true)
+        detach()
+        attach()
+      }
+    },
     workspaceChanging: detach,
     workspaceOpened: attach,
     filesChanged() { if (attached) document.reset() },

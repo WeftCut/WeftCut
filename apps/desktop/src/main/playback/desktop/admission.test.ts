@@ -2,6 +2,8 @@ import { expect, test, vi } from 'vitest'
 import { accepted, setup } from '../governor/testing/budgets'
 import { capacity, next, plan, scope } from '../worker/testing/scripted'
 import { admission } from './admission'
+import { outputProvider } from './outputs'
+import { viewer } from './policy'
 
 function fixture() {
   const { options, buffers, limits, settings } = setup()
@@ -72,4 +74,32 @@ test('detaching discards an early release even if the denial reply arrives later
   host.unsubscribe()
   host.finished(next.session)
   expect(notify).not.toHaveBeenCalled()
+})
+
+test('a viewer denied at the set limit can retry when a predecessor returns its set', async () => {
+  const { options, snapshot } = setup()
+  const before = snapshot()
+  const notify = vi.fn()
+  const { provider } = outputProvider('planes', { gpu: null, luid: null }, new Set())
+  const host = admission(options, 'planes', notify, provider)
+  let session = 0n
+  const request = () => host.plan({ ...plan, scope: { ...scope, session: ++session } }, new Map())
+  const held = Array.from({ length: viewer.sets }, () => {
+    const grant = accepted(request())
+    grant.fixed.release()
+    return grant.outputs.lease
+  })
+  expect(request()).toMatchObject({ reason: 'resource', detail: expect.stringContaining('Viewer sets') })
+  host.finished(session)
+  await Promise.resolve()
+  expect(notify).not.toHaveBeenCalled()
+  held.pop()!.release()
+  await Promise.resolve()
+  expect(notify).toHaveBeenCalledOnce()
+  const retry = accepted(request())
+  host.unsubscribe()
+  retry.fixed.release()
+  retry.outputs.lease.release()
+  for (const lease of held) lease.release()
+  expect(snapshot()).toEqual(before)
 })

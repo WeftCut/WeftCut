@@ -1,30 +1,62 @@
-import { app, type WebContents } from 'electron'
+import { app, sharedTexture, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { viewerIpc, type TextureTag, type ViewerRelease } from '../../../shared/nativeViewer'
+import { sendSharedPicture } from '../../frameCarrier/sharedTextureImport'
+import type { Device } from './outputs'
+import type { ViewerPage } from './viewer'
 import { resourceAllocation } from '../../../shared/resource-policy'
 import { recordDiagnostic, recordDiagnosticFailure } from '../../diagnostics'
 import { gpuBufferBudget } from '../../gpuBufferBudget'
 import { killDecodeProbe, spawnDecodeProbe } from '../../macDecodeProbe'
 import { previewGpuBudget } from '../../previewGpuBudget'
 import { reserveResources, resourceSnapshot } from '../../resources'
-import { createInspection, type Desktop } from '.'
+import { createPlayback, type Desktop } from '.'
 import { inspectionResolver, type Hardware } from './hardware'
 import { json } from './log'
 import { inspection, installation } from './policy'
 
-type Inputs = Pick<Desktop, 'files' | 'project' | 'read'> & Pick<Desktop['process'], 'guard' | 'release'> & Hardware
+type Inputs = Pick<Desktop, 'files' | 'project' | 'read'> & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
 
-export function startInspection(inputs: Inputs) {
+export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
+  let editor: WebContents | undefined
+  const shared = mode === 'viewer' && process.platform === 'win32'
+  const page: ViewerPage | undefined = mode === '1' ? undefined : {
+    shared, gpu: inputs.gpu, luid: inputs.luid,
+    send: message => editor!.send(viewerIpc.message, message),
+    texture(picture, texture, released) {
+      let frame
+      try { frame = editor!.mainFrame }
+      catch {
+        released()
+        return Promise.reject(Error('Viewer document unavailable'))
+      }
+      return sendSharedPicture(
+        sharedTexture.importSharedTexture.bind(sharedTexture), sharedTexture.sendSharedTexture.bind(sharedTexture),
+        frame, texture, { type: viewerIpc.texture, picture } satisfies TextureTag, released,
+      )
+    },
+  }
+  const args: string[] = page ? [viewerIpc.argument] : []
   const processHooks = { guard: inputs.guard, release: inputs.release }
   const test: Pick<Desktop, 'documentEvent' | 'workerEvent'> = {}
   if (process.env.WEFTCUT_E2E_BUILD === '1') {
+    if (page) {
+      args.push(viewerIpc.testArgument)
+      // Exercise an epoch outside Number's exact range through the real
+      // producer, both delivery paths and the test bridge on every seek.
+      page.epochBase = 1n << 63n
+    }
     const events: unknown[] = []
     const pids: number[] = []
     function record(event: unknown) {
       events.push(event)
       if (events.length > inspection.history) events.shift()
     }
-    test.documentEvent = event => { if (event.kind !== 'Settled') record(event) }
+    test.documentEvent = event => {
+      if (event.kind === 'Picture') record({ kind: event.kind, body: event.body })
+      else if (event.kind !== 'Settled') record(event)
+    }
     test.workerEvent = (worker, event) => {
       if (event.kind === 'Settled') record({ kind: event.kind, worker, exit: event.archive.exit })
       if (event.kind === 'Failure') record(event)
@@ -42,8 +74,8 @@ export function startInspection(inputs: Inputs) {
     recordDiagnosticFailure('native-video', message)
   }
   let warnedUnguarded = false
-  const host = createInspection({
-    ...inputs, ...test, exists: existsSync,
+  const host = createPlayback({
+    ...inputs, ...test, viewer: page, exists: existsSync,
     process: { ...installation(resolve(import.meta.dirname, '../..'), process.platform, process.env), ...processHooks },
     budgets: {
       preview: previewGpuBudget, buffers: gpuBufferBudget,
@@ -78,16 +110,24 @@ export function startInspection(inputs: Inputs) {
       failure: message => recordDiagnosticFailure('native-video', message),
     },
   })
+  if (page?.shared) app.on('child-process-gone', (_, details) => {
+    if (details.type === 'GPU') host.gpuLost()
+  })
   app.once('will-quit', host.quit)
   return {
     ...host,
-    watch(editor: WebContents) {
-      editor.on('did-start-navigation', details => {
+    arguments: args,
+    watch(contents: WebContents) {
+      editor = contents
+      if (page) contents.ipc.on(viewerIpc.release, (event, id: ViewerRelease) => {
+        if (contents === editor && event.senderFrame === contents.mainFrame) host.acknowledge?.(id)
+      })
+      contents.on('did-start-navigation', details => {
         if (details.isMainFrame && !details.isSameDocument) host.editorGone()
       })
-      editor.on('render-process-gone', host.editorGone)
-      editor.once('destroyed', host.editorGone)
-      editor.on('did-finish-load', host.editorLoaded)
+      contents.on('render-process-gone', host.editorGone)
+      contents.once('destroyed', host.editorGone)
+      contents.on('did-finish-load', host.editorLoaded)
     },
   }
 }
