@@ -1,6 +1,6 @@
-import { pageConditions, slowReasons, type Availability, type Control } from '../../../shared/nativeViewer'
+import { pageConditions, slowReasons, type Availability, type Control, type ViewRevision } from '../../../shared/nativeViewer'
 import { createDocument, type DocumentEvent, type DocumentHost, type ProjectSource } from '../document'
-import type { GovernorOptions } from '../governor'
+import type { Amounts, GovernorOptions, Wake } from '../governor'
 import type { Scope } from '../wire'
 import { startWorker, type Denial, type Event, type Host } from '../worker'
 import { admission } from './admission'
@@ -25,6 +25,8 @@ export interface Desktop {
   start?: typeof startWorker
   documentEvent?(event: DocumentEvent): void
   workerEvent?(worker: bigint, event: Event): void
+  wake?(worker: bigint, cause: Wake): void
+  offerSkipped?(scope: ViewRevision, reason: Denial['reason'], amounts: Amounts | undefined, editor: number | undefined, blocked: boolean): void
   capacityDenied?(worker: bigint, scope: Scope, denial: Denial): void
 }
 
@@ -48,7 +50,7 @@ export function createPlayback(desktop: Desktop) {
     catch { log.line('Editor document unavailable', true) }
   }, sample => document.observe(sample), page && { observe: page.observe, summary: log.summary }, desktop.epochBase)
   const handover = page && createHandover(clock.stop)
-  let unsubscribe: (() => void) | undefined
+  let current: ReturnType<typeof admission> | undefined
   let serial = 0n
 
   function clear(message: Extract<Control, { kind: 'clear' }>, beforeSend?: () => void) {
@@ -66,8 +68,8 @@ export function createPlayback(desktop: Desktop) {
     // make the departing page open Pixi decoders after that cleanup.
     if (attached && watching && !quitting) clear({ kind: 'clear' })
     else clock.stop(undefined)
-    unsubscribe?.()
-    unsubscribe = undefined
+    current?.unsubscribe()
+    current = undefined
     sharedLaunch = false
     attached = undefined
     document.detach()
@@ -101,12 +103,16 @@ export function createPlayback(desktop: Desktop) {
     launch(options, send) {
       const worker = ++serial
       const supervisor = log.launch(worker)
-      unsubscribe?.()
+      current?.unsubscribe()
       sharedLaunch = options.transport === 'shared-d3d11'
       const delivery = page?.launch(options.transport)
       const credits = handover?.worker(worker)
-      const governor = admission(desktop.budgets, options.transport, document.capacityChanged, delivery?.provider, desktop.viewer?.luid, credits)
-      unsubscribe = governor.unsubscribe
+      const { wake } = desktop
+      const governor = admission(desktop.budgets, options.transport, cause => {
+        if (cause === 'ledger') handover?.ledgerReleased()
+        document.capacityChanged(wake && (() => wake(worker, cause)))
+      }, delivery?.provider, desktop.viewer?.luid, credits)
+      current = governor
       let negotiated = false
       return (desktop.start ?? startWorker)({
         ...desktop.process, launch: { ...(page ? viewer.launch(options.transport) : inspection.launch), ...options, worker },
@@ -148,6 +154,7 @@ export function createPlayback(desktop: Desktop) {
       if (event.kind === 'resumed') return
       if ('view' in event) {
         const scope = { view: String(event.view), revision: String(event.revision) }
+        if (event.kind === 'preparing' || event.kind === 'parked') current?.reset()
         if (event.kind === 'preparing') {
           handover?.supersede(scope)
           page?.preparing()
@@ -159,9 +166,10 @@ export function createPlayback(desktop: Desktop) {
         } else if (event.kind !== 'staged') {
           if (event.kind === 'failed') page?.end()
           else page?.preparing()
-          if (page && event.kind === 'denied' && viewer.canMakeRoom(event.reason.admissionDenied)) {
-            // A plan can be denied before the first open carries the limits.
-            clear({ kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: viewer.page.limits.firstMs } })
+          if (event.kind === 'denied') {
+            const reason = event.reason.admissionDenied
+            const amounts = current?.denied(reason)
+            clear(handover?.offer(scope, reason, amounts, desktop) ?? { kind: 'clear', reason: 'denied' })
           } else if (event.kind === 'parked') {
             clear({ kind: 'clear', reason: 'parked' }, () => desktop.documentEvent?.(event))
           } else clear({ kind: 'clear', reason: event.kind === 'serving' ? 'ended' : event.kind })

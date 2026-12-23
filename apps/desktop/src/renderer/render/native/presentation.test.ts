@@ -240,7 +240,7 @@ test('a paused denial renders only the live scene before closing sessions and re
   f.dispose()
 })
 
-test.each(['denied', 'refused', 'failed', 'first'] as const)('retry %s lends the frozen scene until Pixi binds and allows only a new revision to yield', outcome => {
+test.each(['denied', 'refused', 'failed', 'first'] as const)('retry %s lends the frozen scene until Pixi binds and only slowness blocks another offer', outcome => {
   const f = fixture()
   f.tick(1)
   f.deny()
@@ -249,7 +249,6 @@ test.each(['denied', 'refused', 'failed', 'first'] as const)('retry %s lends the
   f.retry()
   f.tick(2)
   if (outcome === 'first') vi.advanceTimersByTime(limits.firstMs + 1)
-  else if (outcome === 'denied') f.deny()
   else f.screen.control({ kind: 'clear', reason: outcome })
   expect(f.snapshot()).toMatchObject({ owner: 'pixi', reason: outcome, yieldGiveBacks: { [outcome]: 1 }, taken: 0 })
   expect(f.state().sessions).toBe(true)
@@ -262,11 +261,34 @@ test.each(['denied', 'refused', 'failed', 'first'] as const)('retry %s lends the
   f.retry()
   f.deny()
   f.change()
+  if (outcome === 'first') {
+    expect(f.report).toHaveBeenCalledOnce()
+    expect(f.snapshot().owner).toBe('pixi')
+    f.edit()
+    f.deny()
+  }
+  expect(f.report).toHaveBeenCalledTimes(2)
+  expect(f.snapshot()).toMatchObject({ owner: 'yielded', yields: 2, yieldGiveBacks: { [outcome]: 1 } })
+  f.dispose()
+})
+
+test('a repeated offer for the same revision waits for pause and is consumed exactly once', () => {
+  const f = fixture()
+  f.deny()
+  f.retry()
+  f.screen.control({ kind: 'clear', reason: 'denied' })
+  f.transport(true)
+  f.deny()
+  f.change()
   expect(f.report).toHaveBeenCalledOnce()
   expect(f.snapshot().owner).toBe('pixi')
-  f.edit()
-  f.deny()
-  expect(f.snapshot()).toMatchObject({ owner: 'yielded', yields: 2, yieldGiveBacks: { [outcome]: 1 } })
+  f.transport(false)
+  f.change()
+  const scope = { view: '1', revision: '1' }
+  expect(f.report.mock.calls.flat()).toEqual([scope, scope])
+  f.retry()
+  const picture = f.arrive(1)
+  expect(f.tick(1)).toMatchObject({ owner: 'engine', picture, taken: 1 })
   f.dispose()
 })
 
@@ -606,7 +628,7 @@ test.for([23, 89, 521])('ownership, progress, continuity and lifetime across mix
         expect(f.rendered()).toBe(picture.id)
       } else {
         f.ready(false)
-        if (result === 1) f.deny()
+        if (result === 1) f.screen.control({ kind: 'clear', reason: 'denied' })
         else if (result === 2) { f.change({ crop: true }); f.clear() }
         else vi.advanceTimersByTime(limits.firstMs + 1)
         expect(f.snapshot().owner).toBe('pixi')
@@ -614,7 +636,7 @@ test.for([23, 89, 521])('ownership, progress, continuity and lifetime across mix
         f.ready(true)
         f.change()
         f.transport(false)
-        f.deny()
+        f.screen.control({ kind: 'clear', reason: 'denied' })
         expect(f.tick(t)).toMatchObject({ owner: 'pixi', yields: frozen.yields })
         expect(f.rendered()).toBe('pixi-' + t)
         f.edit()

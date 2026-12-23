@@ -19,6 +19,33 @@ import { inspection, installation, viewer } from './policy'
 
 type Inputs = Pick<Desktop, 'files' | 'project'> & { read?(): Promise<unknown> } & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
 
+// resourcesWaitForChange needs a revision the prebuilt addon's snapshot
+// omits. Replace this sampler with the wait once the snapshot includes it.
+function ledgerReleases() {
+  const listeners = new Set<() => void>()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let previous: number
+  return (notify: () => void) => {
+    listeners.add(notify)
+    if (!timer) {
+      previous = resourceSnapshot().reserved_mib
+      timer = setInterval(() => {
+        const current = resourceSnapshot().reserved_mib
+        const decreased = current < previous
+        previous = current
+        if (decreased) for (const listener of listeners) listener()
+      }, inspection.ledgerSampleMs)
+    }
+    return () => {
+      listeners.delete(notify)
+      if (!listeners.size) {
+        clearInterval(timer)
+        timer = undefined
+      }
+    }
+  }
+}
+
 export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   let editor: WebContents | undefined
   const shared = mode === 'viewer' && process.platform === 'win32'
@@ -40,7 +67,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   }
   const args = [page ? viewerIpc.argument : viewerIpc.clockArgument]
   const processHooks = { guard: inputs.guard, release: inputs.release }
-  const test: Pick<Desktop, 'start' | 'documentEvent' | 'workerEvent' | 'capacityDenied' | 'epochBase'> = {}
+  const test: Pick<Desktop, 'start' | 'documentEvent' | 'workerEvent' | 'capacityDenied' | 'wake' | 'offerSkipped' | 'epochBase'> = {}
   let request: ((session: string) => void) | undefined
   let yielded: ((scope: unknown) => void) | undefined
   if (process.env.WEFTCUT_E2E_BUILD === '1') {
@@ -109,8 +136,13 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       const { holders, reserved_mib: reservedMiB } = resourceSnapshot()
       return { preview: previewGpuBudget.snapshot(), buffers: gpuBufferBudget.snapshot(), reservedMiB, holders }
     }
-    if (playback) test.capacityDenied = (worker, scope, denial) =>
-      append(playback.events, { kind: 'capacityDenied', worker, scope, denial, ...budgets() })
+    if (playback) {
+      test.capacityDenied = (worker, scope, denial) =>
+        append(playback.events, { kind: 'capacityDenied', worker, scope, denial, ...budgets() })
+      test.wake = (worker, cause) => record({ kind: 'wake', worker, cause, ...budgets() })
+      test.offerSkipped = (scope, reason, amounts, editor, blocked) =>
+        record({ kind: 'offerSkipped', scope, reason, ...amounts, editor, blocked })
+    }
     yielded = scope => record({ kind: 'yielded', scope, ...budgets() })
     Object.assign(app, { nativeVideoInspection: (section?: string) =>
       json(playback && section === 'playback' ? playback : { events, pids, lastRequest, ...budgets() }) })
@@ -128,7 +160,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     process: { ...installation(resolve(import.meta.dirname, '../..'), process.platform, process.env), ...processHooks },
     budgets: {
       preview: previewGpuBudget, buffers: gpuBufferBudget,
-      resources: { reserve: reserveResources, snapshot: resourceSnapshot, limitMiB: () => resourceAllocation().work_mib },
+      resources: { reserve: reserveResources, snapshot: resourceSnapshot, onRelease: ledgerReleases(),
+        limitMiB: () => resourceAllocation().work_mib },
     },
     resolve: inspectionResolver(inputs, {
       spawn() {

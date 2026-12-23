@@ -1,4 +1,9 @@
 import type { Control, ViewRevision } from '../../../shared/nativeViewer'
+import type { PreviewGpuBudgetLease } from '../../previewGpuBudget'
+import type { Amounts } from '../governor'
+import type { Denial } from '../worker'
+import type { Desktop } from '.'
+import { viewer } from './policy'
 
 type Clear = Extract<Control, { kind: 'clear' }>
 
@@ -7,8 +12,9 @@ function matches(scope: ViewRevision | undefined, value: ViewRevision) {
 }
 
 export interface DecoderCredits {
-  acquired(lease: object): void
-  returned(lease: object): void
+  storage(bytes: number): void
+  acquired(lease: PreviewGpuBudgetLease): void
+  returned(lease: PreviewGpuBudgetLease): void
   settled(): void
   released(lease: object, buffer?: object): void
 }
@@ -19,7 +25,8 @@ export function createHandover(send: (message: Clear) => void) {
   let denied = false
   let yielded = false
   let blocked = false
-  const credits = new Map<object, bigint>()
+  let storageBytes = 0
+  const credits = new Map<PreviewGpuBudgetLease, bigint>()
   const retiring = new WeakSet<object>()
 
   function flush() {
@@ -48,13 +55,41 @@ export function createHandover(send: (message: Clear) => void) {
     else forgetOffer()
   }
 
+  function editorShare(reason: Denial['reason'], { preview, buffers, resources }: Desktop['budgets']) {
+    switch (reason) {
+      case 'resource':
+        return resources.snapshot().holders?.reduce((sum, h) => h.kind === 'editor' ? sum + h.mib : sum, 0) ?? 0
+      case 'sessions':
+        return preview.snapshot().sessions.used - credits.size
+      case 'area':
+        return preview.snapshot().codedPixelArea.used - [...credits.keys()].reduce((sum, lease) => sum + lease.codedPixelArea, 0)
+      case 'bytes':
+        // Retired imports remain in preview_bytes until Chromium's last
+        // reference drops, so this is an upper bound on a yield.
+        return buffers.snapshot().preview_bytes - storageBytes - [...credits.keys()].reduce((sum, lease) => sum + lease.bufferLease.bytes, 0)
+    }
+  }
+
   return {
     supersede,
     newView() { blocked = false },
+    ledgerReleased() { blocked = false },
+    offer(scope: ViewRevision, reason: Denial['reason'], amounts: Amounts | undefined, desktop: Desktop): Clear {
+      if (yielded) blocked = true
+      let editor: number | undefined
+      if (amounts && (!blocked || desktop.offerSkipped)) {
+        editor = editorShare(reason, desktop.budgets)
+        if (!blocked && editor !== undefined && amounts.asked <= amounts.limit - (amounts.held - editor)) {
+          // A plan can be denied before the first open carries the limits.
+          return { kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: viewer.page.limits.firstMs } }
+        }
+      }
+      desktop.offerSkipped?.(scope, reason, amounts, editor, blocked)
+      return { kind: 'clear', reason: 'denied' }
+    },
     clear(message: Clear, beforeSend?: () => void) {
-      if (message.reason === 'denied' && yielded) blocked = true
       supersede()
-      pending = { message: blocked && message.makeRoom ? { kind: 'clear', reason: 'denied' } : message, beforeSend }
+      pending = { message, beforeSend }
       flush()
     },
     yielded(value: unknown) {
@@ -71,6 +106,7 @@ export function createHandover(send: (message: Clear) => void) {
     },
     worker(worker: bigint): DecoderCredits {
       return {
+        storage(bytes) { storageBytes += bytes },
         acquired(lease) { credits.set(lease, worker) },
         returned(lease) {
           if (credits.delete(lease) && pending) queueMicrotask(flush)

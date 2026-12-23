@@ -341,13 +341,19 @@ seeks. A new revision or view gets another attempt.
 ### Making room for the first picture
 
 A denial for sessions, coded area, buffer bytes or ledger memory can mean
-Pixi holds the capacity the viewer needs. Main includes `makeRoom` in
-that denial's `clear`, with the view, revision and first-picture limit.
-Thread denials and refusals leave Pixi running. Only the watched editor's
+Pixi holds the capacity the viewer needs. Main offers `makeRoom` in
+the denial's `clear` only if `asked ≤ limit − (held − editor)`. The
+denial supplies the request, usage and limit. Main sums the current
+`editor` ledger holders for memory. For sessions, area and preview
+bytes it subtracts engine loans across launches from the live totals.
+Retired imports can keep some bytes charged. A later slot can still fail.
+
+The offer names the view, revision and first-picture limit. Thread
+denials and refusals leave Pixi running. Only the watched editor's
 main frame can return `nativeViewer:yielded` with the matching view and
 revision.
 
-A paused, eligible Pixi preview can yield once per view and revision.
+A paused, eligible Pixi preview can yield on each offer for the same revision.
 A denial during play waits for a pause while the denial stands. The page
 renders the compositor stage into one RGBA8 texture at the preview's
 backing resolution. That costs one extra scene render and four bytes per
@@ -361,7 +367,9 @@ report also wakes a ledger-only denial, including copy-back and software
 decoding. Whichever wake starts the retry replaces the denied attempt
 and emits `preparing` synchronously. A report that arrives second can
 still identify the yield for that revision, but cannot wake the attempt
-again. Other ledger-only releases still have no governor notification.
+again. While a resource denial stands, main samples reserved MiB.
+It starts after rollback and wakes on a decrease, including a background
+job finishing after Pixi has reopened its decoder.
 
 The first-picture deadline runs from the snapshot, including preparation
 and any play or seek. A current picture replaces the snapshot in the same
@@ -370,14 +378,13 @@ Pixi borrows the snapshot until the new scene is ready.
 
 If the same revision is denied again after a yield, main omits
 `makeRoom` across edits of that view. Offers resume on a new view, a
-picture from a serving attempt, or a preview or buffer reservation
-returned by another user of the budget. `serving` alone precedes the
-first decoder request and can still lead straight to denial. The engine's
-own returns, including rollbacks and loans from retiring workers, never
-restore offers. A predecessor's return can still wake admission. A
+picture from a serving attempt, a decrease in the watched ledger, or a
+preview or buffer reservation returned by another user of the budget.
+`serving` precedes the first decoder request and can still lead straight
+to denial. Engine returns, including rollbacks and loans from retiring
+workers, never restore offers. A predecessor's return can still wake admission. A
 session and its last imported texture count as one release even when
 the texture outlives the retry. Raising a setting alone sends no wake.
-The page also keeps its limit of one yield per view and revision.
 
 ### Returning decoder credits
 
@@ -488,9 +495,12 @@ alone and asks the app for the clip's decoder reservation. It sets
 `resource_policy.memory_mib` so the work allowance fits each solo ledger
 total but falls below the engine's editor reservations plus Pixi's decoder.
 It skips with the measured constraint if those claims or memory pressure
-leave no such target. A decoder limit of zero exercises a denied retry and
-a subsequent edit with the same live Pixi session. Once the engine draws
+leave no such target. A decoder limit of zero keeps the same live Pixi
+session through denial and a subsequent edit without a yield. Once the engine draws
 under a larger budget the overlap can yield again. With room for one set
 of decoders the spec enters half resolution and crop editing, compares
 flipped interiors against Pixi after parked edits, and checks continued
-playback at half resolution. The spec restores the settings.
+playback at half resolution. It also fills the remaining work budget
+during play and releases the claim after a denial. A ledger wake must
+stage and serve the same revision. The page can show its picture or
+give back to Pixi for a slowdown. The spec restores the settings.

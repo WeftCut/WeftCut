@@ -260,10 +260,13 @@ class View {
     this.begin(projectPicture(this.latest), ++this.revision)
   }
 
-  capacityChanged() {
+  capacityChanged(onRetry?: () => void) {
     this.reconcile()
     const attempt = this.desired
-    if (!this.pending && attempt?.denied) this.begin(attempt.projection, attempt.revision)
+    if (!this.pending && attempt?.denied) {
+      onRetry?.()
+      this.begin(attempt.projection, attempt.revision)
+    }
   }
 
   observe(sample: Parameters<Worker['observe']>[0]) {
@@ -293,7 +296,7 @@ export function createDocument(host: DocumentHost): DocumentAttachment {
       }
       active?.park(value)
     },
-    capacityChanged() { active?.capacityChanged() },
+    capacityChanged(onRetry) { active?.capacityChanged(onRetry) },
     observe(sample) { return active?.observe(sample) ?? false },
   }
 }

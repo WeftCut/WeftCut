@@ -1,5 +1,4 @@
 import { posix, win32 } from 'node:path'
-import type { Denial } from '../worker'
 import { probeDefaults } from '../../decodeProbeProcess'
 import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
 
@@ -43,6 +42,7 @@ export const inspection = {
     allowSpare: false, outputCount: 1, // Synchronous inspection destination.
     storage: { planes: 'copy', 'shared-d3d11': 'shared' },
   },
+  ledgerSampleMs: 250, // Keep background job releases well within the first-picture window.
   cadenceMs: 50, // Two clock corrections per progress interval, well inside expiry.
   summaryMs: 1000, // One representative publication per second.
   proxyConcurrency: 2, // Keep a pair of proxy opens moving without flooding native IO.
@@ -81,9 +81,6 @@ const outputs = leadFrames + 1
 const generations = 2
 const pictures = outputs * generations
 export const viewer = {
-  canMakeRoom(reason: Denial['reason']) {
-    return reason === 'sessions' || reason === 'area' || reason === 'bytes' || reason === 'resource'
-  },
   policy: { ...inspection.policy, leadFrames },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
   page: {

@@ -772,6 +772,16 @@ test("settle keeps both resource refusals, their yield and the final budget sepa
   });
 });
 
+test("settle preserves skipped offers and the budgets at a retry without counting extra stages", () => {
+  const skipped = { kind: "offerSkipped", scope, reason: "resource", asked: 5, held: 6, editor: 1, limit: 9, atMs: 13 };
+  const wake = { kind: "wake", worker: "7", cause: "ledger", ...budgets, atMs: 14 };
+  const events = [stage, denial("resource", "full", 12), skipped, wake, { ...stage, atMs: 15 }];
+  const { settle } = settleFailure({ events }, budgets, stalled, stage.atMs);
+  assert.deepEqual(settle.events, events);
+  assert.equal(settle.attempts, 2);
+  assert.equal(settle.yields, 0);
+});
+
 test("settle distinguishes session and area denials without counting a plan as a retry", () => {
   for (const [reason, detail] of [["sessions", "sessions asked=1 held=5 limit=5"], ["area", "area asked=4 held=12 limit=15"]]) {
     const denied = denial(reason, detail, 13);

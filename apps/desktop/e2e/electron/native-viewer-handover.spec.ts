@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { previewDecoderMiB } from '../../src/main/previewGpuBudget'
 import type { AppSettings, AppSettingsPatch } from '../../src/shared/app-settings'
 import { slowReasons, type ViewRevision } from '../../src/shared/nativeViewer'
+import { PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { RESOURCE_MEMORY_RANGE, WORK_FRACTION, type ResourceHolder } from '../../src/shared/resource-policy'
 import { importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
@@ -21,7 +22,7 @@ type Budget = {
 }
 type Journal = Budget & {
   lastRequest?: { session: string, sequence: number }
-  events: (ViewRevision & { kind: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision } & Partial<Budget>)[]
+  events: (ViewRevision & { kind: string, cause?: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision } & Partial<Budget>)[]
 }
 
 async function inspect(app: ElectronApplication): Promise<Journal> {
@@ -100,7 +101,7 @@ async function monitor(page: Page) {
   })
 }
 
-test('Pixi yields only while paused and waits for capacity after a denied retry, with an unbroken picture @serial', async () => {
+test('Pixi yields only while paused and keeps the picture when yielding cannot help @serial', async () => {
   test.setTimeout(600_000)
   const parentFolder = tmpDir('viewer-handover-')
   const mediaAbsPath = join(parentFolder, 'blue.mp4')
@@ -172,30 +173,29 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
         expect((await screen()).yields).toBe(before.yields)
         await page.evaluate(() => window.__weftcutTest!.transportPause())
       }
-      await page.waitForFunction(({ before, fails }) => {
-        const s = window.__weftcutTest!.nativeVideoScreen!()
-        if (!s) return false
-        return fails ? (s.yieldGiveBacks.denied ?? 0) > (before.yieldGiveBacks.denied ?? 0)
-          : s.owner === 'engine' && s.taken > before.taken
-      }, { before, fails }, { timeout })
       if (fails) await waitForPixi(page, layerId, 'denied', timeout)
+      else await page.waitForFunction(taken => {
+        const s = window.__weftcutTest!.nativeVideoScreen!()
+        return s?.owner === 'engine' && s.taken > taken
+      }, before.taken, { timeout })
       const after = await screen()
       const observed = await samples.evaluate(stop => stop())
       await samples.dispose()
       expect(observed).toMatchObject({ empty: false, resumed: false, changed: false })
-      expect(after.yields).toBe(before.yields + 1)
+      expect(after.yields).toBe(before.yields + Number(!fails))
       const { events } = await inspect(app)
       const last = events.findLast(e => e.kind === (fails ? 'denied' : 'serving'))!
       const attempts = events.filter(e => e.view === last.view && e.revision === last.revision)
-      const report = events.findLast(e => e.kind === 'yielded' && e.scope?.view === last.view && e.scope.revision === last.revision)!
-      if (windows) expect(report.preview!.sessions.used).toBe(0)
-      else expect(editor(held.holders) - editor(report.holders!)).toBeGreaterThanOrEqual(decoder)
+      const report = events.findLast(e => e.kind === 'yielded' && e.scope?.view === last.view && e.scope.revision === last.revision)
       const denied = attempts.findIndex(e => e.kind === 'denied')
       expect(attempts[denied]?.reason).toMatchObject({ admissionDenied: windows || fails ? 'sessions' : 'resource' })
       const retry = attempts.slice(denied + 1).map(e => e.kind)
-      expect(retry).toContain('staged')
-      expect(retry.indexOf('serving')).toBeGreaterThan(retry.indexOf('staged'))
       if (!fails) {
+        expect(retry).toContain('staged')
+        expect(retry.indexOf('serving')).toBeGreaterThan(retry.indexOf('staged'))
+        expect(report).toBeDefined()
+        if (windows) expect(report!.preview!.sessions.used).toBe(0)
+        else expect(editor(held.holders) - editor(report!.holders!)).toBeGreaterThanOrEqual(decoder)
         expect(after.picture).toMatchObject({ view: last.view, revision: last.revision })
         expect(observed.frozen).toBe(after.ownerCompositeCount)
         // Against Pixi's own picture of the frame, not a colour computed
@@ -206,10 +206,11 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
         if (scenario === 'paused') await pageParks(app, page, layerId, settings, flip)
         continue
       }
-      expect(retry).toContain('denied')
-      expect(after.yieldGiveBacks.denied).toBe((before.yieldGiveBacks.denied ?? 0) + 1)
-      const reopened = (await inspect(app)).lastRequest!
-      expect(reopened.session).not.toBe(held.lastRequest!.session)
+      expect(report).toBeUndefined()
+      expect(events).toContainEqual(expect.objectContaining({
+        kind: 'offerSkipped', scope: { view: last.view, revision: last.revision }, reason: 'sessions', limit: 0,
+      }))
+      const liveBeforeEdit = held.lastRequest!
       await flip(true)
       await expect.poll(async () => (await inspect(app)).events.some(e =>
         e.kind === 'denied' && e.view === last.view && BigInt(e.revision) > BigInt(last.revision)), { timeout }).toBe(true)
@@ -220,13 +221,56 @@ test('Pixi yields only while paused and waits for capacity after a denied retry,
         return (api.previewResourceProbe()?.ownerCompositeCount ?? 0) > count && api.activeClipProbe()?.boundFramePtsUs === target
       }, { count: after.ownerCompositeCount, target }, { timeout })
       const live = (await inspect(app)).lastRequest!
-      expect(live.sequence).toBeGreaterThan(reopened.sequence)
-      expect(live.session).toBe(reopened.session)
+      expect(live.sequence).toBeGreaterThan(liveBeforeEdit.sequence)
+      expect(live.session).toBe(liveBeforeEdit.session)
       expect(await screen()).toMatchObject({ owner: 'pixi', yields: after.yields })
       await settings(generous)
       await flip(false)
       await waitForEngine(page, timeout)
     }
+
+    await test.step('a ledger release serves the denied revision without an edit', async () => {
+      await settings({ ...generous, performance_policy: { ...generous.performance_policy,
+        decoder_limit: PERFORMANCE_FIELDS.preview_gpu_sessions.max } })
+      await page.evaluate(() => window.__weftcutTest!.transportSeekUs(0))
+      const effect = await warm()
+      await waitForPixi(page, layerId, 'refused', timeout)
+      await page.evaluate(() => window.__weftcutTest!.transportPlay())
+      await page.waitForFunction(() => window.__weftcutTest!.previewResourceProbe()?.playing, undefined, { timeout })
+      const work = Math.floor(generous.resource_policy.memory_mib * WORK_FRACTION)
+      const id = 'viewer-memory'
+      const memoryMiB = work - (await settled(app)).reservedMiB
+      await page.evaluate(request => window.api.resources.acquire(request), { id, memoryMiB, threads: 0 })
+      let denied: Journal['events'][number]
+      try {
+        await invokeCmd(page, 'remove_effect', { layerId, effectId: effect })
+        await waitForPixi(page, layerId, 'denied', timeout)
+        denied = (await inspect(app)).events.findLast(e => e.kind === 'denied')!
+        expect(denied.reason).toEqual({ admissionDenied: 'resource' })
+      } finally {
+        await page.evaluate(id => window.api.resources.release(id), id)
+      }
+      const { view, revision } = denied
+      const same = (e: ViewRevision) => e.view === view && e.revision === revision
+      // Two software decoders can miss the first-picture deadline during play.
+      await expect.poll(async () => {
+        const s = await screen()
+        if (s?.owner === 'engine' && s.picture && same(s.picture)) return true
+        if (s?.owner !== 'pixi') return false
+        return (await inspect(app)).events.some(e =>
+          e.kind === 'parked' && same(e) && slowReasons.some(reason => reason === e.reason))
+      }, { timeout }).toBe(true)
+      await page.evaluate(() => window.__weftcutTest!.transportPause())
+      const { events } = await inspect(app)
+      const start = events.findLastIndex(e => e.kind === 'denied' && same(e))
+      expect(start).toBeGreaterThanOrEqual(0)
+      const retry = events.slice(start + 1).filter(e => e.kind === 'wake' || e.kind === 'staged' || e.kind === 'serving')
+      expect(retry.slice(0, 3)).toMatchObject([
+        { kind: 'wake', cause: 'ledger' },
+        { kind: 'staged', view, revision },
+        { kind: 'serving', view, revision },
+      ])
+    })
   } finally {
     try {
       if (original) await settings({ playback_resolution: original.playback_resolution,

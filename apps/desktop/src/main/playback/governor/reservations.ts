@@ -4,29 +4,57 @@ import type { GovernorOptions } from '.'
 
 type Amount = number | bigint
 
-export function limit(reason: Denial['reason'], name: string, asked: Amount | string, held: Amount, max: Amount): Denial {
-  return { reason, detail: `${name} asked=${asked} held=${held} limit=${max}` }
+export type Amounts = { asked: number, held: number, limit: number }
+export type Wake = 'preview' | 'buffers' | 'ledger'
+
+// CapacityAnswer serializes the denial itself. Keep diagnostics off the wire.
+const amounts = new WeakMap<Denial, Amounts>()
+
+export function denialAmounts(denial: Denial) {
+  return amounts.get(denial)
+}
+
+export function limit(reason: Denial['reason'], name: string, asked: Amount | string, held: number, max: number): Denial {
+  const denial = { reason, detail: `${name} asked=${asked} held=${held} limit=${max}` }
+  if (typeof asked !== 'string') amounts.set(denial, { asked: Number(asked), held, limit: max })
+  return denial
 }
 
 // A synchronous rollback cannot make capacity available to another caller.
 // Waking on it would turn a failed multi-slot retry into a busy loop.
 const cancelled = new WeakSet<object>()
 
-export function subscribe({ preview, buffers }: GovernorOptions, notify: () => void) {
+export function subscribe({ preview, buffers, resources }: GovernorOptions, notify: (cause: Wake) => void) {
   let active = true
-  let queued = false
-  function released(lease: object) {
-    if (queued || cancelled.has(lease)) return
-    queued = true
+  let queued: Wake | undefined
+  let stopLedger: (() => void) | undefined
+  function released(cause: Wake, lease?: object) {
+    if (lease && cancelled.has(lease)) return
+    // A ledger drop also restores offers. A session can return its buffer first.
+    if (queued) {
+      if (cause === 'ledger' || queued === 'buffers') queued = cause
+      return
+    }
+    queued = cause
     // The worker forbids reentry during release. Coalesce a decoder and its buffer.
     queueMicrotask(() => {
-      queued = false
-      if (active) notify()
+      const cause = queued
+      queued = undefined
+      if (active && cause) notify(cause)
     })
   }
-  const stopPreview = preview.onRelease(released)
-  const stopBuffers = buffers.onRelease(released)
-  return () => { active = false; stopPreview(); stopBuffers() }
+  const stopPreview = preview.onRelease(lease => released('preview', lease))
+  const stopBuffers = buffers.onRelease(lease => released('buffers', lease))
+  function ledger(enabled: boolean) {
+    stopLedger?.()
+    stopLedger = enabled ? resources.onRelease(() => released('ledger')) : undefined
+    if (!enabled && queued === 'ledger') queued = undefined
+  }
+  return {
+    ledger,
+    rebaseLedger() { if (stopLedger) ledger(true) },
+    stop() { active = false; stopPreview(); stopBuffers(); ledger(false) },
+  }
 }
 
 export class Reservation implements Lease {
@@ -73,7 +101,8 @@ export function transaction<T extends Lease[] | Grant>(
 
 export function resourceFailure({ resources }: GovernorOptions, mib: number, error: unknown): Denial {
   const denial = limit('resource', 'MiB', Math.ceil(mib), resources.snapshot().reserved_mib, resources.limitMiB())
-  return { ...denial, detail: `${denial.detail} (${String(error)})` }
+  denial.detail += ` (${String(error)})`
+  return denial
 }
 
 export function memoryBytes(options: GovernorOptions, loan: Reservation, bytes: bigint) {

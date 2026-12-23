@@ -1,9 +1,12 @@
+import type { ResourceStatus } from '../../../shared/resource-policy'
 import type { GpuBufferBudget } from '../../gpuBufferBudget'
 import type { PreviewGpuBudgetController } from '../../previewGpuBudget'
 import type { Body } from '../wire'
 import type { Denial, Governor, Grant, Lease, Outputs } from '../worker'
 import { decoderLoans } from './decoders'
-import { gpu, limit, memoryBytes, subscribe, transaction } from './reservations'
+import { gpu, limit, memoryBytes, subscribe, transaction, type Wake } from './reservations'
+
+export { denialAmounts, type Amounts, type Wake } from './reservations'
 
 type Quote = Body<'Planned'>
 
@@ -26,7 +29,8 @@ export interface GovernorOptions {
   /** Supply reserveResources, resourceSnapshot and the current work_mib. */
   resources: {
     reserve(threads: number, memoryMiB: number): () => void
-    snapshot(): { reserved_mib: number }
+    snapshot(): Pick<ResourceStatus, 'reserved_mib' | 'holders'>
+    onRelease(notify: () => void): () => void
     limitMiB(): number
   }
   /** Match the worker launch. Capacity questions omit the transport. */
@@ -46,8 +50,8 @@ export interface GovernorOptions {
 
 export interface DesktopGovernor extends Governor {
   /** Subscribe before attempting admission. Recheck on a coalesced microtask
-   * after a preview session or shared buffer returns. Returns unsubscribe. */
-  onRelease(notify: () => void): () => void
+   * after a release. Enable ledger notifications only for a denied view. */
+  onRelease(notify: (cause: Wake) => void): ReturnType<typeof subscribe>
 }
 
 export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor {

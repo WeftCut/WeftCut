@@ -29,6 +29,7 @@ Pass one `GovernorOptions` object.
   `resources.limitMiB: () => resourceAllocation().work_mib` from the
   [resource policy](../../../shared/resource-policy.ts). The ledger makes
   the admission decision. The snapshot and limit explain a refusal.
+  Supply `resources.onRelease` for decreases in reserved MiB.
 - Set `transport` to the launch transport, `planes` or `shared-d3d11`.
   A quote for another transport is refused. Capacity omits this field.
 - Supply an `outputs` provider matching the launch mode and transport.
@@ -106,9 +107,9 @@ and input bytes. Invalid dimensions are shown as width and height.
 Ledger failures include the error. A transport mismatch names both
 transports. Provider denials preserve the provider's detail.
 
-Subscribe with `const stop = governor.onRelease(recheck)` **before** trying
+Subscribe with `const watch = governor.onRelease(recheck)` **before** trying
 admission. Check availability immediately and recheck on notification.
-A wake means capacity may have changed. It reserves nothing. Call `stop()`
+A wake means capacity may have changed. It reserves nothing. Call `watch.stop()`
 when done to cancel future notifications, including one already queued.
 
 A returned preview session or shared GPU buffer wakes subscribers. This
@@ -116,4 +117,10 @@ includes Motif buffers and the final reference to a retired texture.
 Releases before delivery coalesce into one microtask per subscription so
 the callback runs outside worker cleanup. Duplicate returns, governor
 rollback and settings changes alone do not wake subscribers.
-A release that touches only the native resource ledger wakes nobody.
+The callback receives `preview`, `buffers` or `ledger`. Use
+`watch.ledger(true)` after a resource denial has unwound and
+`watch.ledger(false)` when the wait ends. The ledger has no session
+identity. A late return of the same attempt's storage resets its baseline.
+
+`denialAmounts` retrieves the numeric request, usage and limit from a
+governor denial in main. The worker still receives only reason and detail.

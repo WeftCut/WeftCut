@@ -105,7 +105,7 @@ the worker's choice even if a decoder never opens.
 
 **Settle evidence.** On timeout the benchmark reads the playback history
 and the current inspection budgets once. `settle.events` keeps timed stages,
-denials, refusals, invalid plans, failures, terminal events, yields and
+denials, refusals, invalid plans, failures, terminal events, yields, wakes, skipped offers and
 park/resume edges in journal order, starting just before fixture import.
 The playback journal retains the last 512 lifecycle events. If older events
 fell out, the counts cover only the retained history. `settle.attempts`
@@ -122,6 +122,10 @@ denial to the ending worker, view, revision, session and category.
 
 `settle.budgets` holds `preview`, `buffers`, `reservedMiB` and `holders` at
 timeout. Capacity denials and yields each carry their own earlier snapshot.
+A `wake` row records the cause (`preview`, `buffers` or `ledger`) and
+budgets just before a release starts a retry. An `offerSkipped` row gives
+the denial reason, whether a prior yield blocked the offer, the editor's
+share and the request, usage and limit when the governor supplied them.
 `settle.screen` is the last page observation, including owner, reason and
 counters. The journal exposes park/resume events but no separate current
 availability value, so `settle.availability` is null when unavailable.

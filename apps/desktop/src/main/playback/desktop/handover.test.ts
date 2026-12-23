@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { createHandover } from './handover'
 import { viewer } from './policy'
 
+const credit = () => ({ sessionId: 'slot', codedPixelArea: 1, bufferLease: { kind: 'preview' as const, bytes: 4 } })
 const scope = { view: '1', revision: '2' }
 const denial = { kind: 'clear', reason: 'denied', makeRoom: { ...scope, firstMs: viewer.page.limits.firstMs } } as const
 
@@ -9,7 +10,7 @@ test('a picture cannot cancel a clear waiting for credits', async () => {
   const send = vi.fn()
   const handover = createHandover(send)
   const worker = handover.worker(1n)
-  const loan = {}
+  const loan = credit()
   worker.acquired(loan)
   handover.clear(denial)
   handover.picture()
@@ -36,7 +37,7 @@ test.each([0, 1])('settling worker %i leaves the other credits outstanding and c
   const send = vi.fn()
   const handover = createHandover(send)
   const workers = [handover.worker(1n), handover.worker(2n)]
-  const loans = [{}, {}]
+  const loans = [credit(), credit()]
   workers.forEach((worker, i) => worker.acquired(loans[i]))
   handover.clear(denial)
   workers[first].settled()

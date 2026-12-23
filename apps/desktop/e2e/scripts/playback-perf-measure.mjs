@@ -382,7 +382,7 @@ export function engineUnavailable(events, screen) {
 export function settleFailure(journal, inspection, screen, fromMs) {
   const { preview, buffers, reservedMiB, holders, availability } = inspection;
   const events = journal.events.slice(-512).filter((e) => e.atMs >= fromMs &&
-    (terminal(e) || ["staged", "yielded", "capacityDenied", "resumed"].includes(e.kind)));
+    (terminal(e) || ["staged", "yielded", "capacityDenied", "wake", "offerSkipped", "resumed"].includes(e.kind)));
   // Each Stage is an attempt. Retries can share a revision and one refusal
   // can produce both a worker event and a document denial.
   const attempts = events.filter((e) => e.kind === "staged").length;

@@ -57,7 +57,6 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
   const ticks = { exact: 0, late: 0, hold: 0, none: 0 }
   const giveBacks: Screen['giveBacks'] = {}
   const yieldGiveBacks: Screen['yieldGiveBacks'] = {}
-  let attempted = false
   let unavailable = false
   let retiring = false
   let reports = 0
@@ -74,7 +73,6 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
     if (message.kind === 'clear') tick = null
     const changed = progress.control(message)
     if (message.kind === 'clear' || (changed && !unavailable)) retiring = false
-    if (changed) attempted = false
     panel?.control(changed)
   }
 
@@ -158,13 +156,11 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
     }
 
     function makeRoom({ view, revision }: ViewRevision) {
-      attempted = true
       const scope = { view, revision }
       const start = performance.now()
       try {
         snapshotMs = surface.freeze()
         reason = null
-        // Consume this clear. A second clear, even for the same revision, ends the yield.
         state = undefined
         progress.reset()
         // Clear removes the selection queue, so there may be no ticks until the retry serves.
@@ -175,6 +171,8 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
         console.info(`[native-video] yielded view=${scope.view} revision=${scope.revision} snapshotMs=${snapshotMs}`)
         report?.(scope)
       } catch (error) {
+        // A refresh must not retry a failed snapshot without another offer.
+        state = { kind: 'clear', reason: 'denied' }
         console.error('[native-video] yield failed', error)
         giveBack('draw', false)
       }
@@ -205,7 +203,7 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
         return false
       }
       if (condition || clear) {
-        if (!condition && clear?.makeRoom && report && reason !== null && !progress.blocked() && !playing() && !attempted) {
+        if (!condition && clear?.makeRoom && report && reason !== null && !progress.blocked() && !playing()) {
           makeRoom(clear.makeRoom)
           return false
         }

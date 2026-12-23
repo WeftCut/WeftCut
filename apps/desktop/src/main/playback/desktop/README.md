@@ -50,7 +50,10 @@ The attachment handles a finished producer and project refusals.
 can retry on another owner's release, including a retiring predecessor's.
 The governor coalesces releases, so the host filters the current session's
 loans first. A return between a denial decision and the worker's reply
-waits until the attachment receives the outcome.
+waits until the attachment receives the outcome. A resource denial also
+starts sampling the ledger after rollback. A decrease retries the same
+revision. Preparation, parking and detach stop the watch. A fresh denial
+sets a new baseline.
 
 ## Viewer ownership
 
@@ -103,8 +106,10 @@ loss reset availability after detach.
 
 The [gate](handover.ts) tracks decoder loans across launches, including
 a project retiring during a parked replacement. A new view resets yield
-suppression. A resumed revision in the same view keeps it. A newer
-preparation cancels a queued clear. The E2E journal samples `parked`
+suppression. A resumed revision in the same view keeps it. The gate
+offers a yield only if subtracting the editor's share would admit the
+denied request. See [Making room for the first picture](../../../../native/video/README.md#making-room-for-the-first-picture).
+A newer preparation cancels a queued clear. The E2E journal samples `parked`
 when the gate releases the clear and `resumed` just before preparation.
 The main log records the park request even if its clear is superseded.
 

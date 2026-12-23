@@ -16,19 +16,35 @@ export function setup(overrides: Partial<GovernorOptions> = {}) {
   const buffers = createGpuBufferBudget(() => limits.bytes)
   const preview = createPreviewGpuBudget(() => ({ ...settings }), buffers)
   let held = 0
+  let jobs = 0
+  const listeners = new Set<() => void>()
+  function background(mib: number) {
+    const previous = jobs
+    jobs = mib
+    if (jobs < previous) for (const notify of listeners) notify()
+  }
   vi.spyOn(resources, 'reserveResources').mockImplementation((threads, amount) => {
     const mib = Math.ceil(amount)
-    if (threads || held + mib > limits.memory) throw Error('ledger full')
+    if (threads || held + jobs + mib > limits.memory) throw Error('ledger full')
     held += mib
     return () => { held -= mib }
   })
   const snapshot = () => ({ preview: preview.snapshot(), buffers: buffers.snapshot(), held })
   const options: GovernorOptions = {
     buffers, preview, policy: () => ({ ...policy }), transport: 'planes', outputs: inspectionOutputs,
-    resources: { reserve: resources.reserveResources, snapshot: () => ({ reserved_mib: held }), limitMiB: () => limits.memory },
+    resources: {
+      reserve: resources.reserveResources, limitMiB: () => limits.memory,
+      snapshot: () => ({ reserved_mib: held + jobs, holders: [
+        { kind: 'editor', mib: held, threads: 0 }, { kind: 'proxy', mib: jobs, threads: 1 },
+      ] }),
+      onRelease(notify) {
+        listeners.add(notify)
+        return () => { listeners.delete(notify) }
+      },
+    },
     ...overrides,
   }
-  return { governor: createDesktopGovernor(options), options, settings, limits, policy, buffers, preview, snapshot }
+  return { governor: createDesktopGovernor(options), background, listeners, options, settings, limits, policy, buffers, preview, snapshot }
 }
 
 export function accepted<T extends Grant | Lease[]>(decision: T | Denial): T {
