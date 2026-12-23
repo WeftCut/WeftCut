@@ -1,10 +1,12 @@
-// Rasterize the canonical brand SVG into the packaging master PNG.
+// Rasterize the icon SVGs into the packaging master PNGs.
 //
-// The single source of truth is the vector at
-// `src/renderer/public/icons/icon.svg` (also the app favicon). electron-builder
-// can't ingest an SVG, so it needs one raster master — from `build/icon.png`
-// (1024x1024) it derives the Windows .ico, the macOS .icns, and the Linux png
-// set. Re-run this after any palette tweak to the SVG:
+// electron-builder can't ingest an SVG, so each platform icon needs a 1024x1024
+// raster master:
+// - `build/icon.png` from the brand vector `src/renderer/public/icons/icon.svg`
+//   (also the app favicon); the Windows .ico and the Linux png set derive from it.
+// - `build/icon-mac.png` from `build/icon-mac.svg`, the macOS .icns master
+//   (that SVG says why macOS has its own).
+// Re-run this after changing either SVG:
 //
 //   npm run gen:icons --workspace apps/desktop
 //
@@ -19,16 +21,26 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const svgPath = join(here, '..', 'src', 'renderer', 'public', 'icons', 'icon.svg')
-const outPath = join(here, '..', 'build', 'icon.png')
+const desktop = join(here, '..')
+const ICONS = [
+  { svg: join(desktop, 'src', 'renderer', 'public', 'icons', 'icon.svg'), out: join(desktop, 'build', 'icon.png') },
+  { svg: join(desktop, 'build', 'icon-mac.svg'), out: join(desktop, 'build', 'icon-mac.png') },
+]
 const SIZE = 1024
-
-const svg = readFileSync(svgPath, 'utf8')
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: SIZE, height: SIZE })
   await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<meta charset="utf-8">'))
+  for (const { svg: svgPath, out: outPath } of ICONS) {
+    await rasterize(win, readFileSync(svgPath, 'utf8'), outPath)
+  }
+  app.quit()
+}).catch((err) => {
+  console.error('gen-icons failed:', err)
+  app.exit(1)
+})
 
+async function rasterize(win, svg, outPath) {
   // Force the SVG's intrinsic size to the target so Chromium rasterizes the
   // vector AT full resolution (drawImage on an under-sized intrinsic would
   // upscale a small bitmap and blur). The viewBox keeps the geometry correct.
@@ -51,8 +63,4 @@ app.whenReady().then(async () => {
   const bytes = Buffer.from(b64, 'base64')
   writeFileSync(outPath, bytes)
   console.log(`gen-icons: wrote ${outPath} (${SIZE}x${SIZE}, ${bytes.length} bytes)`)
-  app.quit()
-}).catch((err) => {
-  console.error('gen-icons failed:', err)
-  app.exit(1)
-})
+}

@@ -99,7 +99,10 @@ Output lands in `apps/desktop/release/`: NSIS on Windows, AppImage + deb on
 Linux, dmg on macOS. Release flow: [releases.md](releases.md).
 
 The brand icon is `apps/desktop/src/renderer/public/icons/icon.svg` (also the
-favicon and start-screen mark). electron-builder needs a raster, so
-`apps/desktop/build/icon.png` (1024x1024) is committed, generated with
-`npm run gen:icons --workspace apps/desktop` (rasterized by Electron's own
-canvas). Re-run and commit after changing the SVG.
+favicon and start-screen mark). macOS has its own icon,
+`apps/desktop/build/icon-mac.svg`, drawn to fill the macOS 26 icon tile.
+electron-builder needs rasters, so `apps/desktop/build/icon.png` (Windows,
+Linux) and `apps/desktop/build/icon-mac.png` (macOS), both 1024x1024, are
+committed, generated with `npm run gen:icons --workspace apps/desktop`
+(rasterized by Electron's own canvas). Re-run and commit after changing either
+SVG.
