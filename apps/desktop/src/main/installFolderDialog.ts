@@ -12,6 +12,7 @@ export function refuseInstallFolder(window: BrowserWindow | null): boolean {
   const zh = app.getLocale().toLowerCase().startsWith('zh')
   const options: Electron.MessageBoxSyncOptions = {
     type: 'warning',
+    noLink: true,
     buttons: zh ? ['重新选择', '取消'] : ['Choose another folder', 'Cancel'],
     defaultId: 0,
     cancelId: 1,
