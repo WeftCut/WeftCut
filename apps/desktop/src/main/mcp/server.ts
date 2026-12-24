@@ -708,7 +708,7 @@ async function dispatchTool(
     // Two-slice compute (compare_frames) resolves BOTH nested { a, b } clip
     // slices. Kept separate from the single-slice call below, which reads a
     // top-level `layer_id`.
-    if (name === 'analyze_audio') {
+    if (name === 'analyze_audio' || name === 'analyze_rhythm') {
       const refused = await refuseBadArgs(backend, name, args)
       if (refused) return refused
       // Source analysis deliberately reaches the imported media outside any

@@ -8,3 +8,5 @@ pub mod fx;
 pub mod mix;
 
 pub mod retime;
+#[cfg(feature = "jobs")]
+pub(crate) mod rhythm;

@@ -22,6 +22,8 @@ mod catalog;
 mod clip_audio;
 mod prompts;
 mod resources;
+#[cfg(feature = "jobs")]
+mod rhythm_analysis;
 mod tools;
 mod wire;
 

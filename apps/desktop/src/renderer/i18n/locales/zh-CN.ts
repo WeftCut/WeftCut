@@ -1415,6 +1415,7 @@ const zhCN: Resources = {
     "delete_tacks": "移除批注",
     "analyze_clip": "分析片段",
     "analyze_audio": "分析源音频",
+    "analyze_rhythm": "分析音乐节奏",
     "describe_clip": "描述片段内容",
     "transcribe_clip": "转写片段",
     "extract_clip_audio": "提取片段音频",

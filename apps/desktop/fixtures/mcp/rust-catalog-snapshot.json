@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "analyze_audio",
-      "description": "Analyze original source audio from cached waveform peaks; local, read-only, no model. Returns bounded peak/RMS waveform bins, onset candidates and signed energy changes (dB), all in source µs (`src_*`), plus resolution and event counts. Choose music edit/alignment points, including outside a clip's trim. These are amplitude measurements, not beats, bars or melody recognition. At most 60 s per call; max_points affects only the summary. Peaks are cache-limited, not true-peak or LUFS. To land `src_us` at timeline T on a layer: `src_in_us = src_us - (T - t_start_us) * rate` (`rate` from project://tracks, 1 when absent).",
+      "description": "Analyze original source audio from cached waveform peaks; local, read-only, no model. Returns bounded peak/RMS waveform bins, onset candidates and signed energy changes (dB), all in source µs (`src_*`), plus resolution and event counts. Choose music edit/alignment points, including outside a clip's trim. These are amplitude measurements, not melody; for tempo, beats and bars use `analyze_rhythm`. At most 60 s per call; max_points affects only the summary. Peaks are cache-limited, not true-peak or LUFS. To land `src_us` at timeline T on a layer: `src_in_us = src_us - (T - t_start_us) * rate` (`rate` from project://tracks, 1 when absent).",
       "inputSchema": {
         "properties": {
           "max_points": {
@@ -25,6 +25,48 @@
           "src_start_us": {
             "description": "Source-absolute start in microseconds, inclusive. Default 0.",
             "type": "integer"
+          }
+        },
+        "required": [
+          "media_id"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "analyze_rhythm",
+      "description": "Tempo, beat grid, bar lines and seamless-join candidates of a media item's original audio, for cutting music on bar lines; local DSP, read-only, no model. Whole item by default, at most 20 min per call. Returns `{ rhythm: steady|drifting|free|silent, confidence, notes, tempo: { bpm, period_us, levels }, src_beats_us, meter: { beats_per_bar, downbeat_confidence, candidates }, bars: [{ index, src_us, confidence, rms_dbfs }], joins: [{ from_bar, to_bar, src_out_us, src_in_us, similarity }] }`, source µs. A join cuts from `src_out_us` to `src_in_us`; it ranks harmonic continuity, not taste. Not melody, key or sections. Audition every cut; when free, drifting or low confidence, ask the user.",
+      "inputSchema": {
+        "properties": {
+          "beats_per_bar": {
+            "description": "Returned beats per bar, 2..32. Default: estimated.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_joins": {
+            "description": "Most joins returned, 0..100 (default 20).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media_id": {
+            "description": "Imported Audio or Video media id.",
+            "type": "string"
+          },
+          "src_end_us": {
+            "description": "Source end, exclusive. Default media end.",
+            "type": "integer"
+          },
+          "src_start_us": {
+            "description": "Source start, inclusive. Default 0.",
+            "type": "integer"
+          },
+          "tempo_hint_bpm": {
+            "description": "30..400 BPM: track the metrical level nearest it.",
+            "type": "number"
           }
         },
         "required": [

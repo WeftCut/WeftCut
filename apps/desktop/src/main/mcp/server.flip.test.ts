@@ -41,17 +41,17 @@ function fakeBackend(mcpCallTool: (n: string, a: string) => Promise<string>) {
 }
 
 describe('handleCallTool flip routing', () => {
-  it('analyzes the actor-owned media without a timeline layer or caller-supplied slice', async () => {
+  it.each(['analyze_audio', 'analyze_rhythm'])('%s analyzes the actor-owned media without a timeline layer or caller-supplied slice', async (tool) => {
     const ts = tsHostStub()
     ts.actor.dispatch('add_media', { id: MID, kind: 'Audio', duration_us: 90_000_000 })
     const before = ts.actor.snapshot()
     const spy = vi.fn(async (_name: string, _args: string) => '{"ok":true,"result":{"content":[]}}')
     // A caller-supplied slice is not an argument: refused, never trusted.
-    const forged = await handleCallTool(fakeBackend(spy), () => ts, 'analyze_audio',
+    const forged = await handleCallTool(fakeBackend(spy), () => ts, tool,
       { media_id: MID, src_start_us: 20_000_000, src_end_us: 25_000_000, media: { id: 'untrusted' } }) as { isError?: boolean }
     expect(forged.isError).toBe(true)
     expect(spy).not.toHaveBeenCalled()
-    await handleCallTool(fakeBackend(spy), () => ts, 'analyze_audio',
+    await handleCallTool(fakeBackend(spy), () => ts, tool,
       { media_id: MID, src_start_us: 20_000_000, src_end_us: 25_000_000 })
     expect(spy).toHaveBeenCalledTimes(1)
     expect(JSON.parse(spy.mock.calls[0][1])).toMatchObject({ media_id: MID,

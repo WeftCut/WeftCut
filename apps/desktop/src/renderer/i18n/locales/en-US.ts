@@ -1609,6 +1609,7 @@ const enUS = {
     "delete_tacks": "Remove tacks",
     "analyze_clip": "Analyze clip",
     "analyze_audio": "Analyze source audio",
+    "analyze_rhythm": "Analyze music rhythm",
     "describe_clip": "Describe clip content",
     "transcribe_clip": "Transcribe clip",
     "extract_clip_audio": "Extract clip audio",
