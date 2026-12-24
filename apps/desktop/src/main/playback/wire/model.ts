@@ -1,4 +1,4 @@
-// Protocol 2.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 3.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
@@ -32,7 +32,7 @@ const choice = <const S extends string[]>(...units: S) => variants({}, ...units)
 
 const mode = choice('viewer', 'inspection')
 const format = choice('rgba8', 'working')
-const delivery = choice('bytes', 'shared-d3d11')
+const delivery = choice('bytes', 'shared-d3d11', 'shared-iosurface')
 const denial = choice('sessions', 'area', 'bytes', 'resource', 'threads', 'refused')
 const origin = choice('resolver', 'admission', 'worker', 'decoder', 'renderer', 'output',
   'transport', 'main', 'preload', 'page', 'displayDevice', 'benchmark')
@@ -63,6 +63,7 @@ const viewer = {
 } as const
 const outputs = { tag: 'kind', variants: {
   bytes: { ...viewer, alpha: choice('straight'), count: 'u16', bytesPerOutput: 'U' },
+  'shared-iosurface': { ...viewer, alpha: choice('premultiplied') },
   'shared-d3d11': { ...viewer, alpha: choice('premultiplied'), adapterLuid: 'string', ownerPid: 'u32', handles: list('U') },
   inspection: { outputSet: 'U', count: 'u16' },
 } } as const

@@ -95,6 +95,8 @@ pub(super) struct Binding {
     pub count: u16,
     #[cfg(windows)]
     pub handles: Vec<std::os::windows::io::OwnedHandle>,
+    #[cfg(target_os = "macos")]
+    pub handles: Vec<weftcut_iosurface::Right>,
     bytes: u64,
 }
 
@@ -116,7 +118,7 @@ pub(super) fn permission(
     // before it can replace the serving scene. Reply::deny means policy denial.
     let binding = match g.binding_count(p, ack) {
         Some(count) => Binding {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             handles: Vec::new(),
             count,
             bytes: p
@@ -128,7 +130,7 @@ pub(super) fn permission(
         None => Binding {
             count: 0,
             bytes: 0,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             handles: Vec::new(),
         },
     };

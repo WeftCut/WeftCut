@@ -25,7 +25,7 @@ test('obsolete transport fields and the old protocol major are rejected in both 
     const old = 'delivery' in fields ? 'transport' : 'transports'
     reject(row, JSON.stringify({ ...fields, [old]: 'planes' }), old)
     const obsolete = Buffer.from(row.frame)
-    obsolete.writeUInt16LE(1, 4)
+    obsolete.writeUInt16LE(2, 4)
     expect(() => decode(row.from, obsolete, limits)).toThrowError(expect.objectContaining({ violation: 'version' }))
   }
 })
@@ -112,7 +112,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":2', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":3', '"major":' + raw), 'major')
   }
 })
 

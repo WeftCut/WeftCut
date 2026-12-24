@@ -542,6 +542,7 @@ fn shutdown_allows_cleanup_and_terminates_at_bye() {
 fn shared_handles_and_inspection_are_bound_to_their_modes() {
     for (mode, delivery) in [
         (Mode::Viewer, Delivery::SharedD3d11),
+        (Mode::Viewer, Delivery::SharedIosurface),
         (Mode::Inspection, Delivery::Bytes),
         (Mode::Inspection, Delivery::SharedD3d11),
     ] {
@@ -573,6 +574,14 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
             ..ready()
         };
         let outputs = match mode {
+            Mode::Viewer if delivery == Delivery::SharedIosurface => Outputs::SharedIosurface {
+                output_set: U(6),
+                width: 2,
+                height: 1,
+                format: Rgba::Rgba8,
+                alpha: Premultiplied::Premultiplied,
+                reservation_ids: vec![U(8)],
+            },
             Mode::Viewer => Outputs::SharedD3d11 {
                 output_set: U(6),
                 width: 2,
@@ -599,6 +608,9 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
                 handles.clear();
                 reservation_ids.clear();
             }
+            Outputs::SharedIosurface {
+                reservation_ids, ..
+            } => reservation_ids[0] = U(0),
             Outputs::Inspection { count, .. } => *count = 0,
             _ => unreachable!(),
         }
@@ -617,9 +629,24 @@ fn shared_handles_and_inspection_are_bound_to_their_modes() {
         deliver(&mut c, Grant { outputs, ..grant() });
         deliver(&mut c, r);
         let mut p = picture();
-        p.delivery = Delivery::SharedD3d11;
+        p.delivery = delivery;
         if mode == Mode::Viewer {
             assert_eq!(c.admitted(), Some(0));
+            let other = if delivery == Delivery::SharedD3d11 {
+                Delivery::SharedIosurface
+            } else {
+                Delivery::SharedD3d11
+            };
+            assert_eq!(
+                accept(
+                    &mut c.clone(),
+                    Picture {
+                        delivery: other,
+                        ..p.clone()
+                    }
+                ),
+                Outcome::Fault(Violation::Delivery)
+            );
             deliver(&mut c, p);
             deliver(&mut c, release());
         } else {
@@ -1415,4 +1442,41 @@ fn shared_ready_requires_the_quoted_adapter_and_distinct_handles() {
             Outcome::Fault(Violation::Binding)
         );
     }
+}
+
+#[test]
+fn an_iosurface_grant_binds_exactly_one_nonempty_set_at_the_quoted_extent() {
+    let delivery = Delivery::SharedIosurface;
+    let hello = Hello {
+        deliveries: vec![delivery],
+        ..offer()
+    };
+    let ack = negotiate(&hello, &hello).unwrap();
+    let p = Planned {
+        delivery,
+        adapter_luid: None,
+        ..planned()
+    };
+    let quote = p.binding_quote();
+    let binding = |set, width, height, reservation_ids| {
+        Grant {
+            outputs: Outputs::SharedIosurface {
+                output_set: U(set),
+                width,
+                height,
+                format: Rgba::Rgba8,
+                alpha: Premultiplied::Premultiplied,
+                reservation_ids,
+            },
+            ..grant()
+        }
+        .binding_count(&quote, &ack)
+    };
+    let (w, h) = (p.width, p.height);
+    assert_eq!(binding(1, w, h, vec![U(1), U(2)]), Some(2));
+    assert_eq!(binding(1, w, h, vec![]), None);
+    assert_eq!(binding(1, w, h, vec![U(1), U(1)]), None);
+    assert_eq!(binding(0, w, h, vec![U(1)]), None);
+    assert_eq!(binding(1, w + 1, h, vec![U(1)]), None);
+    assert_eq!(binding(1, w, h + 1, vec![U(1)]), None);
 }

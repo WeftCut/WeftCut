@@ -32,12 +32,12 @@ npm run bench:playback                             # from e2e/
 ```
 
 For a first cell, generate just H.264 at 1080p and run one track from
-`apps/desktop/e2e`. Windows can compare both deliveries in one sweep.
+`apps/desktop/e2e`. Windows and macOS can compare both deliveries in one sweep.
 
 ```sh
 npm run bench:decode:fixtures -- --only h264-1080
 npm run bench:playback -- --resolution 1080 --tracks 1 --route engine --tag first
-# Windows
+# Windows and macOS
 npm run bench:playback -- --resolution 1080 --tracks 1 --route engine,engine-copy --tag both
 ```
 
@@ -91,10 +91,13 @@ a requested count invalidates the cell.
 Run a separate software engine cell with `WEFTCUT_FORCE_HW_LANE=software`
 and its own tag. Unset that variable for automatic hardware resolution.
 If a forced lane differs from any planned lane the cell is unavailable.
-Compare rows by delivery and planned lanes. On Windows, use `--route engine`
+Compare rows by delivery and planned lanes. On Windows and macOS, use `--route engine`
 with `WEFTCUT_FORCE_HW_LANE=software` and compare with `--route engine-copy`
 to measure shared textures against bytes with the same software lanes.
-The copy route always forces software.
+The copy route always forces software. For macOS `engine` cells install
+the [IOSurface addon](../apps/desktop/native/iosurface/README.md). A viewer
+that falls back to bytes still plays, but its cell is `unavailable`.
+The proof keeps the observed delivery and the error names the requested one.
 
 ## What a cell is
 
@@ -109,7 +112,7 @@ codec-confounded:
 | ffmpeg hardware | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=<lane>` | `sourceKind` `native-gpu` and `hwLane` is the lane |
 | ffmpeg software | `ffmpeg` | `WEFTCUT_FORCE_HW_LANE=software` | `sourceKind` `sw` |
 | WebCodecs | `webcodecs` | — | `sourceKind` `webcodecs` |
-| engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows, `copy` elsewhere | submitted picture, serving plan and ownership checks below |
+| engine | `auto` | `WEFTCUT_NATIVE_VIDEO=viewer` on Windows and macOS, `copy` on Linux | submitted picture, serving plan and ownership checks below |
 | engine-copy | `auto` | `WEFTCUT_NATIVE_VIDEO=copy` and `WEFTCUT_FORCE_HW_LANE=software` | byte delivery and every lane `sw` |
 
 The hardware lane is `d3d11va` on Windows, `videotoolbox` on macOS, and on
@@ -121,7 +124,7 @@ current, submitted picture and a serving plan covering every placed layer.
 Failure to settle is `unavailable`. The sweep shows the last attempt's
 reason and denial detail, or the observed screen when the attempt has
 no terminal event. `routeProof` records the worker, scope, `delivery`
-(`shared-d3d11` or `bytes`), and each planned clip's layer, index and lane
+(`shared-d3d11`, `shared-iosurface` or `bytes`), and each planned clip's layer, index and lane
 (`sw`, `d3d11va`, `videotoolbox`, `nvdec` or `vaapi`). A plan describes
 the worker's choice even if a decoder never opens.
 

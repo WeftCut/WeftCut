@@ -1,8 +1,8 @@
 import { pictureNow, type PictureIdentity, type ViewerMessage, type ViewerRelease } from '../../../shared/nativeViewer'
 import type { SlotTexture } from '../../frameCarrier/sharedTextureImport'
 import type { Scope } from '../wire'
-import type { Event, Launch } from '../worker'
-import { outputProvider, type Device, type Generation } from './outputs'
+import type { Event } from '../worker'
+import { outputProvider, type Device, type Generation, type OutputRoute } from './outputs'
 import { viewer } from './policy'
 import type { playbackLog } from './log'
 
@@ -60,8 +60,8 @@ export function createViewer(page: ViewerPage, log: ReturnType<typeof playbackLo
     for (const loan of imports) if (loan.set === set && loan.lost) loan.finish()
   }
 
-  function launch(delivery: Launch['delivery']) {
-    const { provider, sessions } = outputProvider(delivery, page, live)
+  function launch(route: OutputRoute) {
+    const { provider, sessions } = outputProvider(route, page, live)
     return {
       provider,
       event(event: Event) {

@@ -61,6 +61,8 @@ impl Arguments {
         };
         let delivery = match self.take("--delivery")?.as_str() {
             "bytes" => Delivery::Bytes,
+            #[cfg(target_os = "macos")]
+            "shared-iosurface" => Delivery::SharedIosurface,
             "shared-d3d11" => Delivery::SharedD3d11,
             _ => return Err("invalid --delivery".into()),
         };
@@ -107,15 +109,25 @@ impl Arguments {
             self.number("--seek-history-weight")?,
         )
         .ok_or("inverted seek bounds")?;
+        #[cfg(target_os = "macos")]
+        let parent = if delivery == Delivery::SharedIosurface {
+            Some(Arc::new(weftcut_iosurface::Parent::connect(
+                &self.take("--rendezvous")?,
+            )?))
+        } else {
+            None
+        };
         if let Some(name) = self.0.keys().next() {
             return Err(format!("unknown launch argument {name}"));
         }
         Ok((
             Launch {
                 worker,
+                #[cfg(target_os = "macos")]
+                parent,
                 #[cfg(windows)]
                 owner: match delivery {
-                    Delivery::Bytes => None,
+                    Delivery::Bytes | Delivery::SharedIosurface => None,
                     Delivery::SharedD3d11 => Some(
                         weftcut_d3d::HandleOwner::parent()
                             .map_err(|e| format!("cannot pin shared texture parent: {e}"))?,

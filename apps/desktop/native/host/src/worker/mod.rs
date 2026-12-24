@@ -79,6 +79,9 @@ pub struct Launch {
     /// in the worker binary or the current process for an embedded consumer.
     #[cfg(windows)]
     pub owner: Option<weftcut_d3d::HandleOwner>,
+    /// Return channel introduced to the launch parent before HelloAck.
+    #[cfg(target_os = "macos")]
+    pub parent: Option<Arc<weftcut_iosurface::Parent>>,
     /// Bootstrap ceilings and the worker's negotiation offer.
     pub limits: w::Limits,
     /// Include in-flight records, overlapping grants and automatic receipts.
@@ -96,8 +99,8 @@ impl Launch {
     /// The application's conversation must use this same worker offer.
     pub fn offer(&self) -> w::Hello {
         w::Hello {
-            major: w::Version::V2.major,
-            minor: w::Version::V2.minor,
+            major: w::Version::CURRENT.major,
+            minor: w::Version::CURRENT.minor,
             mode: self.mode.clone(),
             deliveries: match self.delivery {
                 w::Delivery::Bytes => vec![w::Delivery::Bytes],
@@ -105,7 +108,13 @@ impl Launch {
                 w::Delivery::SharedD3d11 if self.owner.is_some() => {
                     vec![w::Delivery::SharedD3d11]
                 }
-                w::Delivery::SharedD3d11 => vec![],
+                #[cfg(target_os = "macos")]
+                w::Delivery::SharedIosurface
+                    if self.parent.is_some() && self.mode == w::Mode::Viewer =>
+                {
+                    vec![self.delivery]
+                }
+                _ => vec![],
             },
             features: vec![],
             limits: self.limits,

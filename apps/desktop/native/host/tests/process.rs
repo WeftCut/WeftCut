@@ -31,6 +31,7 @@ fn arguments(config: &worker::Launch) -> Vec<String> {
             "--delivery",
             match config.delivery {
                 Delivery::Bytes => "bytes",
+                Delivery::SharedIosurface => "shared-iosurface",
                 Delivery::SharedD3d11 => "shared-d3d11",
             }
             .into(),
@@ -360,4 +361,282 @@ fn parent_reads_d3d11va_from_its_own_pool_and_releases_the_child() {
     app.send(shutdown());
     assert_eq!(app.bye().fatal, None);
     child.exit(0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn announced_iosurfaces_match_consecutive_byte_pictures_at_publication() {
+    use objc2_io_surface::IOSurfaceLockOptions;
+    use weftcut_iosurface::{Inbox, Parent, Pool};
+
+    let name = format!("test.viewer.{}", std::process::id());
+    let inbox = Inbox::register(&name).unwrap();
+    // A valid introduction from a different process must leave the worker's
+    // return port available and its own inbox empty.
+    let impostor = Parent::connect(&name).unwrap();
+    let delivery = Delivery::SharedIosurface;
+    let mut config = launch(Mode::Viewer);
+    config.delivery = delivery;
+    config.limits.max_payload_bytes = U(0);
+    config.allowance.picture_bytes = 0;
+    let mut args = arguments(&config);
+    args.extend(["--rendezvous".into(), name]);
+    let mut worker = Process::spawn(&args);
+    let mut app = App::connect(
+        worker.child.stdout.take().unwrap(),
+        worker.child.stdin.take().unwrap(),
+        &config,
+    );
+    app.hello();
+    let peer = inbox.receive(worker.child.id(), 0).unwrap();
+
+    let mut scene = stage(1, 1);
+    let root = &mut scene.project.get_mut("compositions").unwrap()["timeline"];
+    root["fps"] = serde_json::json!({"num":25,"den":1});
+    let (reference, mut bytes) = Process::connect(&launch(Mode::Viewer));
+    bytes.hello();
+    let scope = bytes.ready(scene.clone());
+    app.send(Stage {
+        delivery,
+        require_hardware: true,
+        ..scene
+    });
+    let Message::Planned(p) = app.next(Kind::Planned).message else {
+        unreachable!()
+    };
+    assert_eq!(p.delivery, delivery);
+    assert!(p.adapter_luid.is_none() && p.require_hardware);
+    assert_eq!(p.slots[0].source_kind, SourceKind::Planes);
+    let tags = [31, 17, 9];
+    let pool = Pool::allocate(p.width, p.height, tags.len() as u16).unwrap();
+    pool.send(&peer, &tags).unwrap();
+    app.send(Grant {
+        outputs: Outputs::SharedIosurface {
+            output_set: U(91),
+            width: p.width,
+            height: p.height,
+            format: Rgba::Rgba8,
+            alpha: Premultiplied::Premultiplied,
+            reservation_ids: tags.map(U).to_vec(),
+        },
+        ..app.grant(&p)
+    });
+    let Message::Ready(ready) = app.next(Kind::Ready).message else {
+        unreachable!()
+    };
+    assert_eq!(ready.delivery, delivery);
+    assert_eq!(usize::from(ready.output_count), tags.len());
+    assert!(impostor.receive(tags[0]).is_err());
+    let mut previous = vec![vec![]; tags.len()];
+    for frame in 0..tags.len() * 3 {
+        let observation = Observe {
+            audible_us: I(frame as i64 * 40000),
+            ..observe(scope, frame as u64 + 1)
+        };
+        bytes.send(observation.clone());
+        let expected = bytes.next(Kind::Picture);
+        let Message::Picture(b) = expected.message else {
+            unreachable!()
+        };
+        app.send(Observe {
+            scope: p.scope,
+            ..observation
+        });
+        let r = app.next(Kind::Picture);
+        let Message::Picture(pic) = r.message else {
+            unreachable!()
+        };
+        let slot = usize::from(pic.publication.output);
+        let surface = pool.surface(slot);
+        let mut actual = Vec::with_capacity(expected.payload.len());
+        // SAFETY: The publication excludes writes until Release. Read only
+        // the packed portion of each row during the read-only lock.
+        unsafe {
+            let flags = IOSurfaceLockOptions::ReadOnly;
+            assert_eq!(surface.lock(flags, std::ptr::null_mut()), 0);
+            let base = surface.base_address().as_ptr().cast::<u8>();
+            for y in 0..surface.height() {
+                actual.extend_from_slice(std::slice::from_raw_parts(
+                    base.add(y * surface.bytes_per_row()),
+                    surface.width() * 4,
+                ));
+            }
+            assert_eq!(surface.unlock(flags, std::ptr::null_mut()), 0);
+        }
+        assert!(r.payload.is_empty());
+        assert_eq!(pic.delivery, delivery);
+        assert_eq!(slot, frame % tags.len());
+        assert_eq!(pic.publication.position_us, b.publication.position_us);
+        assert_eq!(actual.len(), expected.payload.len());
+        assert!(
+            actual != previous[slot],
+            "stale output {slot} on frame {frame}"
+        );
+        for (rgba, straight) in actual
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.payload.as_chunks::<4>().0)
+        {
+            let alpha = u32::from(straight[3]);
+            assert_eq!(rgba[3], straight[3]);
+            for c in 0..3 {
+                assert_eq!(
+                    u32::from(rgba[c]),
+                    (u32::from(straight[c]) * alpha + 127) / 255
+                );
+            }
+        }
+        previous[slot] = actual;
+        for (host, picture) in [(&app, pic), (&bytes, b)] {
+            let t = picture.publication;
+            host.send(Release {
+                scope: picture.scope,
+                epoch: t.epoch,
+                output_set: t.output_set,
+                output: t.output,
+                ticket: t.ticket,
+            });
+        }
+    }
+    for (mut host, child) in [(app, worker), (bytes, reference)] {
+        host.send(shutdown());
+        host.ended(1);
+        assert_eq!(host.bye().fatal, None);
+        child.exit(0);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn withdrawn_iosurface_answer_drains_before_the_replacement_grant() {
+    use weftcut_iosurface::{Inbox, Pool, MAX_OUTPUTS};
+    let name = format!("test.cross.{}", std::process::id());
+    let inbox = Inbox::register(&name).unwrap();
+    let delivery = Delivery::SharedIosurface;
+    let mut config = launch(Mode::Viewer);
+    config.delivery = delivery;
+    let mut args = arguments(&config);
+    args.extend(["--rendezvous".into(), name]);
+    let mut worker = Process::spawn(&args);
+    let mut input = worker.child.stdin.take().unwrap();
+    let mut output = worker.child.stdout.take().unwrap();
+    let limits = config.limits;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        while let Some(record) = Record::read(&mut output, &mut vec![], limits, None).unwrap() {
+            if tx.send(record).is_err() {
+                break;
+            }
+        }
+    });
+    // Serialize the first answer with its original acknowledgement so
+    // delivery after Parked represents an unseen crossing withdrawal.
+    let mut send = |serial, seen, message| {
+        Record {
+            version: Version::CURRENT,
+            worker: config.worker,
+            serial: (serial != 0).then_some(U(serial)),
+            seen: (serial != 0).then_some(U(seen)),
+            message,
+            payload: vec![],
+        }
+        .write(&mut input, limits, None)
+        .unwrap()
+    };
+    let next = |kind| loop {
+        let r = rx.recv_timeout(WATCH).unwrap();
+        if r.message.kind() == kind {
+            break r;
+        }
+        assert!(
+            matches!(
+                r.message,
+                Message::Progress(_) | Message::Retired(_) | Message::Ended(_)
+            ),
+            "unexpected {:?}",
+            r.message
+        );
+    };
+    send(
+        0,
+        0,
+        Hello {
+            deliveries: vec![delivery],
+            ..config.offer()
+        }
+        .into(),
+    );
+    next(Kind::HelloAck);
+    let peer = inbox.receive(worker.child.id(), 0).unwrap();
+    let scene = |n| Stage {
+        delivery,
+        require_hardware: true,
+        ..stage(n, 0)
+    };
+    send(1, 0, scene(1).into());
+    let quote = next(Kind::Planned);
+    let seen = quote.serial.unwrap().0;
+    let Message::Planned(p) = quote.message else {
+        unreachable!()
+    };
+    let Err(error) = Pool::allocate(p.width, p.height, MAX_OUTPUTS + 1) else {
+        panic!("oversize pool")
+    };
+    assert!(error.contains("Mach grant limit"));
+    let enqueue = |start| {
+        let tags: Vec<_> = (start..start + 8).collect();
+        let pool = Pool::allocate(p.width, p.height, tags.len() as u16).unwrap();
+        pool.send(&peer, &tags).unwrap();
+        (pool, tags.into_iter().map(U).collect::<Vec<_>>())
+    };
+    let grant = |p: &Planned, reservation_ids| Grant {
+        command: p.command,
+        request: p.request,
+        scope: p.scope,
+        plan: p.plan,
+        decoder_threads: 0,
+        max_active_decoders: 0,
+        allow_spare: false,
+        retained_credits: vec![],
+        fixed_reservation: p.command,
+        outputs: Outputs::SharedIosurface {
+            output_set: p.command,
+            width: p.width,
+            height: p.height,
+            format: Rgba::Rgba8,
+            alpha: Premultiplied::Premultiplied,
+            reservation_ids,
+        },
+    };
+    let (_old, first) = enqueue(10u64);
+    let (_new, second) = enqueue(20u64);
+    send(
+        2,
+        seen,
+        Park {
+            command: U(1),
+            target: ParkTarget::Scope(p.scope),
+        }
+        .into(),
+    );
+    next(Kind::Withdrawn);
+    let parked = next(Kind::Parked);
+    send(3, seen, grant(&p, first).into());
+    send(4, parked.serial.unwrap().0, scene(2).into());
+    let quote = next(Kind::Planned);
+    let Message::Planned(p) = quote.message else {
+        unreachable!()
+    };
+    let count = second.len();
+    send(5, quote.serial.unwrap().0, grant(&p, second).into());
+    let record = next(Kind::Ready);
+    let Message::Ready(ready) = record.message else {
+        unreachable!()
+    };
+    assert_eq!(usize::from(ready.output_count), count);
+    assert_eq!(ready.scope, p.scope);
+    send(6, record.serial.unwrap().0, shutdown().into());
+    next(Kind::Bye);
+    worker.exit(0);
 }

@@ -178,3 +178,180 @@ fn readback_scratch_only_needs_the_aligned_rows_in_either_format() {
         assert_eq!(plan.readback_bytes, plan::readback(SIZE, bytes).unwrap());
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[allow(unsafe_code)]
+fn iosurface_refuses_mismatches_and_fences_premultiplied_pixels_without_readback() {
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFString};
+    use objc2_io_surface::{
+        kIOSurfaceBytesPerElement, kIOSurfaceHeight, kIOSurfacePixelFormat, kIOSurfaceWidth,
+        IOSurfaceLockOptions, IOSurfaceRef,
+    };
+    let (producer, control, _) = create(Arc::new(Factory(false))).unwrap();
+    let mut scene = solid(41);
+    let LayerInput::SolidColor { color, .. } =
+        &mut scene.compositions.get_mut("root").unwrap().tracks[0].layers[0].input
+    else {
+        unreachable!()
+    };
+    *color = Animated::Constant(Rgba8 {
+        r: 41,
+        g: 112,
+        b: 173,
+        a: 128,
+    });
+    let mut stage = candidate(scene, OutputFormat::Rgba8);
+    stage.adapter = AdapterPolicy::RequireHardware;
+    let mut h = control.stage(stage).ok().unwrap();
+    h.observations.observe(sample(1)).unwrap();
+    let mut sink = Consume::new(
+        |p, _| {
+            let (w, h) = p.size();
+            let storage = |width: u32, height: u32, bpe, code| {
+                let values = [
+                    CFNumber::new_i64(width.into()),
+                    CFNumber::new_i64(height.into()),
+                    CFNumber::new_i32(bpe),
+                    CFNumber::new_i32(i32::from_be_bytes(code)),
+                ];
+                // SAFETY: All four properties are numeric and live through creation.
+                unsafe {
+                    let keys = [
+                        kIOSurfaceWidth,
+                        kIOSurfaceHeight,
+                        kIOSurfaceBytesPerElement,
+                        kIOSurfacePixelFormat,
+                    ];
+                    let dict = CFDictionary::<CFString, CFNumber>::from_slices(
+                        &keys,
+                        &values.each_ref().map(|v| &**v),
+                    );
+                    IOSurfaceRef::new(dict.as_ref()).unwrap()
+                }
+            };
+            for bad in [
+                storage(w + 1, h, 4, *b"RGBA"),
+                storage(w, h + 1, 4, *b"RGBA"),
+                storage(w, h, 8, *b"RGBA"),
+                storage(w, h, 4, *b"BGRA"),
+            ] {
+                assert!(matches!(
+                    SharedOutput::bind(&p.target, bad),
+                    Err(BindError::Incompatible)
+                ));
+            }
+            let surface = storage(w, h, 4, *b"RGBA");
+            let slot = SharedOutput::bind(&p.target, surface.clone())?;
+            let (tx, rx) = mpsc::channel();
+            // Drain the draw. The copy submit runs the first callback, which
+            // registers the second against that very submission.
+            let device = p.target.device()?;
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(LIMIT),
+                })
+                .unwrap();
+            let queue = device.queue();
+            device.queue().on_submitted_work_done(move || {
+                queue.on_submitted_work_done(move || tx.send(()).unwrap());
+            });
+            slot.write(&p)?;
+            rx.try_recv()
+                .expect("copy returned without polling completion");
+            assert!(p.target.surface()?.readback.take().is_none());
+            // SAFETY: The write is complete and this sink owns the only reader.
+            let pixel = unsafe {
+                let flags = IOSurfaceLockOptions::ReadOnly;
+                assert_eq!(surface.lock(flags, std::ptr::null_mut()), 0);
+                let first = surface.base_address().cast::<[u8; 4]>().read();
+                assert_eq!(surface.unlock(flags, std::ptr::null_mut()), 0);
+                first
+            };
+            assert_eq!(&pixel, &p.read_rgba()?[..4]);
+            assert_eq!(pixel[3], 128);
+            Ok(())
+        },
+        |_, ()| {
+            control.shutdown();
+            Ok(())
+        },
+    )
+    .unwrap();
+    let end = producer
+        .run(
+            &mut MemoryGovernor::new(u64::MAX, 0).unwrap(),
+            &mut sink,
+            &mut Stop(control.clone()),
+        )
+        .last
+        .unwrap();
+    assert_eq!(end.reason, EndReason::Shutdown);
+    assert_eq!(end.counters.published, 1);
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+#[test]
+fn iosurface_requires_packed_pixels_and_its_own_rgba_canvas() {
+    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFString, CFType};
+    use objc2_io_surface::*;
+    let mut stage = candidate(solid(41), OutputFormat::Rgba8);
+    let bell = Arc::new(Bell::new().unwrap());
+    let gpu = Rc::new(video::Graphics::new(AdapterPolicy::RequireHardware, &bell).unwrap());
+    let configure = |s: &Stage| gpu.configure(s, Clock::new()).unwrap();
+    let first = configure(&stage);
+    let target = Target::new(Some(&first));
+    // SAFETY: All numeric values and the plane dictionaries live through creation.
+    let storage = unsafe {
+        let w = CFNumber::new_i64(SIZE.0.into());
+        let h = CFNumber::new_i64(SIZE.1.into());
+        let bytes = CFNumber::new_i32(4);
+        let code = CFNumber::new_i32(i32::from_be_bytes(*b"RGBA"));
+        let plane = CFDictionary::<CFString, CFNumber>::from_slices(
+            &[
+                kIOSurfacePlaneWidth,
+                kIOSurfacePlaneHeight,
+                kIOSurfacePlaneBytesPerElement,
+            ],
+            &[&*w, &*h, &*bytes],
+        );
+        let planes = CFArray::from_objects(&[&*plane, &*plane]);
+        let make = |k: &CFString, value: &CFType| {
+            let dict = CFDictionary::<CFString, CFType>::from_slices(
+                &[
+                    kIOSurfaceWidth,
+                    kIOSurfaceHeight,
+                    kIOSurfaceBytesPerElement,
+                    kIOSurfacePixelFormat,
+                    k,
+                ],
+                &[&w, &h, &bytes, &code, value],
+            );
+            IOSurfaceRef::new(dict.as_ref()).unwrap()
+        };
+        for bad in [
+            make(kIOSurfacePlaneInfo, &planes),
+            make(kIOSurfaceElementWidth, &CFNumber::new_i32(2)),
+            make(kIOSurfaceElementHeight, &CFNumber::new_i32(2)),
+        ] {
+            assert!(matches!(
+                SharedOutput::bind(&target, bad),
+                Err(BindError::Incompatible)
+            ));
+        }
+        make(kIOSurfaceElementWidth, &CFNumber::new_i32(1))
+    };
+    let slot = SharedOutput::bind(&target, storage.clone()).unwrap();
+    let second = configure(&stage);
+    let frame = stage.snapshot.grid().frame(0).unwrap();
+    let foreign = Picture::new(Target::new(Some(&second)), frame, &[]);
+    assert_eq!(slot.write(&foreign), Err(CopyError::Incompatible));
+    stage.output = OutputFormat::Working;
+    let working = configure(&stage);
+    assert!(matches!(
+        SharedOutput::bind(&Target::new(Some(&working)), storage),
+        Err(BindError::Format)
+    ));
+}

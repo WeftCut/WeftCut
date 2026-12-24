@@ -654,15 +654,35 @@ test("the page sampler pairs the saved tick with the submitted screen and unsubs
   assert.match(page.window.__pbperfVisibleFrames().routeDrift[0], /lost the playhead/);
 });
 
-test("viewer delivery is Windows-only, copy can be pinned, and lead zero survives launch", () => {
+test("Linux uses bytes, copy can be pinned, and lead zero survives launch", () => {
   const sw = engineRoute("engine", "linux", undefined, "software");
   assert.equal(enginePinError(plan, sw), null);
   assert.match(enginePinError(plan, engineRoute("engine", "linux", undefined, "nvdec")), /nvdec unavailable.*sw/);
   assert.match(enginePinError({ ...plan, delivery: "shared-d3d11" }, sw), /expected bytes/);
   assert.deepEqual(engineRoute("engine", "win32").env, { WEFTCUT_NATIVE_VIDEO: "viewer" });
-  for (const platform of ["linux", "darwin"]) assert.equal(engineRoute("engine", platform).nativeMode, "copy");
+  assert.equal(sw.nativeMode, "copy");
   assert.deepEqual(engineRoute("engine-copy", "win32", "0").env,
     { WEFTCUT_NATIVE_VIDEO: "copy", WEFTCUT_FORCE_HW_LANE: "software", WEFTCUT_E2E_VIDEO_LEAD: "0" });
+});
+
+test("macOS proves IOSurface delivery separately from VideoToolbox and refuses either substitution", () => {
+  const viewer = engineRoute("engine", "darwin");
+  const copy = engineRoute("engine-copy", "darwin");
+  assert.deepEqual(viewer.env, { WEFTCUT_NATIVE_VIDEO: "viewer" });
+  assert.deepEqual(copy.env, { WEFTCUT_NATIVE_VIDEO: "copy", WEFTCUT_FORCE_HW_LANE: "software" });
+  const shared = { ...plan, delivery: "shared-iosurface", clips: [plan.clips[0], { ...plan.clips[1], lane: "videotoolbox" }] };
+  assert.equal(enginePinError(shared, viewer), null);
+  assert.equal(enginePinError(plan, copy), null);
+  assert.match(enginePinError(plan, viewer), /expected shared-iosurface/);
+  assert.match(enginePinError(shared, copy), /expected bytes/);
+  assert.match(enginePinError({ ...plan, clips: shared.clips }, copy), /sw unavailable/);
+  const { journal, capture } = engineFixture();
+  const events = journal.events.map(e => e === plan ? shared : e);
+  const picture = { ...capture.startScreen.submitted, delivery: shared.delivery };
+  const serving = enginePlan(events, picture, layers);
+  assert.equal(serving, shared);
+  assert.equal(enginePlan(events, capture.startScreen.submitted, layers), null);
+  assert.equal(pinEngine({ ...journal, events }, serving, {}).routeProof.delivery, picture.delivery);
 });
 
 test("Windows proves the published delivery independently of every planned lane", () => {

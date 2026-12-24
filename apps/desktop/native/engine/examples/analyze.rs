@@ -145,16 +145,25 @@ impl Reports for Stop {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[path = "analyze/iosurface.rs"]
+mod iosurface;
+
 fn main() -> Result<(), String> {
     let timing = Timing::new(0, 1_000_000).map_err(|e| e.to_string())?;
     let policy = Policy::new(timing, 0, false, false, 10_000).map_err(|e| format!("{e:?}"))?;
     let (producer, control, clock) = create(Arc::new(Ramp)).map_err(|e| format!("{e:?}"))?;
     let mut governor = MemoryGovernor::new(16 * 1024 * 1024, 1).map_err(|e| format!("{e:?}"))?;
+    let shared = cfg!(target_os = "macos") && std::env::args().any(|a| a == "--iosurface");
     let mut handle = control
         .stage(Stage {
             snapshot: snapshot()?,
             policy,
-            adapter: AdapterPolicy::AllowSoftware,
+            adapter: if shared {
+                AdapterPolicy::RequireHardware
+            } else {
+                AdapterPolicy::AllowSoftware
+            },
             output: OutputFormat::Rgba8,
         })
         .map_err(|_| "stage rejected")?;
@@ -169,28 +178,37 @@ fn main() -> Result<(), String> {
         .observations
         .observe(sample(1, 0))
         .map_err(|e| e.to_string())?;
+    let publish = move |info: PublicationInfo<'_>, sum: u64| {
+        let frame = info.summary.frame;
+        println!("frame {}  RGBA sum {sum}", frame.index);
+        let next = frame.position_us + PERIOD;
+        if next < DURATION {
+            handle
+                .observations
+                .observe(sample(info.summary.epoch + 1, next))
+                .map_err(|e| SinkError::Failed(e.to_string()))?;
+        } else {
+            handle
+                .control
+                .park()
+                .map_err(|_| SinkError::Failed("session closed".into()))?;
+        }
+        Ok(())
+    };
+    #[cfg(target_os = "macos")]
+    if shared {
+        let mut sink = iosurface::Analysis::new(publish)?;
+        return finish(producer.run(&mut governor, &mut sink, &mut Stop(control)));
+    }
     let mut sink = Consume::new(
         |p, _| Ok(p.read_rgba()?.into_iter().map(u64::from).sum::<u64>()),
-        move |info, sum| {
-            let frame = info.summary.frame;
-            println!("frame {}  RGBA sum {sum}", frame.index);
-            let next = frame.position_us + PERIOD;
-            if next < DURATION {
-                handle
-                    .observations
-                    .observe(sample(info.summary.epoch + 1, next))
-                    .map_err(|e| SinkError::Failed(e.to_string()))?;
-            } else {
-                handle
-                    .control
-                    .park()
-                    .map_err(|_| SinkError::Failed("session closed".into()))?;
-            }
-            Ok(())
-        },
+        publish,
     )
     .map_err(|e| format!("{e:?}"))?;
-    let exit = producer.run(&mut governor, &mut sink, &mut Stop(control));
+    finish(producer.run(&mut governor, &mut sink, &mut Stop(control)))
+}
+
+fn finish(exit: LoopExit) -> Result<(), String> {
     match exit.last {
         Some(report) if report.reason == EndReason::Parked => Ok(()),
         other => Err(format!("analysis stopped: {other:?}")),

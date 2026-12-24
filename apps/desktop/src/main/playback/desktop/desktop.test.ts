@@ -6,6 +6,7 @@ import * as attachment from '../document'
 import type { DocumentEvent } from '../document'
 import { Script, timeline } from '../document/testing/fixture'
 import { accepted, setup } from '../governor/testing/budgets'
+import { WireError } from '../wire'
 import type { Host } from '../worker'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { capacity, ended, inspection as published, picture, plan, ready, refused, sample } from '../worker/testing/scripted'
@@ -683,7 +684,7 @@ test('a failure after negotiation leaves inspection available for the next edit'
   await flush()
   const { launch, event } = launches[0]
   event({ kind: 'HelloAck', body: {
-    major: 2, minor: 0, features: [], mode: launch.mode, delivery: launch.delivery, limits: launch,
+    major: 3, minor: 0, features: [], mode: launch.mode, delivery: launch.delivery, limits: launch,
   } })
   event({ kind: 'Failure', reason: { kind: 'boundary' } })
   expect(events.at(-1)?.kind).toBe('failed')
@@ -985,14 +986,24 @@ test.each(['refused', 'denied', 'failed', 'end'] as const)(
     grant.outputs.lease.release()
   })
 
-test('GPU loss replaces the shared view and its pools without reopening the project', async () => {
+test.each(['shared-d3d11', 'shared-iosurface'] as const)('GPU loss replaces the %s view and its pools without reopening the project', async delivery => {
   const { gpu, pools, luid } = device()
   const texture = vi.fn<NonNullable<Desktop['viewer']>['texture']>(async () => {})
   const { app, workers, project, launches, epoch } = fixture({
     resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
-    delivery: 'shared-d3d11', viewer: { gpu, luid, send: vi.fn(), texture },
+    delivery: delivery === 'shared-d3d11' ? delivery : 'bytes', viewer: { gpu, luid, send: vi.fn(), texture },
+    openSurfaces: delivery === 'shared-iosurface' ? () => ({
+      name: 'test.' + pools.length, accept: vi.fn(), close: vi.fn(),
+      allocate(_, __, count) {
+        const handles = Array.from({ length: count }, () => {
+          const handle = Buffer.alloc(8, pools.length + 1)
+          pools.push({ handle, close: vi.fn() })
+          return handle
+        })
+        return { handles, close: vi.fn(), send: vi.fn() }
+      },
+    }) : undefined,
   })
-  const delivery = 'shared-d3d11'
   async function serve(index: number) {
     const worker = workers[index]
     const scope = worker.scope()
@@ -1003,7 +1014,7 @@ test('GPU loss replaces the shared view and its pools without reopening the proj
     await flush()
     const release = vi.fn()
     worker.send({ kind: 'Picture', body: {
-      ...picture, scope, delivery: 'shared-d3d11', publication: { ...picture.publication, epoch: epoch() },
+      ...picture, scope, delivery, publication: { ...picture.publication, epoch: epoch() },
     }, release })
     expect(texture).toHaveBeenLastCalledWith(expect.objectContaining({ view: String(scope.view) }),
       expect.anything(), expect.any(Function))
@@ -1404,5 +1415,175 @@ test('inspection ignores a page condition and keeps serving edits', async () => 
   await flush()
   expect(workers[0].park).not.toHaveBeenCalled()
   expect(workers[0].stages).toHaveLength(2)
+  app.quit()
+})
+
+test.each(['addon', 'bootstrap', 'lookup', 'peer', 'rights', 'adapter', 'allocation', 'bind'] as const)(
+  'IOSurface %s failure diagnoses once and the byte worker serves the same document', async fault => {
+    const openSurfaces = vi.fn(() => {
+      if (fault === 'addon' || fault === 'bootstrap') throw Error(fault)
+      return { name: 'example', accept: vi.fn(), close: vi.fn(), allocate: vi.fn() }
+    })
+    const send = vi.fn()
+    const { app, launches, workers, log, epoch } = fixture({
+      openSurfaces, viewer: { gpu: null, luid: null, send, texture: vi.fn() },
+    })
+    app.editorLoaded()
+    await flush()
+    if (fault !== 'addon' && fault !== 'bootstrap') {
+      const [worker] = workers
+      expect(launches[0].launch).toMatchObject({ delivery: 'shared-iosurface', maxPayloadBytes: 0n, pictureBytes: 0n })
+      expect(worker.last.requireHardware).toBe(true)
+      const scope = worker.scope()
+      if (fault === 'rights' || fault === 'bind' || fault === 'allocation') {
+        worker.send({ kind: 'Planned', body: { ...plan, scope, delivery: 'shared-iosurface', requireHardware: true } })
+      }
+      if (fault === 'lookup') {
+        launches[0].stderr('launch failed: bootstrap lookup failed', false)
+        worker.send({ kind: 'Failure', reason: { kind: 'boundary' } })
+        expect(log.line.mock.calls.filter(([line]) => line.includes('bootstrap'))).toEqual([
+          [expect.stringContaining('shared-iosurface unavailable (launch failed: bootstrap lookup failed), using bytes')],
+        ])
+      } else if (fault === 'peer') worker.send({ kind: 'Failure', reason: { kind: 'host', error: Error('peer') } })
+      else if (fault === 'rights') worker.send({ kind: 'Invalid', body: { scope, command: 1n, previousSceneUsable: false, error: { host: 'rights' } } })
+      else if (fault === 'adapter') worker.send({ kind: 'Refused', body: { ...refused, scope, reason: { refused: 'adapter' } } })
+      else if (fault === 'allocation') worker.send({ kind: 'Refused', body: { ...refused, scope, reason: { admissionDenied: 'refused' } },
+        planDenial: { reason: 'refused', detail: 'allocation' } })
+      else worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { output: { failed: 'bind' } } } })
+      worker.send({ kind: 'Exit', exit: { kind: 'setup', code: 2 } })
+      await flush()
+      expect(worker.shutdown).toHaveBeenCalledOnce()
+    }
+    expect(openSurfaces).toHaveBeenCalledOnce()
+    expect(log.failure.mock.calls).toEqual([[expect.stringMatching(/shared-iosurface unavailable .*using bytes/)]])
+    const host = launches.at(-1)!
+    const worker = workers.at(-1)!
+    expect(host.launch).toMatchObject({ delivery: 'bytes', maxPayloadBytes: viewer.maxPayloadBytes })
+    expect(host.rendezvous).toBeUndefined()
+    expect(worker.last.requireHardware).toBe(false)
+    const scope = worker.scope()
+    const grant = accepted(host.governor.plan({ ...plan, scope }, new Map()))
+    if (grant.outputs.kind !== 'bytes') throw Error('missing byte outputs')
+    worker.send({ kind: 'Ready', body: { ...ready, scope } })
+    worker.send({ kind: 'Picture', release: vi.fn(), bytes: grant.outputs.views[0],
+      body: { ...picture, scope, publication: { ...picture.publication, epoch: epoch() } } })
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: 'picture', picture: expect.objectContaining({ delivery: 'bytes' }) }))
+    app.quit()
+    grant.fixed.release()
+    grant.outputs.lease.release()
+  })
+
+test('a wire version mismatch also stops an IOSurface launch', async () => {
+  const { app, workers, launches, log } = fixture({
+    openSurfaces: () => ({ name: 'example', accept: vi.fn(), close: vi.fn(), allocate: vi.fn() }),
+    viewer: { gpu: null, luid: null, send: vi.fn(), texture: vi.fn() },
+  })
+  app.editorLoaded()
+  await flush()
+  workers[0].send({ kind: 'Failure', reason: { kind: 'protocol', error: new WireError('version', 'major') } })
+  await flush()
+  expect(launches).toHaveLength(1)
+  expect(log.failure).toHaveBeenCalledWith(expect.stringContaining('version'))
+  app.quit()
+})
+
+async function sharedViewer() {
+  const openSurfaces = vi.fn(() => ({ name: 'test', accept: vi.fn(), close: vi.fn(), allocate: vi.fn() }))
+  const f = fixture({ openSurfaces, viewer: { gpu: null, luid: null, send: vi.fn(), texture: vi.fn() } })
+  f.app.editorLoaded()
+  await flush()
+  const [worker] = f.workers
+  const { launch } = f.launches[0]
+  const delivery = 'shared-iosurface'
+  worker.send({ kind: 'HelloAck', body: { major: 3, minor: 0, features: [], mode: launch.mode, delivery, limits: launch } })
+  const planned = () => worker.send({ kind: 'Planned', body: { ...plan, delivery, scope: worker.scope(), requireHardware: true } })
+  const serve = () => {
+    planned()
+    worker.send({ kind: 'Ready', body: { ...ready, scope: worker.scope(), delivery } })
+  }
+  return { ...f, worker, planned, serve, openSurfaces }
+}
+
+test('transfer failure after HelloAck falls back once and only the replacement uses bytes', async () => {
+  const { app, launches, worker, log, openSurfaces } = await sharedViewer()
+  launches[0].stderr('launch failed: decoder', false)
+  expect(log.line).toHaveBeenCalledWith(expect.stringContaining('stderr launch failed: decoder'))
+  worker.send({ kind: 'Failure', reason: { kind: 'host', error: Error('Mach send failed') } })
+  await flush()
+  expect(launches.map(h => h.launch.delivery)).toEqual(['shared-iosurface', 'bytes'])
+  expect(log.failure.mock.calls).toEqual([[expect.stringContaining('Mach rendezvous or transfer')]])
+  app.filesChanged()
+  await flush()
+  expect(launches[2].rendezvous).toBe(openSurfaces.mock.results[1].value)
+  expect(launches[2].launch.delivery).toBe('shared-iosurface')
+  app.quit()
+})
+
+test.each(['crash', 'protocol', 'descriptor', 'output', 'unplanned invalid', 'prior output'] as const)(
+  '%s after negotiation is not an IOSurface setup failure', async fault => {
+    const { worker, app, launches, log, project, planned, serve } = await sharedViewer()
+    const scope = worker.scope()
+    serve()
+    if (fault === 'crash') worker.send({ kind: 'Failure', reason: { kind: 'boundary' } })
+    else if (fault === 'protocol') worker.send({ kind: 'Failure', reason: { kind: 'protocol', error: new WireError('graph', 'scope') } })
+    else {
+      if (fault !== 'output') {
+        project.edit(p => { rootComposition(p).width++ })
+        await flush()
+      }
+      if (fault === 'descriptor') worker.send({ kind: 'Refused', body: { ...refused, scope: worker.scope(), reason: { refused: 'descriptor' } } })
+      else if (fault === 'unplanned invalid') worker.send({ kind: 'Invalid',
+        body: { scope: worker.scope(), command: 2n, previousSceneUsable: true, error: { host: 'unresolved media' } } })
+      else {
+        if (fault === 'prior output') planned()
+        worker.send({ kind: 'Ended', body: { ...ended, scope, reason: { output: { failed: 'copy' } } } })
+      }
+    }
+    await flush()
+    expect(launches).toHaveLength(1)
+    expect(log.failure).not.toHaveBeenCalledWith(expect.stringContaining('using bytes'))
+    app.quit()
+  })
+
+test('the retired shared worker cannot start a second fallback while its replacement is preparing', async () => {
+  const { worker, log, app, launches } = await sharedViewer()
+  worker.send({ kind: 'Refused', body: { ...refused, scope: worker.scope(), reason: { refused: 'adapter' } } })
+  worker.send({ kind: 'Failure', reason: { kind: 'host', error: Error('retirement') } })
+  await flush()
+  expect(log.failure.mock.calls).toEqual([[expect.stringContaining('hardware adapter')]])
+  expect(launches.map(h => h.launch.delivery)).toEqual(['shared-iosurface', 'bytes'])
+  app.quit()
+})
+
+test('detaching during fallback cancels the byte retry for the next document', async () => {
+  const { app, worker, launches } = await sharedViewer()
+  worker.send({ kind: 'Failure', reason: { kind: 'host', error: Error('transfer') } })
+  app.editorGone()
+  app.editorLoaded()
+  await flush()
+  expect(launches.map(h => h.launch.delivery)).toEqual(['shared-iosurface', 'shared-iosurface'])
+  app.quit()
+})
+
+test('a superseded launch cannot replace its successor on late transfer failure', async () => {
+  const { worker, app, launches } = await sharedViewer()
+  app.filesChanged()
+  await flush()
+  expect(launches).toHaveLength(2)
+  worker.send({ kind: 'Failure', reason: { kind: 'host', error: Error('old worker') } })
+  await flush()
+  expect(launches).toHaveLength(2)
+  app.quit()
+})
+
+test('an early exit after detachment cannot disable the next launch', async () => {
+  const { app, workers } = fixture()
+  app.editorLoaded()
+  await flush()
+  app.editorGone()
+  workers[0].send({ kind: 'Failure', reason: { kind: 'boundary' } })
+  app.editorLoaded()
+  await flush()
+  expect(workers).toHaveLength(2)
   app.quit()
 })

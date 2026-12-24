@@ -152,7 +152,12 @@ The ledger calls its original `release()` exactly once.
   by actual generation and index. There are no picture bytes.
 - On `SourceFailed`, stage a replacement or park the suspended scope.
   Its decoder credits remain live through the replacement decision.
-- For either viewer delivery call `event.release()` after the last reader
+- For `shared-iosurface`, pass the launch rendezvous and require hardware.
+  The supervisor authenticates the spawned PID at HelloAck before staging.
+  Supply the count and a synchronous sender that transfers rights tagged
+  with the ledger's reservation IDs before Grant. See the
+  [macOS binding](../../../../native/host/README.md#macos-shared-variant).
+- For every viewer delivery call `event.release()` after the last reader
   or import reference ends, even for discarded frames. Repeated calls do
   nothing. While live, this sends the original scope, epoch, generation,
   index and ticket. After retirement it settles locally. The whole set

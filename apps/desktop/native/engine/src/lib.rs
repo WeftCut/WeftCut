@@ -16,6 +16,8 @@ mod video;
 mod wake;
 #[cfg(windows)]
 pub use video::interop::SharedOutput;
+#[cfg(target_os = "macos")]
+pub use video::iosurface::SharedOutput;
 pub use weftcut_video::compositor::wgpu;
 
 pub use admission::*;

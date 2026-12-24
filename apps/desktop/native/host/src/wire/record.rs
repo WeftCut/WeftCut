@@ -111,7 +111,7 @@ impl Record {
             Message::HelloAck(h) => Some((h.major, h.minor)),
             Message::Picture(p) => {
                 match (&p.delivery, admitted) {
-                    (Delivery::SharedD3d11, Some(0)) => (),
+                    (Delivery::SharedD3d11 | Delivery::SharedIosurface, Some(0)) => (),
                     (Delivery::Bytes, Some(1..)) => (),
                     _ => return Err(Violation::Payload),
                 }

@@ -278,10 +278,11 @@ export async function threadTargets(argv, engineOnly) {
 
 export function engineRoute(route, platform, lead, forcedLane, threads) {
   const copy = route === "engine-copy";
-  const mode = copy || platform !== "win32" ? "copy" : "viewer";
+  const shared = platform === "win32" ? "shared-d3d11" : platform === "darwin" ? "shared-iosurface" : undefined;
+  const mode = !copy && shared ? "viewer" : "copy";
   return {
     label: "engine-" + mode, setting: "auto", nativeMode: mode,
-    delivery: mode === "viewer" ? "shared-d3d11" : "bytes",
+    delivery: mode === "viewer" ? shared : "bytes",
     forcedLane: copy || forcedLane === "software" ? "sw" : forcedLane,
     env: { WEFTCUT_NATIVE_VIDEO: mode, ...(copy && { WEFTCUT_FORCE_HW_LANE: "software" }), ...threads?.env, ...(lead !== undefined && { WEFTCUT_E2E_VIDEO_LEAD: lead }) },
   };

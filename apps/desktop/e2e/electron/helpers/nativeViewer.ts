@@ -1,4 +1,14 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { Page } from '@playwright/test'
+
+export function expectedDelivery(mode: string | undefined) {
+  if (mode !== 'viewer') return 'bytes'
+  if (process.platform === 'win32') return 'shared-d3d11'
+  if (process.platform === 'darwin'
+    && existsSync(resolve(import.meta.dirname, '../../../native/target/release/weftcut-iosurface.node'))) return 'shared-iosurface'
+  return 'bytes'
+}
 
 export const interiorTolerance = 3
 

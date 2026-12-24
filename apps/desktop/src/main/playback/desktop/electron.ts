@@ -2,7 +2,7 @@ import { app, sharedTexture, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pictureLimit, pictureNow, pictureRing, viewerIpc, type TextureTag, type ViewerRelease } from '../../../shared/nativeViewer'
-import { sendSharedPicture } from '../../frameCarrier/sharedTextureImport'
+import { importIOSurface, sendSharedPicture } from '../../frameCarrier/sharedTextureImport'
 import type { Device } from './outputs'
 import type { MainStage, ViewerPage } from './viewer'
 import { resourceAllocation } from '../../../shared/resource-policy'
@@ -15,7 +15,8 @@ import { startWorker } from '../worker'
 import { createPlayback, type Desktop } from '.'
 import { inspectionResolver, type Hardware } from './hardware'
 import { json } from './log'
-import { inspection, installation, viewer } from './policy'
+import { openSurfaces } from './iosurface'
+import { inspection, installation, preferredDelivery, viewer } from './policy'
 
 type Inputs = Pick<Desktop, 'files' | 'project'> & { read?(): Promise<unknown> } & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
 
@@ -48,8 +49,8 @@ function ledgerReleases() {
 
 export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
   let editor: WebContents | undefined
-  const hardware = process.platform === 'win32' && !!inputs.luid
-  const delivery = hardware && (mode === '1' || (mode === 'viewer' && inputs.gpu)) ? 'shared-d3d11' : 'bytes'
+  const installed = installation(resolve(import.meta.dirname, '../..'), process.platform, process.env)
+  const preferred = preferredDelivery(process.platform, mode, !!inputs.luid, !!inputs.gpu)
   const page: ViewerPage | undefined = mode === '1' ? undefined : {
     gpu: inputs.gpu, luid: inputs.luid,
     send: message => editor!.send(viewerIpc.message, message),
@@ -60,8 +61,10 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
         released()
         return Promise.reject(Error('Viewer document unavailable'))
       }
+      const importer = sharedTexture.importSharedTexture.bind(sharedTexture)
       return sendSharedPicture(
-        sharedTexture.importSharedTexture.bind(sharedTexture), sharedTexture.sendSharedTexture.bind(sharedTexture),
+        picture.delivery === 'shared-iosurface' ? importIOSurface(importer, texture.handle) : importer,
+        sharedTexture.sendSharedTexture.bind(sharedTexture),
         frame, texture, { type: viewerIpc.texture, picture } satisfies TextureTag, released,
       )
     },
@@ -213,13 +216,15 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     }
     yielded = scope => record({ kind: 'yielded', scope, ...budgets() })
     Object.assign(app, { nativeVideoInspection: (section?: string) =>
-      json(playback && section === 'playback' ? playback : { events, pids, lastRequest, adapterLuid: inputs.luid, ...budgets() }) })
+      json(playback && section === 'playback' ? playback : { events, pids, lastRequest, delivery: host.delivery, adapterLuid: inputs.luid, ...budgets() }) })
   }
 
   const host = createPlayback({
-    ...inputs, ...test, delivery, viewer: page, exists: existsSync,
+    ...inputs, ...test, viewer: page, exists: existsSync,
+    delivery: preferred === 'shared-iosurface' ? 'bytes' : preferred,
     control: message => editor!.send(viewerIpc.message, message),
-    process: { ...installation(resolve(import.meta.dirname, '../..'), process.platform, process.env), ...processHooks },
+    process: { ...installed, ...processHooks },
+    openSurfaces: preferred === 'shared-iosurface' ? () => openSurfaces(installed.binary) : undefined,
     budgets: {
       preview: previewGpuBudget, buffers: gpuBufferBudget,
       resources: { reserve: reserveResources, snapshot: resourceSnapshot, onRelease: ledgerReleases(),
@@ -232,7 +237,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       failure: message => recordDiagnosticFailure('native-video', message),
     },
   })
-  if (page && delivery === 'shared-d3d11') app.on('child-process-gone', (_, details) => {
+  if (page && preferred !== 'bytes') app.on('child-process-gone', (_, details) => {
     if (details.type === 'GPU') host.gpuLost()
   })
   app.once('will-quit', host.quit)

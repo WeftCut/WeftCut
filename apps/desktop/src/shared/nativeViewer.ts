@@ -19,7 +19,7 @@ export interface PictureIdentity {
   revision: string
   epoch: string
   positionUs: string
-  delivery: 'bytes' | 'shared-d3d11'
+  delivery: 'bytes' | 'shared-d3d11' | 'shared-iosurface'
   width: number
   height: number
 }

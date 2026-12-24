@@ -22,10 +22,10 @@ macro_rules! messages {
 
         /// One typed header body. Use From to wrap a message. The prefix
         /// carries the discriminator. Object names and enum names use lower
-        /// camel case except delivery (bytes or shared-d3d11). Unit variants
+        /// camel case except delivery (bytes, shared-d3d11 or shared-iosurface). Unit variants
         /// are strings, for example `"parked"`. Data variants are single-key
         /// objects, for example `{"admissionDenied":"sessions"}`, containing the
-        /// argument. Outputs uses `kind` (bytes, shared-d3d11, inspection) and
+        /// argument. Outputs uses `kind` (bytes, shared-d3d11, shared-iosurface, inspection) and
         /// DecodePath uses `lane` (sw, nvdec, vaapi, videotoolbox, d3d11va).
         /// The project document retains its own spelling and numeric rules.
         #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,7 +213,7 @@ vocabulary!(
     Host
 );
 
-/// Picture delivery. Shared support is offered only by capable Windows workers.
+/// Picture delivery. Shared support requires a platform-specific launch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Delivery {
     /// Packed straight RGBA8.
@@ -222,6 +222,9 @@ pub enum Delivery {
     /// Keyed Direct3D textures.
     #[serde(rename = "shared-d3d11")]
     SharedD3d11,
+    /// Metal textures backed by consumer-owned IOSurfaces.
+    #[serde(rename = "shared-iosurface")]
+    SharedIosurface,
 }
 
 /// DecodePath with a lane tag. Device is present only for vaapi.
@@ -293,6 +296,22 @@ pub enum Outputs {
         /// Owner NT handle values as unsigned decimal strings.
         handles: Vec<U>,
         /// Host storage IDs.
+        reservation_ids: Vec<U>,
+    },
+    /// One Mach send right per reservation in output order.
+    #[serde(rename = "shared-iosurface")]
+    SharedIosurface {
+        /// Main generation.
+        output_set: U,
+        /// Canvas width.
+        width: u32,
+        /// Canvas height.
+        height: u32,
+        /// Fixed pixel layout.
+        format: Rgba,
+        /// Compositor representation.
+        alpha: Premultiplied,
+        /// Launch-local tags on the Mach messages.
         reservation_ids: Vec<U>,
     },
     /// Diagnostic consumption.

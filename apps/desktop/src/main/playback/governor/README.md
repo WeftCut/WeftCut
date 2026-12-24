@@ -30,7 +30,7 @@ Pass one `GovernorOptions` object.
   [resource policy](../../../shared/resource-policy.ts). The ledger makes
   the admission decision. The snapshot and limit explain a refusal.
   Supply `resources.onRelease` for decreases in reserved MiB.
-- Set `delivery` to the launch delivery, `bytes` or `shared-d3d11`.
+- Set `delivery` to the launch delivery, `bytes`, `shared-d3d11` or `shared-iosurface`.
   A quote for another delivery is refused. Capacity omits this field.
 - Supply an `outputs` provider matching the launch mode and delivery.
 - Return current settings from `policy()` on every question. Keep the
@@ -64,11 +64,14 @@ kind, exactly the requested count and one lease for the whole set. On
 refusal, clean up any partial allocation and return a `Denial` with detail.
 Keep acquisition and release synchronous and avoid reentering the worker.
 
-Both viewer routes require packed RGBA8. For `bytes`, supply `bytes` with
+All viewer routes require packed RGBA8. For `bytes`, supply `bytes` with
 nonoverlapping writable views of exactly `outputBytes` each, within the
 launch payload limit. For `shared-d3d11`, supply `shared-d3d11` with the quoted
 adapter LUID, the owner PID and distinct live handles in output order.
-Require hardware and refuse a null adapter. Follow the
+Require hardware and refuse a null adapter for D3D11.
+For `shared-iosurface`, allocate a fresh packed RGBA pool synchronously.
+Return its count, lease and a sender for the ordered reservation IDs.
+The GPU charge is identical to D3D11. Follow the
 [worker's storage rules](../worker/README.md#governor-and-lifetime).
 Keep all storage valid until the set lease releases, even across replacement
 or process exit while readers remain.

@@ -2,7 +2,7 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 2.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 3.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
@@ -23,7 +23,7 @@ in both directions for scripted peers. Only the link speaks for main.
 Import from this directory. Pass binary streams to
 `connect(stdout, stdin, { worker, mode, delivery, limits }, consumer)`.
 Use the launch ceilings verbatim. Hello immediately offers the single
-launched delivery, either `bytes` or `shared-d3d11`. Respond to
+launched delivery, `bytes`, `shared-d3d11` or `shared-iosurface`. Respond to
 HelloAck inside `record(header, payload, link)`. Switch on `header.kind`
 and read `header.body`. The body is separate because some messages carry
 their own member named kind. A `Body<'Planned'>` is the quote without
@@ -42,7 +42,7 @@ Shutdown is single-use and bars Stage. The link checks the Bye echo.
   reclaim the loan without publishing.
 - For a Picture, `record` distinguishes the cases by `header.body.delivery`
   and `payload`. With `bytes`, payload is the original filled view or `null`
-  if you declined storage. With `shared-d3d11`, payload is an empty Uint8Array
+  if you declined storage. With either shared delivery, payload is an empty Uint8Array
   and the link never calls `picture`. The publication identifies a texture
   whose pixels are ready. Both kinds still require ownership bookkeeping.
 - `checkBye(header)` may return a WireError for outstanding controller obligations.
@@ -153,6 +153,13 @@ For desktop capacity decisions see the [governor’s decoder credits by source k
   Retire crossing history through main's acknowledged serial. Send Shutdown
   once, stop staging and require completed attempts, receipts and reports
   before the matching Bye.
+
+### macOS shared pools
+
+The [macOS binding](../../../../native/host/README.md#macos-shared-variant)
+uses the grant's reservation IDs to match the ordered rights. No native
+pointer or port name goes on the wire. Consumer lifetime follows the
+same rule as Windows.
 
 ### Windows shared pools
 

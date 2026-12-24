@@ -6,6 +6,12 @@ use w::Message as M;
 
 impl Desk {
     pub(super) fn handle(&self, event: Incoming) {
+        #[cfg(target_os = "macos")]
+        if let Incoming::Stale(w::Stale::Withdrawn, ref record) = event {
+            if let M::Grant(g) = &record.message {
+                drop(self.surface_rights(&g.outputs));
+            }
+        }
         let Incoming::Message(r) = event else { return };
         let arrival = self.clock.now_us();
         #[cfg(test)]
@@ -19,7 +25,27 @@ impl Desk {
         (self.probe)(Point::After(kind));
     }
 
+    #[cfg(target_os = "macos")]
+    fn surface_rights(
+        &self,
+        outputs: &w::Outputs,
+    ) -> Result<Vec<weftcut_iosurface::Right>, String> {
+        let w::Outputs::SharedIosurface {
+            reservation_ids, ..
+        } = outputs
+        else {
+            return Ok(vec![]);
+        };
+        let parent = self.config.parent.as_ref().ok_or("missing launch parent")?;
+        reservation_ids
+            .iter()
+            .map(|id| parent.receive(id.0))
+            .collect()
+    }
+
     fn grant(&self, g: &w::Grant) -> Result<(), w::Violation> {
+        #[cfg(target_os = "macos")]
+        let received = self.surface_rights(&g.outputs);
         let (quote, reply, grant) = {
             let mut b = self.lock();
             let Some(Question::Plan(p, reply)) = b.questions.remove(&g.request) else {
@@ -29,10 +55,21 @@ impl Desk {
             let grant = convert::permission(g, &p, ack)?;
             (p, reply, grant)
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let mut grant = grant;
         let invalid = match &g.outputs {
             _ if grant.outputs.count == 0 => quote.shared_error(&g.outputs).map(str::to_owned),
+            #[cfg(target_os = "macos")]
+            w::Outputs::SharedIosurface { .. } => match received {
+                Ok(rights) => {
+                    grant.outputs.handles = rights;
+                    None
+                }
+                Err(detail) => {
+                    grant.outputs.count = 0;
+                    Some(detail)
+                }
+            },
             #[cfg(windows)]
             w::Outputs::SharedD3d11 {
                 owner_pid, handles, ..

@@ -9,11 +9,13 @@ import { createHandover } from './handover'
 import { json, playbackLog, type Log } from './log'
 import { pageClock } from './playhead'
 import { inspection, viewer } from './policy'
+import type { SurfaceChannel } from './iosurface'
 import { createViewer, type ViewerPage } from './viewer'
 
 export interface Desktop {
-  delivery: DocumentHost['delivery']
+  delivery: Exclude<DocumentHost['delivery'], 'shared-iosurface'>
   viewer?: ViewerPage
+  openSurfaces?(): SurfaceChannel
   project(): ProjectSource | null
   control(message: Control): void
   epochBase?: bigint
@@ -38,10 +40,26 @@ function validAvailability(value: unknown): value is Availability {
   return slowReasons.some(reason => reason === (value as { reason?: unknown }).reason)
 }
 
+function surfaceFailure(event: Event, negotiated: boolean, binding?: bigint) {
+  if (event.kind === 'Failure') {
+    if (event.reason.kind === 'protocol' && event.reason.error.violation === 'version') return
+    if (!negotiated || event.reason.kind === 'host') return 'Mach rendezvous or transfer'
+  }
+  if (event.kind === 'Invalid' && event.body.scope.session === binding && 'host' in event.body.error) return 'surface rights'
+  if (event.kind !== 'Refused' && event.kind !== 'Ended') return
+  const { reason } = event.body
+  if (event.planDenial?.reason === 'refused') return 'surface allocation'
+  if (typeof reason === 'object') {
+    if ('refused' in reason && reason.refused === 'adapter') return 'hardware adapter'
+    if ('output' in reason && event.body.scope.session === binding) return 'surface binding'
+  }
+}
+
 export function createPlayback(desktop: Desktop) {
   const log = playbackLog(desktop.log)
   const page = desktop.viewer && createViewer(desktop.viewer, log)
-  const { delivery } = desktop
+  let delivery: DocumentHost['delivery'] = desktop.delivery
+  let retryBytes = false
   let watching = false
   let disabled = false
   let quitting = false
@@ -71,6 +89,7 @@ export function createPlayback(desktop: Desktop) {
     else clock.stop(undefined)
     current?.unsubscribe()
     current = undefined
+    retryBytes = false
     attached = undefined
     document.detach()
   }
@@ -96,7 +115,8 @@ export function createPlayback(desktop: Desktop) {
   }
 
   const document = createDocument({
-    mode: page ? 'viewer' : inspection.mode, delivery,
+    mode: page ? 'viewer' : inspection.mode,
+    get delivery() { return delivery },
     requireHardware: inspection.requireHardware,
     policy: page ? viewer.policy : inspection.policy, defer: queueMicrotask,
     ...proxyFiles(desktop.files), resolve: desktop.resolve,
@@ -104,24 +124,42 @@ export function createPlayback(desktop: Desktop) {
       const worker = ++serial
       const supervisor = log.launch(worker)
       current?.unsubscribe()
-      const outputs = page?.launch(options.delivery)
+      function fallback(reason: string) {
+        log.line(`worker=${worker} shared-iosurface unavailable (${reason}), using bytes`, true)
+      }
+      let channel: SurfaceChannel | undefined
+      if (desktop.openSurfaces && !retryBytes) {
+        try { channel = desktop.openSurfaces() }
+        catch { fallback('addon or bootstrap registration') }
+      }
+      retryBytes = false
+      delivery = channel ? 'shared-iosurface' : desktop.delivery
+      const outputs = page?.launch(channel ?? desktop.delivery)
       const credits = handover?.worker(worker)
       const { wake } = desktop
-      const governor = admission(desktop.budgets, options.delivery, cause => {
+      const governor = admission(desktop.budgets, delivery, cause => {
         if (cause === 'ledger') handover?.ledgerReleased()
         document.capacityChanged(wake && (() => wake(worker, cause)))
       }, outputs?.provider, desktop.viewer?.luid, credits)
       current = governor
       let negotiated = false
+      let setupError: string | undefined
+      let binding: bigint | undefined
+      let replaced = false
       return (desktop.start ?? startWorker)({
-        ...desktop.process, launch: { ...(page ? viewer.launch(options.delivery) : inspection.launch), ...options, worker },
+        ...desktop.process, rendezvous: channel,
+        launch: { ...(page ? viewer.launch(delivery) : inspection.launch), ...options, delivery, worker },
         sampleOnBackpressure: true,
         deadlines: inspection.deadlines, queue: page ? viewer.queue : inspection.queue, tailBytes: inspection.tailBytes,
         after(ms, run) {
           const timer = setTimeout(run, Number(ms))
           return () => clearTimeout(timer)
         },
-        stderr: (line, truncated) => log.line(`worker=${worker} stderr ${line}${truncated ? '…' : ''}`),
+        stderr(line, truncated) {
+          const text = line + (truncated ? '…' : '')
+          if (channel && !negotiated && line.startsWith('launch failed:')) setupError = text
+          else log.line(`worker=${worker} stderr ${text}`)
+        },
         governor: {
           plan: governor.plan,
           capacity(question) {
@@ -135,11 +173,26 @@ export function createPlayback(desktop: Desktop) {
         },
         event(event) {
           outputs?.event(event)
-          supervisor(event)
+          let failedLaunch = false
+          if (!replaced) {
+            if (event.kind === 'Ready') binding = undefined
+            if (event.kind === 'Planned') binding = event.body.scope.session
+            if (current === governor) {
+              const reason = channel && surfaceFailure(event, negotiated, binding)
+              if (reason) {
+                replaced = true
+                retryBytes = true
+                fallback(setupError ?? reason)
+                document.reset()
+                return
+              }
+              failedLaunch = event.kind === 'Failure' && !negotiated
+              if (failedLaunch) disabled = true
+            }
+            supervisor(event)
+            if (event.kind === 'HelloAck') negotiated = true
+          }
           desktop.workerEvent?.(worker, event)
-          if (event.kind === 'HelloAck') negotiated = true
-          const failedLaunch = event.kind === 'Failure' && !negotiated && worker === serial
-          if (failedLaunch) disabled = true
           send(event)
           if (event.kind === 'Settled') credits?.settled()
           if (event.kind === 'Ended' || event.kind === 'Refused') governor.finished(event.body.scope.session)
@@ -201,9 +254,10 @@ export function createPlayback(desktop: Desktop) {
     },
     observe: clock.receive,
     summary: clock.summary,
+    get delivery() { return delivery },
     gpuLost() {
       page?.gpuLost()
-      if (delivery === 'shared-d3d11' && current && attached) {
+      if (delivery !== 'bytes' && current) {
         log.line('GPU process lost, retiring shared view', true)
         detach()
         attach()

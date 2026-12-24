@@ -12,8 +12,8 @@ const ADAPTER: &str = "0123abcd:89abcdef";
 
 pub(super) fn offer() -> Hello {
     Hello {
-        major: Version::V2.major,
-        minor: Version::V2.minor,
+        major: Version::CURRENT.major,
+        minor: Version::CURRENT.minor,
         mode: Mode::Viewer,
         deliveries: vec![Delivery::Bytes],
         features: vec![],
@@ -323,6 +323,12 @@ pub(super) fn records() -> Vec<Example> {
         features: vec!["trace".into(), "stats".into()],
         ..offer()
     };
+    let ios = Hello {
+        deliveries: vec![Delivery::SharedIosurface],
+        ..offer()
+    };
+    rows.add("hello.iosurface", ios.clone());
+    rows.add("helloAck.iosurface", negotiate(&ios, &ios).unwrap());
     rows.add("hello.empty", empty);
     rows.add("hello.full", full.clone());
     rows.add("helloAck.empty", negotiate(&offer(), &offer()).unwrap());
@@ -338,6 +344,14 @@ pub(super) fn records() -> Vec<Example> {
         delivery: Delivery::SharedD3d11,
         ..s
     };
+    let mac = Stage {
+        delivery: Delivery::SharedIosurface,
+        require_hardware: true,
+        ..shared.clone()
+    };
+    let mac_plan = planned(&mac, U(1));
+    rows.add("stage.iosurface", mac);
+    rows.add("planned.iosurface", mac_plan.clone());
     rows.add("stage.empty", blank.clone());
     rows.add("stage.nested", shared.clone());
     rows.add("planned.empty", planned(&blank, U(1)));
@@ -361,6 +375,20 @@ pub(super) fn records() -> Vec<Example> {
         ("empty", vec![], vec![]),
         ("full", vec![U(73), MAX], vec![U(71), U(72)]),
     ] {
+        rows.add(
+            format!("grant.iosurface.{label}"),
+            grant(
+                &mac_plan,
+                Outputs::SharedIosurface {
+                    output_set: U(92),
+                    width: mac_plan.width,
+                    height: mac_plan.height,
+                    format: Rgba::Rgba8,
+                    alpha: Premultiplied::Premultiplied,
+                    reservation_ids: reservation_ids.clone(),
+                },
+            ),
+        );
         let outputs = Outputs::SharedD3d11 {
             output_set: U(92),
             width: full.width,
@@ -517,6 +545,13 @@ fn publications(rows: &mut Records, r: &Ready) {
         ..packed.clone()
     };
     rows.add("picture.bytes", packed.clone());
+    rows.add(
+        "picture.iosurface",
+        Picture {
+            delivery: Delivery::SharedIosurface,
+            ..shared.clone()
+        },
+    );
     rows.add("picture.shared", shared);
     rows.add("release.ticket", release(&packed));
     let inspection = Inspection {

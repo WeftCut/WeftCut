@@ -35,6 +35,7 @@ export interface Lease { release(): void }
 export type Outputs = { lease: Lease } & (
   | { kind: 'bytes', views: Uint8Array[] }
   | { kind: 'inspection' }
+  | { kind: 'shared-iosurface', count: number, send(reservations: bigint[]): void }
   | { kind: 'shared-d3d11', ownerPid: number, adapterLuid: string, handles: bigint[] }
 )
 export type Denial = Pick<Body<'DenyPlan'>, 'reason' | 'detail'>
@@ -106,6 +107,7 @@ export interface Host {
   binary: string
   env: NodeJS.ProcessEnv
   launch: Launch
+  rendezvous?: { name: string, accept(pid: number): void, close(): void }
   spawn?(file: string, args: string[], options: { env: NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }): Child
   guard?(pid: number): boolean | void
   release?(pid: number): boolean | void

@@ -227,7 +227,9 @@ test.each(['unconnected', 'failed transfer'])('preload closes an undeliverable b
   expect(bitmap.close).toHaveBeenCalledOnce()
 })
 
-test.each(['0', '1'])('E2E=%s times only viewer conversions, leaving both port and acknowledgement messages unchanged', async build => {
+test.each([
+  ['0', 'shared-d3d11'], ['1', 'shared-d3d11'], ['0', 'shared-iosurface'], ['1', 'shared-iosurface'],
+] as const)('E2E=%s times only viewer conversions for %s, leaving port and acknowledgement messages unchanged', async (build, delivery) => {
   vi.stubEnv('VITE_WEFTCUT_E2E', build)
   vi.useFakeTimers()
   expect(install([viewerIpc.clockArgument]).bridge).not.toHaveProperty('preloadStages')
@@ -245,7 +247,7 @@ test.each(['0', '1'])('E2E=%s times only viewer conversions, leaving both port a
   bridge.connect(vi.fn())
   const origin = performance.timeOrigin + performance.now()
   const first = identity(1)
-  const shared = { ...identity(3), delivery: 'shared-d3d11' }
+  const shared = { ...identity(3), delivery }
   const stale = { ...shared, id: identity(2).id }
   ipc.on.mock.calls[0][1]({}, { kind: 'picture', picture: first, bytes: new Uint8Array(4) })
   vi.advanceTimersByTime(1)

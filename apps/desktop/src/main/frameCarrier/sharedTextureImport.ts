@@ -135,3 +135,11 @@ export async function sendSharedPicture(
     catch (error) { console.warn('[main] shared texture release failed', error) }
   }
 }
+
+// LANDMINE: importing an RGBA IOSurface as BGRA crashes Chromium's GPU process.
+export function importIOSurface(importTexture: typeof sharedTexture.importSharedTexture, ioSurface: Buffer): typeof importTexture {
+  return options => importTexture({
+    ...options,
+    textureInfo: { ...options.textureInfo, pixelFormat: 'rgba', handle: { ioSurface } },
+  })
+}

@@ -8,13 +8,12 @@ import { MIB, PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { RESOURCE_MEMORY_RANGE, WORK_FRACTION, type ResourceHolder } from '../../src/shared/resource-policy'
 import { importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { interiorTolerance, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
+import { expectedDelivery, interiorTolerance, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
 const timeout = 90_000
 const pixiShared = process.platform === 'win32'
-const shared = pixiShared && mode === 'viewer'
 const width = 3840
 const height = 2160
 // Fit Pixi's two shared surfaces on Windows copy and the small composition,
@@ -27,6 +26,7 @@ type Budget = {
   holders: ResourceHolder[]
 }
 type Journal = Budget & {
+  delivery: string
   lastRequest?: { session: string, sequence: number }
   events: (ViewRevision & Partial<Budget> & {
     kind: string, cause?: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision
@@ -53,6 +53,8 @@ async function settled(app: ElectronApplication) {
 
 async function engineBudget(app: ElectronApplication) {
   const engine = await settled(app)
+  expect(engine.delivery).toBe(expectedDelivery(mode))
+  const shared = expectedDelivery(mode) === 'shared-d3d11'
   expect(engine.preview.sessions.used).toBe(Number(shared))
   expect(engine.preview.codedPixelArea.used).toBe(shared ? width * height : 0)
   expect(engine.buffers.preview_bytes).toBeGreaterThan(0)
@@ -139,7 +141,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     await waitForHook(page, 'nativeVideoScreen')
     original = await invokeCmd<AppSettings>(page, 'app_settings_get')
     await settings({ build_quick_proxies_on_import: false, ...generous,
-      performance_policy: { ...generous.performance_policy, ...(pixiShared && !shared && { buffer_frames: 2 }) } })
+      performance_policy: { ...generous.performance_policy, ...(pixiShared && mode === 'copy' && { buffer_frames: 2 }) } })
     const name = 'HandOver'
     await newProject(page, { parentFolder, name, canvas: { width: 320, height: 180, fpsNum: 30, fpsDen: 1 } })
     const { layerId } = await importAndPlaceMedia(page, { mediaAbsPath }, { timeout })
@@ -147,7 +149,8 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     await waitForProject(page, projectId, timeout)
     await waitForEngine(page, timeout)
     const engine = await engineBudget(app)
-    expect((await screen()).picture?.delivery).toBe(shared ? 'shared-d3d11' : 'bytes')
+    const shared = expectedDelivery(mode) === 'shared-d3d11'
+    expect((await screen()).picture?.delivery).toBe(expectedDelivery(mode))
     const decoder = Math.ceil(pixiShared ? previewDecoderMiB(width * height, 'shared')
       : await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
     const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: 'brightness' })
@@ -350,7 +353,7 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
       if (pixiShared) {
         expect(await page.evaluate(id => window.__weftcutTest!.activeClipProbe(id)?.hwLane, layerId)).toBe('d3d11va')
       }
-      if (!shared) {
+      if (expectedDelivery(mode) !== 'shared-d3d11') {
         const charge = Math.ceil(previewDecoderMiB(width * height, 'copy'))
         expect(editor(engine.holders) - editor(parked.holders!)).toBeGreaterThanOrEqual(charge)
       }

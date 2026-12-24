@@ -293,6 +293,7 @@ test.each(['record', 'picture'])('link contains a thrown %s callback and closes 
 const deliveries = kinds.HelloAck[2].delivery.units
 const examples = {
   bytes: { stage: 'stage.first', planned: 'planned.first', grant: 'grant.bytes.full', picture: 'picture.bytes' },
+  'shared-iosurface': { stage: 'stage.iosurface', planned: 'planned.iosurface', grant: 'grant.iosurface.full', picture: 'picture.iosurface' },
   'shared-d3d11': { stage: 'stage.nested', planned: 'planned.full', grant: 'grant.shared.full', picture: 'picture.shared' },
 } satisfies Record<Launch['delivery'], Record<'stage' | 'planned' | 'grant' | 'picture', string>>
 

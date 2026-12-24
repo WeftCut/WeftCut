@@ -1612,6 +1612,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags",
+ "libc",
  "objc2",
  "objc2-core-foundation",
 ]
@@ -1626,6 +1627,7 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-foundation",
+ "objc2-io-surface",
 ]
 
 [[package]]
@@ -3165,6 +3167,9 @@ name = "weftcut-engine"
 version = "0.0.0"
 dependencies = [
  "image",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+ "objc2-metal",
  "pollster",
  "serde_json",
  "weftcut-color",
@@ -3188,15 +3193,35 @@ dependencies = [
 name = "weftcut-host"
 version = "0.0.0"
 dependencies = [
+ "objc2-io-surface",
  "serde",
  "serde_json",
  "weftcut-color",
  "weftcut-d3d",
  "weftcut-engine",
+ "weftcut-iosurface",
  "weftcut-media",
  "weftcut-playback",
  "weftcut-project",
  "weftcut-video",
+]
+
+[[package]]
+name = "weftcut-iosurface"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+]
+
+[[package]]
+name = "weftcut-iosurface-addon"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-derive",
+ "weftcut-iosurface",
 ]
 
 [[package]]

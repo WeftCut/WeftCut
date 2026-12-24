@@ -35,7 +35,8 @@ weftcut-video-host --worker 29 --mode viewer --delivery bytes
 | --- | --- |
 | `--worker` | Positive u64 process identity, also on handshake records |
 | `--mode` | `viewer` or `inspection` for the process lifetime |
-| `--delivery` | `bytes` or `shared-d3d11`. Shared requires Windows and an accessible launch parent |
+| `--delivery` | `bytes`, Windows `shared-d3d11` or macOS viewer `shared-iosurface` |
+| `--rendezvous` | Only for `shared-iosurface`. Fresh, unpredictable bootstrap name registered by main |
 | `--max-header-bytes` | Positive u32 bootstrap and offered JSON ceiling. Include the largest project, expanded quote and reports |
 | `--max-payload-bytes` | 0 through platform isize maximum per record, positive for a viewer using bytes |
 | `--lifecycle` | 2 through 65535 FIFO records including inspection and automatic park receipts |
@@ -85,7 +86,7 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 2.0 with the launched mode and limits, no features
+The worker offer is version 3.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
@@ -131,6 +132,29 @@ Progress may interleave.
 In inspection mode grant `{"kind":"inspection","outputSet":"90","count":1}`.
 Inspection has selection metadata and no payload. Consumption is synchronous,
 so main sends no Release. Inspection also accepts working-format output.
+
+### macOS shared variant
+
+Launch directly from the surface owner with `--delivery shared-iosurface`
+and `--rendezvous` as described [here](../iosurface/README.md).
+Keep the picture count positive. Both payload allowances can be zero.
+Use `shared-iosurface` throughout negotiation and Stage. Require hardware
+and RGBA8. Software and VideoToolbox inputs remain planes. There is no
+adapter LUID. After Planned, send one surface right per reservation before
+writing Grant. For a pair of outputs the binding looks like this.
+
+```json
+{
+  "kind": "shared-iosurface", "outputSet": "90", "width": 320, "height": 240,
+  "format": "rgba8", "alpha": "premultiplied", "reservationIds": ["12", "13"]
+}
+```
+
+The worker receives the rights on the reader thread, drops withdrawn
+answers and imports the surfaces on the producer thread. A missing or
+mismatched right invalidates the grant. Picture has no payload. Resolve
+it by Ready's actual set and the publication index and return Release
+after the last read, as in the Windows variant.
 
 ### Windows shared variant
 
@@ -241,7 +265,7 @@ records. Decoder threads belong to the engine. Supply an `on_stuck` function
 that terminates the isolated process if the producer cannot return. A
 blocked stream can outlive the library call. Close the peer pipes to release it.
 
-Software and named copy-back decoders supply `planes` under either delivery.
+Software and named copy-back decoders supply `planes` under any delivery.
 D3D11VA supplies `d3d11` from eight-bit NV12 surfaces and requires
 `shared-d3d11` delivery. A viewer can mix both source kinds. Planned and
 Capacity include `sourceKind` on every slot. Grant selects the viewer's

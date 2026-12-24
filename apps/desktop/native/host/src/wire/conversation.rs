@@ -199,6 +199,23 @@ impl Binding {
             {
                 (u16::try_from(handles.len()).ok()?, Some(0))
             }
+            (
+                Outputs::SharedIosurface {
+                    output_set,
+                    width,
+                    height,
+                    reservation_ids,
+                    ..
+                },
+                Mode::Viewer,
+                Delivery::SharedIosurface,
+            ) if output_set.0 != 0
+                && viewer(*width, *height)
+                && !reservation_ids.is_empty()
+                && distinct(reservation_ids) =>
+            {
+                (u16::try_from(reservation_ids.len()).ok()?, Some(0))
+            }
             _ => return None,
         };
         Some(Self {
@@ -974,7 +991,12 @@ impl Conversation {
                 }
                 a.leases.remove(&r.output);
             }
-            Message::Picture(p) => self.publish(p.scope, p.publication, true)?,
+            Message::Picture(p) => {
+                if p.delivery != ack.delivery {
+                    return Err(Violation::Delivery);
+                }
+                self.publish(p.scope, p.publication, true)?
+            }
             Message::Inspection(p) => self.publish(p.scope, p.publication, false)?,
             Message::SourceFailed(p) => self.check_progress(p.scope)?,
             Message::Progress(p) => self.check_progress(p.scope)?,

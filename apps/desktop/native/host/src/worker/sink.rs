@@ -1,7 +1,7 @@
 //! One secured copy can await validation. Only publication transfers ownership.
 
 use super::*;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::rc::Rc;
 
 static STRAIGHT: std::sync::LazyLock<[[u8; 256]; 256]> = std::sync::LazyLock::new(|| {
@@ -61,7 +61,7 @@ pub(super) struct Sink<'a> {
     desk: &'a Desk,
     generation: Option<(e::OutputSetId, u16)>,
     pending: Option<Copy>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     shared: Vec<Rc<e::SharedOutput>>,
 }
 
@@ -71,12 +71,12 @@ impl<'a> Sink<'a> {
             desk,
             generation: None,
             pending: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             shared: Vec::new(),
         }
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn drop_imports(&mut self) {
         #[cfg(test)]
         let held: Vec<_> = self.shared.iter().map(Rc::downgrade).collect();
@@ -111,16 +111,24 @@ impl e::Sink for Sink<'_> {
         {
             return Err(unbound());
         }
-        #[cfg(windows)]
-        if self.desk.config.delivery == w::Delivery::SharedD3d11
+        #[cfg(any(windows, target_os = "macos"))]
+        if self.desk.config.delivery != w::Delivery::Bytes
             && self.desk.config.mode == w::Mode::Viewer
         {
+            #[cfg(windows)]
             use std::os::windows::io::AsHandle;
             if binding.handles.len() != usize::from(binding.count) {
                 return Err(unbound());
             }
             for (index, handle) in binding.handles.into_iter().enumerate() {
-                match e::SharedOutput::bind(target, handle.as_handle()) {
+                #[cfg(windows)]
+                let bound = e::SharedOutput::bind(target, handle.as_handle());
+                #[cfg(target_os = "macos")]
+                let bound = handle
+                    .surface()
+                    .ok_or(e::BindError::Incompatible)
+                    .and_then(|storage| e::SharedOutput::bind(target, storage));
+                match bound {
                     Ok(output) => self.shared.push(Rc::new(output)),
                     Err(error) => {
                         // The engine calls unbind only after a successful bind.
@@ -157,8 +165,8 @@ impl e::Sink for Sink<'_> {
             return Err(e::SinkError::Cancelled);
         }
         let bytes = match self.desk.config.mode {
-            #[cfg(windows)]
-            w::Mode::Viewer if self.desk.config.delivery == w::Delivery::SharedD3d11 => {
+            #[cfg(any(windows, target_os = "macos"))]
+            w::Mode::Viewer if self.desk.config.delivery != w::Delivery::Bytes => {
                 let slot = self
                     .shared
                     .get(usize::from(output.index))
@@ -264,7 +272,7 @@ impl e::Sink for Sink<'_> {
         (self.desk.probe)(Point::Unbinding);
         self.pending = None;
         self.generation = None;
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         self.drop_imports();
         let leases = std::mem::take(&mut self.desk.lock().leases);
         drop(leases);

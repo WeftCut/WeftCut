@@ -133,17 +133,17 @@ export function rig(options: Partial<Host> = {}, bank = new Bank(), child = new 
   function hello() {
     child.emit('spawn')
     child.stdout.write(encode('worker', { kind: 'HelloAck', worker: config.worker, body: {
-      mode: config.mode, delivery: config.delivery, features: [], major: 2, minor: 0,
+      mode: config.mode, delivery: config.delivery, features: [], major: 3, minor: 0,
       limits: { maxHeaderBytes: Number(config.maxHeaderBytes), maxPayloadBytes: config.maxPayloadBytes },
     } }, ceilings))
   }
   function stage() {
     hello()
-    app.stage({ ...spec, requireHardware: config.delivery === 'shared-d3d11' })
+    app.stage({ ...spec, requireHardware: config.delivery !== 'bytes' })
   }
   function quote() {
     stage()
-    child.send('Planned', { ...plan, delivery: config.delivery, requireHardware: config.delivery === 'shared-d3d11' })
+    child.send('Planned', { ...plan, delivery: config.delivery, requireHardware: config.delivery !== 'bytes' })
   }
   function serve() {
     quote()

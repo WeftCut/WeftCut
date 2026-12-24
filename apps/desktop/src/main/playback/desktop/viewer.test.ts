@@ -3,10 +3,10 @@ import type { PictureIdentity } from '../../../shared/nativeViewer'
 import { device } from './testing/device'
 import { sendSharedPicture } from '../../frameCarrier/sharedTextureImport'
 import { setup } from '../governor/testing/budgets'
-import { ended, launch, picture, plan, ready, rig } from '../worker/testing/scripted'
+import { ended, launch, picture, plan, ready, rig, spec } from '../worker/testing/scripted'
 import { admission } from './admission'
 import { playbackLog } from './log'
-import { outputProvider } from './outputs'
+import { outputProvider, type Generation } from './outputs'
 import { inspection, viewer } from './policy'
 import { createViewer, type ViewerPage } from './viewer'
 import { readerSchedule, seeds } from './testing/readerSchedule'
@@ -402,4 +402,122 @@ test('idle intervals are silent and each interval with a non-exact tick still re
   advance()
   expect(sink.line).not.toHaveBeenCalled()
   log.cancel()
+})
+
+test.each(['exit', 'ended', 'transfer failure'] as const)('IOSurface rights and charges follow worker and reader ownership through %s', retirement => {
+  const delivery = 'shared-iosurface'
+  const { options, snapshot } = setup()
+  const before = snapshot()
+  const handles = Array.from({ length: viewer.outputCount }, (_, i) => Buffer.alloc(8, i + 1))
+  const pool = { handles, send: vi.fn(), close: vi.fn() }
+  const channel = { name: 'example', accept: vi.fn(), close: vi.fn(), allocate: vi.fn(() => pool) }
+  const texture = vi.fn<ViewerPage['texture']>(async () => {})
+  const view = createViewer({ gpu: null, luid: null, texture, send: vi.fn() },
+    playbackLog({ line: vi.fn(), diagnostic: vi.fn(), failure: vi.fn() }))
+  const outputs = view.launch(channel)
+  const governor = admission(options, delivery, vi.fn(), outputs.provider)
+  const r = rig({ launch: { ...launch, ...viewer.launch(delivery), delivery }, rendezvous: channel, governor,
+    event(e) {
+      outputs.event(e)
+      if (e.kind === 'Ready') {
+        view.serve(e.body.scope)
+        view.observe(picture.publication.epoch)
+      }
+      if (e.kind === 'Picture') view.publish(e)
+    },
+  })
+  r.stage()
+  expect(channel.accept).toHaveBeenCalledExactlyOnceWith(r.child.pid)
+  const sent: bigint[] = []
+  pool.send.mockImplementation((ids: bigint[]) => {
+    expect(r.child.of('Grant')).toEqual([])
+    if (retirement === 'transfer failure') throw Error('send refused')
+    sent.push(...ids)
+  })
+  r.child.send('Planned', { ...plan, adapterLuid: null, delivery, requireHardware: true })
+  if (retirement === 'transfer failure') {
+    expect(r.failures()).toMatchObject([{ kind: 'host', error: Error('send refused') }])
+    expect(r.child.of('Grant')).toEqual([])
+    expect(pool.close).toHaveBeenCalledOnce()
+    expect(snapshot()).toEqual(before)
+    r.child.exit(2)
+    expect(channel.close).toHaveBeenCalledOnce()
+    return
+  }
+  const grant = r.child.of('Grant')[0].body.outputs
+  if (grant.kind !== delivery) throw Error('missing IOSurface grant')
+  expect(grant).toMatchObject({ width: plan.width, height: plan.height, format: 'rgba8', alpha: 'premultiplied' })
+  expect(channel.allocate).toHaveBeenCalledExactlyOnceWith(plan.width, plan.height, viewer.outputCount)
+  expect(new Set(grant.reservationIds).size).toBe(viewer.outputCount)
+  expect(sent).toEqual(grant.reservationIds)
+  r.child.send('Ready', { ...ready, delivery, outputCount: viewer.outputCount })
+  for (const [output, handle] of handles.entries()) {
+    r.child.send('Picture', { ...picture, delivery, publication: { ...picture.publication, output, ticket: BigInt(output + 1) } })
+    expect(texture.mock.calls[output]).toEqual([expect.objectContaining({ delivery }),
+      { width: plan.width, height: plan.height, handle, format: 'rgba' }, expect.any(Function)])
+  }
+  expect(r.failures()).toEqual([])
+  if (retirement === 'ended') r.child.send('Ended', ended)
+  r.child.exit(5)
+  expect(channel.close).toHaveBeenCalledOnce()
+  for (const [, , finish] of texture.mock.calls) {
+    expect(pool.close).not.toHaveBeenCalled()
+    expect(snapshot().buffers.preview_bytes).toBe(Number(plan.outputBytes) * viewer.outputCount)
+    finish()
+    finish()
+  }
+  expect(pool.close).toHaveBeenCalledOnce()
+  expect(snapshot()).toEqual(before)
+  expect(r.child.of('Release')).toEqual([])
+})
+
+test('an IOSurface plan without required hardware sends no rights and returns every charge', () => {
+  const delivery = 'shared-iosurface'
+  const { options, snapshot } = setup()
+  const before = snapshot()
+  const pool = { handles: Array.from({ length: viewer.outputCount }, () => Buffer.alloc(8, 1)), send: vi.fn(), close: vi.fn() }
+  const channel = { name: 'example', accept: vi.fn(), close: vi.fn(), allocate: () => pool }
+  const { provider } = outputProvider(channel, { gpu: null, luid: null }, new Set())
+  const governor = admission(options, delivery, vi.fn(), provider)
+  const r = rig({ launch: { ...launch, ...viewer.launch(delivery), delivery }, rendezvous: channel, governor })
+  r.hello()
+  r.app.stage({ ...spec, requireHardware: false })
+  r.child.send('Planned', { ...plan, delivery, adapterLuid: null, requireHardware: false })
+  expect(r.child.of('DenyPlan')[0].body.detail).toContain('require hardware')
+  expect(pool.send).not.toHaveBeenCalled()
+  expect(pool.close).toHaveBeenCalledOnce()
+  expect(snapshot()).toEqual(before)
+  r.child.exit(2)
+})
+
+test.each(['worker', 'reader'])('IOSurface set capacity returns only after both owners release, %s first', first => {
+  const { options, snapshot } = setup()
+  const before = snapshot()
+  const close = vi.fn()
+  const channel = {
+    name: 'test', accept: vi.fn(), close: vi.fn(),
+    allocate: () => ({ handles: Array.from({ length: viewer.outputCount }, () => Buffer.alloc(8)), send: vi.fn(), close }),
+  }
+  const live = new Set<Generation>()
+  const { provider, sessions } = outputProvider(channel, { gpu: null, luid: null }, live)
+  const delivery = 'shared-iosurface'
+  const governor = admission(options, delivery, vi.fn(), provider)
+  const r = rig({ launch: { ...launch, ...viewer.launch(delivery), delivery }, rendezvous: channel, governor })
+  r.quote()
+  r.child.send('Ready', { ...ready, delivery, outputCount: viewer.outputCount })
+  const generation = sessions.get(plan.scope.session)!
+  r.child.send('Picture', { ...picture, delivery })
+  const releaseReader = generation.imports!.retain(r.pictures()[0].release)
+  const retire = () => r.child.send('Ended', ended)
+  const owners = first === 'worker' ? [retire, releaseReader] : [releaseReader, retire]
+  owners[0]()
+  expect(live.has(generation)).toBe(true)
+  expect(snapshot().buffers.preview_bytes).toBeGreaterThanOrEqual(Number(plan.outputBytes) * viewer.outputCount)
+  expect(close).not.toHaveBeenCalled()
+  owners[1]()
+  expect(r.failures()).toEqual([])
+  expect(close).toHaveBeenCalledOnce()
+  expect(live.has(generation)).toBe(false)
+  expect(sessions.has(plan.scope.session)).toBe(false)
+  expect(snapshot()).toEqual(before)
 })

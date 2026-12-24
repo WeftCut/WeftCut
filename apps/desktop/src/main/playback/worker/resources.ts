@@ -82,8 +82,8 @@ export class Resources {
     if (!width || !height) return invalid('Empty viewer dimensions')
     if (p.output !== 'rgba8') return invalid('Viewer requires RGBA8')
     if (BigInt(width) * BigInt(height) * 4n !== outputBytes) return invalid('Incorrect packed output size')
-    const count = o.kind === 'bytes' ? o.views.length : o.handles.length
-    if (!count || count > 65535) return invalid('Output count outside 1..65535')
+    const count = o.kind === 'bytes' ? o.views.length : o.kind === 'shared-iosurface' ? o.count : o.handles.length
+    if (!Number.isInteger(count) || count < 1 || count > 65535) return invalid('Output count outside 1..65535')
     const viewer = { outputSet, width, height, format: 'rgba8' as const }
     if (o.kind === 'bytes') {
       if (outputBytes > maxPayloadBytes) return invalid('Output exceeds payload limit')
@@ -97,8 +97,13 @@ export class Resources {
       return { ...viewer, kind: 'bytes', count, alpha: 'straight', bytesPerOutput: outputBytes,
         reservationIds: o.views.map(() => ++this.reservation) }
     }
-    const { handles, adapterLuid, ownerPid } = o
     if (!p.requireHardware) return invalid('Shared outputs require hardware')
+    if (o.kind === 'shared-iosurface') {
+      const reservationIds = Array.from({ length: count }, () => ++this.reservation)
+      o.send(reservationIds)
+      return { ...viewer, kind: o.kind, alpha: 'premultiplied', reservationIds }
+    }
+    const { handles, adapterLuid, ownerPid } = o
     if (!p.adapterLuid) return invalid('Missing quoted adapter')
     if (adapterLuid !== p.adapterLuid) return invalid('Adapter differs from quote')
     if (!/^[0-9a-f]{8}:[0-9a-f]{8}$/.test(adapterLuid)) return invalid('Invalid adapter LUID')
@@ -126,7 +131,7 @@ export class Resources {
     if (retainedCredits.some(id => !existing.has(id))) return invalid('Retained credit not offered')
     const outputs = this.describe(p, g.outputs)
     if ('reason' in outputs) return outputs
-    const count = outputs.kind === 'shared-d3d11' ? outputs.handles.length : outputs.count
+    const count = outputs.kind === 'inspection' ? outputs.count : outputs.reservationIds.length
     const body = { scope, command, request, plan, decoderThreads, maxActiveDecoders, allowSpare,
       retainedCredits, outputs, fixedReservation: ++this.reservation }
     const pool: Pool = { scope, outputs: g.outputs, readers: new Map(), retired: false }

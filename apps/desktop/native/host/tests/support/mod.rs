@@ -19,6 +19,8 @@ pub fn launch(mode: Mode) -> worker::Launch {
         worker: U(29),
         #[cfg(windows)]
         owner: None,
+        #[cfg(target_os = "macos")]
+        parent: None,
         mode,
         delivery: Delivery::Bytes,
         limits: Limits {
@@ -119,7 +121,10 @@ impl App {
         output: impl Write + Send + 'static,
         config: &worker::Launch,
     ) -> Self {
-        let offer = config.offer();
+        let offer = Hello {
+            deliveries: vec![config.delivery],
+            ..config.offer()
+        };
         let c = Conversation::new(config.worker, config.limits, offer.clone());
         let (reader, writer) = transport::connect(
             output,

@@ -80,3 +80,15 @@ test('outside E2E viewer modes even malformed thread overrides are ignored', asy
     }
   }
 })
+
+test('only a Mac viewer attempts IOSurface delivery, independently of Windows device capabilities', async () => {
+  const { preferredDelivery } = await policy('viewer')
+  for (const mode of ['1', 'viewer', 'copy'] as const) {
+    for (const adapter of [false, true]) for (const pool of [false, true]) {
+      expect(preferredDelivery('darwin', mode, adapter, pool)).toBe(mode === 'viewer' ? 'shared-iosurface' : 'bytes')
+      expect(preferredDelivery('linux', mode, adapter, pool)).toBe('bytes')
+      const shared = mode === '1' ? adapter : mode === 'viewer' && adapter && pool
+      expect(preferredDelivery('win32', mode, adapter, pool)).toBe(shared ? 'shared-d3d11' : 'bytes')
+    }
+  }
+})

@@ -39,7 +39,7 @@ fn record(sender: &Conversation, from: Endpoint, message: Message) -> Record {
         _ => vec![],
     };
     Record {
-        version: Version::V2,
+        version: Version::CURRENT,
         worker: sender.worker(),
         serial,
         seen: serial.map(|_| sender.seen(from)),

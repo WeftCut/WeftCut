@@ -22,7 +22,7 @@ macro_rules! vocabulary {
 }
 
 vocabulary!(Mode: Viewer, Inspection);
-vocabulary!(Delivery: Bytes, SharedD3d11);
+vocabulary!(Delivery: Bytes, SharedIosurface, SharedD3d11);
 vocabulary!(Format: Rgba8, Working);
 vocabulary!(Rgba: Rgba8);
 vocabulary!(Straight: Straight);
@@ -47,7 +47,7 @@ vocabulary!(ORIGINS, Origin: Resolver, Admission, Worker, Decoder, Renderer, Out
     Main, Preload, Page, DisplayDevice, Benchmark);
 vocabulary!(FAULTS, FaultKind: Transport, Protocol, DeviceLost, Import, Delivery, Presentation, Host);
 vocabulary!(DecodePath: Sw, D3d11va, Nvdec, Vaapi, Videotoolbox);
-vocabulary!(Outputs: Bytes, SharedD3d11, Inspection);
+vocabulary!(Outputs: Bytes, SharedIosurface, SharedD3d11, Inspection);
 vocabulary!(VIOLATIONS, Violation: Magic, Version, Kind, Flags, Limit, Payload, Json, Serial,
     Seen, Feature, Mode, Delivery, Handshake, Worker, Direction, Graph, Answer, Credits,
     Binding, Closed);
@@ -166,9 +166,12 @@ fn every_kind_variant_and_member_shape_has_an_example() {
     let outputs = || bodies!(Grant).map(|g| &g.outputs);
     members(outputs().filter(|o| matches!(o, Outputs::Bytes { .. })));
     members(outputs().filter(|o| matches!(o, Outputs::SharedD3d11 { .. })));
+    members(outputs().filter(|o| matches!(o, Outputs::SharedIosurface { .. })));
     covers(outputs());
     covers(outputs().filter_map(|o| match o {
-        Outputs::Bytes { format, .. } | Outputs::SharedD3d11 { format, .. } => Some(format),
+        Outputs::Bytes { format, .. }
+        | Outputs::SharedD3d11 { format, .. }
+        | Outputs::SharedIosurface { format, .. } => Some(format),
         Outputs::Inspection { .. } => None,
     }));
     covers(outputs().filter_map(|o| match o {

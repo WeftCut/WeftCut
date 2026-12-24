@@ -431,3 +431,27 @@ test('ledger, buffer and session returns share one cancellable wake per turn', a
   expect(listeners.size).toBe(0)
   expect(wake).toHaveBeenCalledOnce()
 })
+
+test('equal IOSurface and D3D11 sets take exactly the same charges without byte packets', () => {
+  function charge(delivery: 'shared-iosurface' | 'shared-d3d11') {
+    const { governor, policy, snapshot } = setup({ delivery, outputs: {
+      kind: delivery,
+      acquire(_, count) {
+        const lease = { release: vi.fn() }
+        return delivery === 'shared-iosurface' ? { kind: delivery, count, send: vi.fn(), lease }
+          : { kind: delivery, ownerPid: 1, handles: Array.from({ length: count }, (_, i) => BigInt(i + 1)), adapterLuid: plan.adapterLuid!, lease }
+      },
+    } })
+    const before = snapshot()
+    policy.outputCount = 3
+    const grant = accepted(governor.plan({ ...plan, delivery, requireHardware: true }, new Map()))
+    grant.fixed.release()
+    const charged = snapshot()
+    const bytes = policy.outputCount * Number(plan.outputBytes)
+    expect(charged).toMatchObject({ buffers: { preview_bytes: bytes }, held: Math.ceil(bytes / MIB) })
+    grant.outputs.lease.release()
+    expect(snapshot()).toEqual(before)
+    return charged
+  }
+  expect(charge('shared-iosurface')).toEqual(charge('shared-d3d11'))
+})

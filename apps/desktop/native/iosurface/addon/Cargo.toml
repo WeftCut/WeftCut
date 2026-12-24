@@ -1,0 +1,14 @@
+[package]
+name = "weftcut-iosurface-addon"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+weftcut-iosurface = { path = ".." }
+napi = { version = "3", default-features = false, features = ["napi6", "dyn-symbols"] }
+napi-derive = "3"

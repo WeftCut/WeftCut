@@ -238,3 +238,43 @@ test('stderr cuts long unterminated lines at complete UTF-8 characters and resum
   expect(lines).toEqual([['abc', true], ['xy猫', false], ['unter', true]])
   expect(r.archive().stderr).toBe('nated')
 })
+
+test('a refused Mach peer never stages or issues a grant and closes the channel on exit', () => {
+  const child = new Child()
+  const channel = { name: 'test.launch', accept: vi.fn(() => { throw Error('foreign peer') }), close: vi.fn() }
+  const spawn = vi.fn((_file: string, _args: string[]) => child)
+  const r = rig({ spawn, launch: { ...launch, delivery: 'shared-iosurface' }, rendezvous: channel }, new Bank(), child)
+  const args = spawn.mock.calls[0][1]
+  expect(args[args.indexOf('--rendezvous') + 1]).toBe(channel.name)
+  expect(args[args.indexOf('--delivery') + 1]).toBe('shared-iosurface')
+  expect(child.of('Hello')[0].body.deliveries).toEqual(['shared-iosurface'])
+  r.app.stage(spec)
+  r.hello()
+  expect(channel.accept).toHaveBeenCalledExactlyOnceWith(child.pid)
+  expect(r.failures()).toMatchObject([{ kind: 'host' }])
+  expect(child.writes.map(h => h.kind)).toEqual(['Hello'])
+  child.exit(2)
+  expect(channel.close).toHaveBeenCalledOnce()
+})
+
+test('a fractional IOSurface count cannot send a partial reservation list', () => {
+  const delivery = 'shared-iosurface'
+  const bank = new Bank()
+  const send = vi.fn()
+  const r = rig({
+    launch: { ...launch, delivery },
+    rendezvous: { name: 'example', accept: vi.fn(), close: vi.fn() },
+    governor: {
+      plan(quote) {
+        const grant = bank.plan(quote)
+        return { ...grant, outputs: { kind: delivery, send, count: 1.5, lease: grant.outputs.lease } }
+      },
+      capacity: q => bank.capacity(q),
+    },
+  })
+  r.quote()
+  expect(send).not.toHaveBeenCalled()
+  expect(r.child.of('DenyPlan')[0].body.detail).toContain('Output count')
+  bank.check()
+  r.child.exit(2)
+})

@@ -121,3 +121,18 @@ it('keeps output textures open until the worker and every import have released t
   expect(releaseFirstTicket).toHaveBeenCalledOnce()
   expect(close).toHaveBeenCalledOnce()
 })
+
+it('imports a viewer IOSurface as RGBA with its CF reference and no NT handle', async () => {
+  const { importIOSurface } = await import('./sharedTextureImport')
+  const handle = Buffer.alloc(8, 9)
+  const done = vi.fn()
+  await sendSharedPicture(importIOSurface(sharedTexture.importSharedTexture, handle),
+    sharedTexture.sendSharedTexture, frame, texture, {}, done)
+  const [{ textureInfo, allReferencesReleased }] = vi.mocked(sharedTexture.importSharedTexture).mock.calls[0]
+  expect(textureInfo.handle).toEqual({ ioSurface: handle })
+  expect(textureInfo.pixelFormat).toBe('rgba')
+  expect(textureInfo.colorSpace).toMatchObject({ transfer: 'srgb', matrix: 'rgb' })
+  expect(done).not.toHaveBeenCalled()
+  allReferencesReleased!()
+  expect(done).toHaveBeenCalledOnce()
+})

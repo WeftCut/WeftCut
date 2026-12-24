@@ -110,7 +110,7 @@ function convert(field: Field, value: unknown, path: string, writing: boolean): 
 }
 
 export const prefixSize = 24
-export const version = { major: 2, minor: 0 } as const
+export const version = { major: 3, minor: 0 } as const
 
 export interface Prefix<K extends Kind = Kind> {
   kind: K

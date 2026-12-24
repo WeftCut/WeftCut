@@ -4,9 +4,10 @@ import { connect, WireError, type Body, type Link } from '../wire'
 import type { Child, Exit, Failed, Failure, Host, Launch, Worker } from './contract'
 import { Ledger } from './ledger'
 
-function args(l: Launch) {
+function args(l: Launch, rendezvous?: Host['rendezvous']) {
   const options = {
     worker: l.worker, mode: l.mode, delivery: l.delivery,
+    ...(rendezvous && { rendezvous: rendezvous.name }),
     'max-header-bytes': l.maxHeaderBytes, 'max-payload-bytes': l.maxPayloadBytes,
     lifecycle: l.lifecycle, progress: l.progress, pictures: l.pictures, 'picture-bytes': l.pictureBytes,
     'progress-us': l.progressUs, 'retirement-ms': l.retirementMs, 'software-threads': l.softwareThreads,
@@ -160,6 +161,7 @@ export function startWorker(host: Host): Worker {
   function gone(result: Exit) {
     if (exit) return
     exit = result
+    host.rendezvous?.close()
     cancelAll()
     if (guarded) hook('release')
   }
@@ -184,7 +186,7 @@ export function startWorker(host: Host): Worker {
 
   const handshake = watch('handshake')
   try {
-    child = (host.spawn ?? spawn)(host.binary, args(launch), { env: host.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    child = (host.spawn ?? spawn)(host.binary, args(launch, host.rendezvous), { env: host.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   } catch (e) {
     spawnFailure(errorOf(e))
     return ledger
@@ -213,7 +215,13 @@ export function startWorker(host: Host): Worker {
       record(h, payload, sender) {
         if (diagnosis || settled) return
         try {
-          if (h.kind === 'HelloAck') handshake()
+          if (h.kind === 'HelloAck') {
+            if (host.rendezvous) {
+              if (!pid) throw Error('missing IOSurface peer')
+              host.rendezvous.accept(pid)
+            }
+            handshake()
+          }
           if (h.kind === 'ProtocolError') return fail({ kind: 'peer', body: h.body })
           if (h.kind === 'Bye') {
             bye = h.body

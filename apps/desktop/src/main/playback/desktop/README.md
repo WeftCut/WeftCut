@@ -7,7 +7,7 @@ Pixi presents the preview in every mode.
 | Value | Worker | Editor preload |
 | --- | --- | --- |
 | `1` | Inspection, shared on Windows with a hardware adapter, bytes otherwise | Clock only |
-| `viewer` | Viewer, shared on Windows with a hardware adapter, bytes otherwise | Clock and bitmap conversion |
+| `viewer` | Viewer, shared on capable Windows and macOS hosts, bytes otherwise | Clock and bitmap conversion |
 | `copy` | Viewer, always bytes | Clock and bitmap conversion |
 
 [createPlayback](index.ts) owns one [document attachment](../document/README.md).
@@ -59,9 +59,29 @@ sets a new baseline.
 ## Viewer ownership
 
 On Windows an adapter LUID enables `shared-d3d11` for inspection and
-the viewer. The viewer also needs a GPU pool. Other launches use `bytes`
-and allow a software compositor. A change to the clip mix keeps the launch
-and its output provider.
+the viewer. The viewer also needs a GPU pool. On macOS the viewer opens
+[a channel](iosurface.ts) with the [IOSurface addon](../../../../native/iosurface/README.md)
+for each worker. A change to the clip mix keeps the launch and its output
+provider.
+
+### IOSurface fallback
+
+- Missing addon or failed bootstrap registration selects bytes before spawn.
+- Until HelloAck, a failed launch or peer check triggers a byte launch.
+  A wire version mismatch stops playback on either delivery.
+- After HelloAck, a host failure during the rights transfer, refusal of
+  the hardware adapter or refusal of the output allocation triggers the
+  same fallback. Other worker failures and ordinary admission denials
+  follow the normal document rules.
+- From Planned until Ready, a host Invalid or output failure for the
+  binding session also triggers fallback. An already serving scene can
+  end during a replacement. Its output failures belong to that scene.
+- Only the current worker can trigger the change. Its replacement serves
+  the same document on bytes for that worker's lifetime. Detaching cancels
+  a pending replacement. The next independent launch tries a new channel.
+  Adapter refusal describes one device creation attempt. Retrying at the
+  next independent launch allows recovery after GPU loss or temporary
+  device exhaustion without retrying on every edit.
 
 [Output providers](outputs.ts) allocate a fresh set per grant. The governor
 charges it through the worker ledger's set lease. The limit in [policy.ts](policy.ts)

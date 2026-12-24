@@ -96,7 +96,8 @@ export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor
       if ('reason' in outputs) return outputs
       const storage = outputs.lease
       set.hold(() => storage.release())
-      const actual = outputs.kind === 'bytes' ? outputs.views.length : outputs.kind === 'shared-d3d11' ? outputs.handles.length : 1
+      const actual = outputs.kind === 'bytes' ? outputs.views.length : outputs.kind === 'shared-d3d11' ? outputs.handles.length
+        : outputs.kind === 'shared-iosurface' ? outputs.count : 1
       if (outputs.kind !== provider.kind || actual !== count) {
         return limit('refused', `Expected ${provider.kind}, got ${outputs.kind}`, count, 0, actual)
       }

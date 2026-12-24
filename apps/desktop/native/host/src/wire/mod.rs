@@ -8,7 +8,7 @@ macro_rules! table {
                 { major: u16, minor: u16, mode: Mode, deliveries: Vec<Delivery>, features: Vec<String>, limits: Limits };
             3 Main Stage "Parked or serving without a pending graph change. command:U host intent, view,revision:U host scope, project:object and paths:string map feed project::describe and its resolver. Stage supplies delivery:Delivery, output:Format, requireHardware:bool (AdapterPolicy), policy:Policy."
                 { command: U, view: U, revision: U, project: serde_json::Map<String, serde_json::Value>, paths: std::collections::BTreeMap<String, String>, delivery: Delivery, output: Format, require_hardware: bool, policy: Policy };
-            4 Main Grant "Once per live Planned. scope:S, command:U and request:U echo Planned. Grant supplies plan:U, decoderThreads,maxActiveDecoders:u32, allowSpare:bool, retainedCredits:U[] (retained), outputs:Outputs (binding). Shared outputs require the non-null adapterLuid from Planned. fixedReservation:U is the host charge ID."
+            4 Main Grant "Once per live Planned. scope:S, command:U and request:U echo Planned. Grant supplies plan:U, decoderThreads,maxActiveDecoders:u32, allowSpare:bool, retainedCredits:U[] (retained), outputs:Outputs (binding). D3D11 outputs require the non-null adapterLuid from Planned. fixedReservation:U is the host charge ID."
                 { scope: Scope, command: U, request: U, plan: U, decoder_threads: u32, max_active_decoders: u32, allow_spare: bool, retained_credits: Vec<U>, fixed_reservation: U, outputs: Outputs };
             5 Main DenyPlan "Instead of Grant. scope:S, command,plan,request:U echo Planned. reason:Denial for Reply::deny, detail:string from main."
                 { scope: Scope, command: U, request: U, plan: U, reason: Denial, detail: String };
@@ -72,7 +72,7 @@ macro_rules! endpoint {
 
 macro_rules! kinds {
     ($($number:literal $from:ident $kind:ident $doc:literal $fields:tt;)*) => {
-        /// Protocol 2.0 message table. Numbers 2 and 102 are unassigned.
+        /// Protocol 3.0 message table. Numbers 2 and 102 are unassigned.
         /// Either permits Main (application) or Worker. Only Picture can carry bytes.
         /// Header members are required, including nullable (?) members. U and I
         /// denote unsigned and signed 64-bit decimal strings. S means Scope.
@@ -222,9 +222,9 @@ impl Serial {
 
 /// Choose the first main preference supported by the worker. Main's
 /// features are mandatory, the worker lists all supported names. For
-/// unextended 2.0 both lists are empty. Version and limits use minima.
+/// unextended 3.0 both lists are empty. Version and limits use minima.
 pub fn negotiate(main: &Hello, worker: &Hello) -> Result<HelloAck, Violation> {
-    if main.major != worker.major || main.major != Version::V2.major {
+    if main.major != worker.major || main.major != Version::CURRENT.major {
         return Err(Violation::Version);
     }
     if main.mode != worker.mode {

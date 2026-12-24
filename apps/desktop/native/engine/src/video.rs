@@ -11,6 +11,9 @@ use wgpu::{Backends, Device, DeviceType};
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub(crate) mod interop;
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub(crate) mod iosurface;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 

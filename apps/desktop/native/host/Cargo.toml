@@ -24,3 +24,7 @@ weftcut-d3d = { path = "../d3d" }
 
 [target.'cfg(windows)'.dev-dependencies]
 weftcut-d3d = { path = "../d3d", features = ["test-support"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-io-surface = { version = "0.3", default-features = false, features = ["IOSurfaceTypes"] }
+weftcut-iosurface = { path = "../iosurface" }

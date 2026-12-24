@@ -38,6 +38,9 @@ fn invalid(why: &str) -> Rejection {
 }
 
 fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary), Rejection> {
+    if s.delivery == w::Delivery::SharedIosurface && !s.require_hardware {
+        return Err(invalid("IOSurface output requires hardware"));
+    }
     let project = Value::Object(s.project);
     let resolve = |id: &str| {
         s.paths

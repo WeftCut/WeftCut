@@ -166,12 +166,24 @@ Every replacement rebuilds its compositor and imports. The first demand on a mat
 
 The queue orders drawing before the independent copy. `draw_record_submit_total_us`
 measures CPU time spent recording and submitting draws. Readback waits for mapping, texture copies
-wait for their submission, and shared publication waits for the fence after
+wait for their submission, and Windows shared publication waits for the fence after
 the On12 flush. Only a secured copy can be published.
 
 Choose `OutputFormat::Working` for premultiplied working-space RGBA half floats and call `Picture::read_working`. Choose `OutputFormat::Rgba8` for premultiplied RGBA bytes and call `Picture::read_rgba`. These methods return independent vectors. To reuse storage across pictures, pass a mutable vector to `Picture::read_working_into` (half-float bits in `Vec<u16>`) or `Picture::read_rgba_into` (`Vec<u8>`). Each method replaces the contents and grows the vector only when needed. The engine reuses an aligned staging buffer for the lifetime of the target. To keep a picture on the device, allocate a texture with `Target::allocate` at bind time and use `Picture::copy_to` in the copy callback.
 
 On Windows, shared input and output use keyed RGBA8 surfaces on the producer's DX12 adapter. Supply an owned NT handle and its adapter LUID. For shared output bind each destination using `SharedOutput::bind`, call `write` during copy, and drop the bindings in `unbind`. The shared input is already eight-bit opaque working RGB. Use the plane route to retain ten-bit input precision.
+
+On macOS choose `AdapterPolicy::RequireHardware` and `OutputFormat::Rgba8`.
+At bind, pass `SharedOutput::bind(target, storage.clone())` a retained
+`objc2_io_surface::IOSurfaceRef` per destination. Use the canvas extent,
+no planes, four bytes per pixel and the `RGBA` fourcc. Keep each surface
+exclusive to one slot. The engine wraps it on the canvas Metal device.
+Call `slot.write(&picture)?` in `Sink::copy`. On return the GPU has
+finished writing premultiplied RGBA8. The consumer may read it at publish.
+Drop bindings in `unbind` and keep the consumer's storage through release.
+
+Run `cargo run -p weftcut-engine --example analyze -- --iosurface` on macOS
+to compute the same checksums from a [single in-process slot](examples/analyze/iosurface.rs).
 
 ## Asynchronous hosts
 

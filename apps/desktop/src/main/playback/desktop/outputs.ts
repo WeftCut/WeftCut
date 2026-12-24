@@ -3,6 +3,7 @@ import type { MotifNativeGpu, MotifPool } from '../../motif/native'
 import type { OutputProvider } from '../governor'
 import type { Body } from '../wire'
 import type { Denial, Launch, Outputs } from '../worker'
+import type { SurfaceChannel } from './iosurface'
 import { viewer } from './policy'
 
 export interface Device {
@@ -29,7 +30,7 @@ function bytes({ outputBytes }: Quote, count: number, release: () => void): Outp
   return { kind: 'bytes', views, lease: { release } }
 }
 
-function shared(device: Device, quote: Quote, count: number, set: Generation, release: () => void): Outputs | Denial {
+function d3d(device: Device, quote: Quote, count: number, set: Generation, release: () => void): Outputs | Denial {
   const { adapterLuid, width, height } = quote
   if (!adapterLuid || !device.luid || adapterLuid !== device.luid) {
     return { reason: 'refused', detail: 'Missing or mismatched D3D11 adapter' }
@@ -61,11 +62,13 @@ function shared(device: Device, quote: Quote, count: number, set: Generation, re
   return { kind: 'shared-d3d11', ownerPid: process.pid, adapterLuid, handles, lease: { release: set.imports.releaseWorker } }
 }
 
-// Session and actual output set numbers are unique only within a launch.
-export function outputProvider(delivery: Launch['delivery'], device: Device, live: Set<Generation>) {
+export type OutputRoute = Exclude<Launch['delivery'], 'shared-iosurface'> | SurfaceChannel
+
+export function outputProvider(route: OutputRoute, device: Device, live: Set<Generation>) {
+  // Session and actual output set numbers are unique only within a launch.
   const sessions = new Map<bigint, Generation>()
   const provider: OutputProvider = {
-    kind: delivery,
+    kind: typeof route === 'string' ? route : 'shared-iosurface',
     acquire(quote, count) {
       if (live.size >= viewer.sets) {
         return { reason: 'resource', detail: `Viewer sets asked=1 held=${live.size} limit=${viewer.sets}` }
@@ -76,7 +79,13 @@ export function outputProvider(delivery: Launch['delivery'], device: Device, liv
         sessions.delete(session)
         live.delete(set)
       }
-      const result = delivery === 'bytes' ? bytes(quote, count, release) : shared(device, quote, count, set, release)
+      let result: Outputs | Denial
+      if (typeof route !== 'string') {
+        const pool = route.allocate(width, height, count)
+        set.textures = pool.handles.map(handle => ({ width, height, handle, format: 'rgba' }))
+        set.imports = trackSharedOutput(() => { pool.close(); release() })
+        result = { kind: 'shared-iosurface', count: pool.handles.length, send: pool.send, lease: { release: set.imports.releaseWorker } }
+      } else result = route === 'bytes' ? bytes(quote, count, release) : d3d(device, quote, count, set, release)
       if (!('reason' in result)) {
         sessions.set(session, set)
         live.add(set)

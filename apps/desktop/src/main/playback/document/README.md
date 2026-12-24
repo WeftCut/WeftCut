@@ -27,10 +27,10 @@ can keep the serving scope.
 
 Choose `delivery` once for the launch. Resolve each source independently.
 A D3D11VA choice becomes software under `bytes`. All other lanes keep
-their resolved inputs under either delivery.
+their resolved inputs under any delivery.
 
-Set `requireHardware` for a hardware compositor with byte delivery. Shared D3D11
-always requires one. This is independent of decoder selection. Both
+Set `requireHardware` for a hardware compositor with byte delivery. Both shared
+deliveries require one. This is independent of decoder selection. Both
 modes request RGBA8. The viewer requires it, and inspection needs only
 selection metadata, so working-format output adds no information.
 

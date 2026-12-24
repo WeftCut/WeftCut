@@ -586,11 +586,11 @@ pub(super) enum Point {
     After(Kind),
     Quoting,
     Publishing,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     Written,
     #[cfg(windows)]
     Duplicate(u64),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     ImportsDropped(bool),
     Rejected,
     Refusing,
@@ -1361,4 +1361,24 @@ fn shared_offer_requires_a_windows_owner() {
         config.owner = Some(weftcut_d3d::HandleOwner::current().unwrap());
         assert_eq!(config.offer().deliveries, [Delivery::SharedD3d11]);
     }
+}
+
+#[test]
+fn iosurface_is_not_offered_without_a_parent_channel() {
+    let mut config = launch(Mode::Viewer);
+    config.delivery = Delivery::SharedIosurface;
+    assert!(config.offer().deliveries.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn even_a_connected_inspector_cannot_offer_iosurfaces() {
+    let name = format!("test.inspect.{}", std::process::id());
+    let _main = weftcut_iosurface::Inbox::register(&name).unwrap();
+    let mut config = launch(Mode::Inspection);
+    config.delivery = Delivery::SharedIosurface;
+    config.parent = Some(Arc::new(weftcut_iosurface::Parent::connect(&name).unwrap()));
+    assert!(config.offer().deliveries.is_empty());
+    config.mode = Mode::Viewer;
+    assert_eq!(config.offer().deliveries, [Delivery::SharedIosurface]);
 }

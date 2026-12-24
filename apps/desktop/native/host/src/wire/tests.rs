@@ -13,7 +13,7 @@ pub(crate) const S: Scope = Scope {
 
 pub(crate) fn offer() -> Hello {
     Hello {
-        major: 2,
+        major: Version::CURRENT.major,
         minor: 0,
         mode: Mode::Viewer,
         deliveries: vec![Delivery::Bytes],
@@ -244,7 +244,7 @@ pub(crate) fn record(message: impl Into<Message>, serial: u64) -> Record {
         _ => vec![],
     };
     Record {
-        version: Version::V2,
+        version: Version::CURRENT,
         worker: U(1),
         serial: (serial != 0).then_some(U(serial)),
         seen: (serial != 0).then_some(U(0)),
@@ -450,22 +450,24 @@ fn negotiation_intersects_offers_and_requires_all_features() {
 
 #[test]
 fn shared_picture_cannot_carry_pixel_bytes() {
-    let mut r = record(
-        Picture {
-            delivery: Delivery::SharedD3d11,
-            ..picture()
-        },
-        1,
-    );
-    let mut frame = bytes(&r);
-    frame[16..24].copy_from_slice(&8u64.to_le_bytes());
-    frame.extend_from_slice(&[0; 8]);
-    assert!(matches!(
-        Record::read(&mut frame.as_slice(), &mut vec![], LIMITS, Some(8)),
-        Err(ReadError::Protocol(Violation::Payload))
-    ));
-    r.payload = vec![0; 8];
-    assert!(r.write(&mut vec![], LIMITS, Some(8)).is_err());
+    for delivery in [Delivery::SharedD3d11, Delivery::SharedIosurface] {
+        let mut r = record(
+            Picture {
+                delivery,
+                ..picture()
+            },
+            1,
+        );
+        let mut frame = bytes(&r);
+        frame[16..24].copy_from_slice(&8u64.to_le_bytes());
+        frame.extend_from_slice(&[0; 8]);
+        assert!(matches!(
+            Record::read(&mut frame.as_slice(), &mut vec![], LIMITS, Some(8)),
+            Err(ReadError::Protocol(Violation::Payload))
+        ));
+        r.payload = vec![0; 8];
+        assert!(r.write(&mut vec![], LIMITS, Some(8)).is_err());
+    }
 }
 
 #[test]
@@ -558,7 +560,7 @@ fn legacy_transport_fields_and_major_are_rejected() {
         assert_eq!(Message::decode(message.kind(), json), Err(Violation::Json));
     }
     let old = Hello {
-        major: 1,
+        major: 2,
         ..offer()
     };
     assert_eq!(negotiate(&old, &offer()), Err(Violation::Version));
@@ -577,7 +579,7 @@ fn stage_input_keeps_the_applications_binary64_value() {
     object["seen"] = "0".into();
     let header = serde_json::to_vec(&object).unwrap();
     let mut frame = vec![0; Prefix::LEN];
-    Prefix::checked(Version::V2, Kind::Stage, header.len(), 0, LIMITS, None)
+    Prefix::checked(Version::CURRENT, Kind::Stage, header.len(), 0, LIMITS, None)
         .unwrap()
         .encode(&mut frame)
         .unwrap();

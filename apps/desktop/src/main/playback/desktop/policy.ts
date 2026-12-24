@@ -77,6 +77,13 @@ export const inspection = {
   history: 512, // Bound the E2E journal while retaining several seconds at 120 fps.
 } as const
 
+export function preferredDelivery(platform: NodeJS.Platform, mode: '1' | 'viewer' | 'copy', adapter: boolean, pool: boolean) {
+  if (mode === 'copy') return 'bytes'
+  if (platform === 'darwin' && mode === 'viewer') return 'shared-iosurface'
+  if (platform === 'win32' && adapter && (mode === '1' || pool)) return 'shared-d3d11'
+  return 'bytes'
+}
+
 export function installation(dir: string, platform: NodeJS.Platform, environment: NodeJS.ProcessEnv) {
   const windows = platform === 'win32'
   const path = windows ? win32 : posix

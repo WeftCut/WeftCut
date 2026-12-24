@@ -125,12 +125,11 @@ class View {
 
   private stage(attempt: Attempt, prepared: Prepared) {
     const { project, paths } = prepared
-    const { delivery } = this.host
     if (!this.current(attempt)) return
     if (!this.process) {
       const process: Process = { owner: attempt }
       this.process = process
-      const worker = this.host.launch({ mode: this.host.mode, delivery }, e => this.receive(process, e))
+      const worker = this.host.launch({ mode: this.host.mode, delivery: this.host.delivery }, e => this.receive(process, e))
       if (this.process !== process) {
         worker.shutdown('retired')
         return
@@ -143,7 +142,7 @@ class View {
     const { view } = this
     const { revision } = attempt
     const accepted = process.worker!.stage({
-      view, revision, project, paths, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || delivery === 'shared-d3d11',
+      view, revision, project, paths, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
     }, () => {
       process.owner = attempt
       if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision })

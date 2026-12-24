@@ -4,18 +4,18 @@ import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
 import type { PictureIdentity, Screen, Tick } from '../../src/shared/nativeViewer'
 import { forceCloseApp, importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { waitForProject } from './helpers/nativeViewer'
+import { expectedDelivery, waitForProject } from './helpers/nativeViewer'
 import { alive } from './helpers/standIn'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
-const delivery = mode === 'viewer' && process.platform === 'win32' ? 'shared-d3d11' : 'bytes'
 const timeout = 90_000
 const start = 500_000
 const first = 1_000_000
 const second = 1_500_000
 type Held = PictureIdentity & { pixels: number[][] }
 type Snapshot = {
+  delivery: PictureIdentity['delivery']
   events: { kind: string, body?: {
     scope: Pick<PictureIdentity, 'view' | 'revision'>
     publication: Pick<PictureIdentity, 'epoch' | 'positionUs'>
@@ -76,9 +76,10 @@ async function held(app: ElectronApplication, page: Page, position: number, afte
     const at = (frame.width * y + x) * 4
     expect([...frame.data.subarray(at, at + 4)]).toEqual(picture.pixels[i])
   }
-  expect(picture.delivery).toBe(delivery)
+  const { delivery, events } = await snapshot(app)
+  expect(delivery).toBe(expectedDelivery(mode))
+  expect(picture.delivery).toBe(expectedDelivery(mode))
   expect(BigInt(picture.epoch)).toBeGreaterThan(BigInt(Number.MAX_SAFE_INTEGER))
-  const { events } = await snapshot(app)
   expect(events).toContainEqual(expect.objectContaining({
     kind: 'Picture', body: expect.objectContaining({
       scope: expect.objectContaining({ view: picture.view, revision: picture.revision }),
@@ -223,7 +224,7 @@ test('the canvas follows selection through seeks, edits, undo, capture, reload a
     await waitForProject(page, projectId, timeout)
     await seek(page, first)
     await held(app, page, first)
-    const { pids } = await snapshot(app)
+    const { pids, delivery } = await snapshot(app)
     expect(pids.some(alive)).toBe(true)
     await app.close()
     await expect.poll(() => pids.filter(alive), { timeout }).toEqual([])
@@ -237,7 +238,7 @@ test('killing main with a held picture leaves no viewer worker', async () => {
   try {
     await place(page)
     await held(app, page, first)
-    const { pids } = await snapshot(app)
+    const { pids, delivery } = await snapshot(app)
     expect(pids.some(alive)).toBe(true)
     const main = await app.evaluate(() => process.pid)
     const pause = new Int32Array(new SharedArrayBuffer(4))
@@ -270,7 +271,8 @@ test('each transport break advances once and every playing tick borrows only a d
         && tick.tickUs === '4000000' && tick.pixels[0][3] === 128
     }, undefined, { timeout })
     const pixel = await page.evaluate(() => window.__weftcutTest!.nativeVideoPicture!([[70, 50]]))
-    expect(pixel?.picture?.delivery).toBe(delivery)
+    expect((await snapshot(app)).delivery).toBe(expectedDelivery(mode))
+    expect(pixel?.picture?.delivery).toBe(expectedDelivery(mode))
     expect(pixel?.pixels).toEqual([[255, 0, 255, 128]])
 
     const shown = await capturedPixel(page, 70, 50)

@@ -5,7 +5,7 @@ import { copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { interiorTolerance } from './helpers/nativeViewer'
+import { expectedDelivery, interiorTolerance } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
@@ -148,10 +148,13 @@ test('software decode of one saved project agrees across the entire captured RGB
     for (const [scene, expected] of frames) {
       const actual = await capture(page, scene, true)
       const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
-      const { events } = JSON.parse(await app.evaluate(({ app }) =>
+      const { events, delivery } = JSON.parse(await app.evaluate(({ app }) =>
         (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
+        delivery: string
         events: { kind: string, scope?: { view: string, revision: string }, lanes?: string[] }[]
       }
+      expect(delivery).toBe(expectedDelivery(mode))
+      expect(picture.delivery).toBe(expectedDelivery(mode))
       expect(events, scene.name).toContainEqual(expect.objectContaining({
         kind: 'Picture', body: expect.objectContaining({
           scope: expect.objectContaining({ view: picture.view, revision: picture.revision }),
@@ -169,7 +172,6 @@ test('software decode of one saved project agrees across the entire captured RGB
 
 test('H.264 and MPEG-2 share one picture with independently selected decoders @serial', async () => {
   test.setTimeout(420_000)
-  const shared = mode === 'viewer' && process.platform === 'win32'
   async function render(viewer: string, software: boolean) {
     const { app, page } = await launchApp({ env: { WEFTCUT_NATIVE_VIDEO: viewer,
       WEFTCUT_FORCE_HW_LANE: software ? 'software' : '' } })
@@ -202,19 +204,20 @@ test('H.264 and MPEG-2 share one picture with independently selected decoders @s
       expect(left[2]).toBeGreaterThan(left[0])
       expect(right[1]).toBeGreaterThan(right[2])
       const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
-      const { events } = JSON.parse(await app.evaluate(({ app }) =>
+      const { events, delivery } = JSON.parse(await app.evaluate(({ app }) =>
         (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
+        delivery: string
         events: { kind: string, scope?: { view: string, revision: string }, delivery?: string,
           clips?: { layerId: string, lane: string }[] }[]
       }
       const plan = events.findLast(e => e.kind === 'Planned' && e.scope?.view === picture.view
         && e.scope.revision === picture.revision)
-      const textures = shared && viewer === 'viewer'
-      expect(plan?.delivery).toBe(textures ? 'shared-d3d11' : 'bytes')
-      expect(picture.delivery).toBe(textures ? 'shared-d3d11' : 'bytes')
+      expect(delivery).toBe(expectedDelivery(viewer))
+      expect(plan?.delivery).toBe(expectedDelivery(viewer))
+      expect(picture.delivery).toBe(expectedDelivery(viewer))
       const lanes = new Map(plan?.clips?.map(c => [c.layerId, c.lane]))
       expect(lanes.get(mpeg2)).toBe('sw')
-      if (software || process.platform === 'win32') expect(lanes.get(h264)).toBe(software || !textures ? 'sw' : 'd3d11va')
+      if (software || process.platform === 'win32') expect(lanes.get(h264)).toBe(software || delivery !== 'shared-d3d11' ? 'sw' : 'd3d11va')
       else expect(['sw', 'videotoolbox', 'nvdec', 'vaapi']).toContain(lanes.get(h264))
       expect(events).toContainEqual(expect.objectContaining({
         kind: 'Picture', body: expect.objectContaining({
@@ -227,6 +230,6 @@ test('H.264 and MPEG-2 share one picture with independently selected decoders @s
     } finally { await app.close() }
   }
   const reference = await render('copy', true)
-  if (shared) compare('software shared', reference, await render('viewer', true))
+  if (mode === 'viewer') compare('software viewer', reference, await render('viewer', true))
   compare('pair', reference, await render(mode!, false))
 })

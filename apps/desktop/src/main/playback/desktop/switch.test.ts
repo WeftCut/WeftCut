@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { PERFORMANCE_DEFAULTS } from '../../../shared/performance-settings'
 import { viewerIpc } from '../../../shared/nativeViewer'
-import { app } from 'electron'
+import { app, sharedTexture } from 'electron'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { hardwareEnvironment, loadInspection } from '../../desktopEnvironment'
 import type { Host } from '../worker'
@@ -28,7 +28,10 @@ function report(editor: { send: ReturnType<typeof vi.fn>, ipc: EventEmitter }, s
 }
 
 const spies = vi.hoisted(() => ({ loaded: vi.fn(), spawn: vi.fn(), quit: vi.fn(), fork: vi.fn() }))
-vi.mock('electron', () => ({ app: Object.assign(new EventEmitter(), { quit: spies.quit }), utilityProcess: { fork: spies.fork } }))
+vi.mock('electron', () => ({
+  app: Object.assign(new EventEmitter(), { quit: spies.quit }), utilityProcess: { fork: spies.fork },
+  sharedTexture: { importSharedTexture: vi.fn(), sendSharedTexture: vi.fn() },
+}))
 vi.mock('node:fs', async actual => ({ ...await actual<typeof import('node:fs')>(), existsSync: () => true }))
 vi.mock('./electron', async actual => { spies.loaded(); return actual() })
 vi.mock('../worker', () => ({
@@ -242,7 +245,7 @@ test('the viewer uses the application pool interface and its adapter identity', 
   host.quit()
 })
 
-async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), adapter: Device = device()) {
+async function platformEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), adapter: Device = device(), platform = 'win32') {
   const module = (await loadInspection(false, mode))!
   const desktop = await import('.')
   const { options, settings, limits, background } = setup()
@@ -255,7 +258,7 @@ async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), ada
   const editor = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn() })
   const frame = vi.fn((): object => { throw Error('frame detached') })
   Object.defineProperty(editor, 'mainFrame', { get: frame })
-  vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' } }))
+  vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }))
   try {
     module.startInspection({
       ...adapter, project: () => project, files: { statAsync: vi.fn(), probeMedia: vi.fn() },
@@ -271,7 +274,7 @@ async function windowsEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), ada
 
 test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
   'only shared textures stop at the default preview session limit in %s mode', async (mode, delivery) => {
-    const { editor, host, worker, options } = await windowsEditor(mode)
+    const { editor, host, worker, options } = await platformEditor(mode)
     expect(host.launch.delivery).toBe(delivery)
     const scope = worker.scope()
     const limit = PERFORMANCE_DEFAULTS.preview_gpu_sessions
@@ -297,7 +300,7 @@ test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
   })
 
 test('one sampler follows observed decreases from first subscription to last unsubscribe', async () => {
-  const { editor } = await windowsEditor('copy')
+  const { editor } = await platformEditor('copy')
   const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
   const { onRelease } = desktop.budgets.resources
   let reserved = 3
@@ -338,7 +341,7 @@ test('one sampler follows observed decreases from first subscription to last uns
 })
 
 test('the sampler ignores batch rollback, a late decoder, Ended and the last reader of the denied output set', async () => {
-  const { editor, worker, host, limits, options, background } = await windowsEditor('copy')
+  const { editor, worker, host, limits, options, background } = await platformEditor('copy')
   const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
   options.resources.onRelease = desktop.budgets.resources.onRelease
   const snapshot = vi.spyOn(await import('../../resources'), 'resourceSnapshot').mockImplementation(() => ({
@@ -376,7 +379,7 @@ test('the sampler ignores batch rollback, a late decoder, Ended and the last rea
 
 test.each(['ledger', 'preview', 'buffers'] as const)('the journal records only a %s wake that retries, with live budgets', async cause => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, worker, host, limits, options, background } = await windowsEditor('copy')
+  const { editor, worker, host, limits, options, background } = await platformEditor('copy')
   const { preview, buffers, resources } = options
   const sample = vi.spyOn(await import('../../resources'), 'resourceSnapshot')
   const holders = [{ kind: 'proxy', mib: 2, threads: 1 }]
@@ -414,7 +417,7 @@ test.each(['ledger', 'preview', 'buffers'] as const)('the journal records only a
 
 test('a local sessions denial cannot borrow earlier memory numbers from the same session', async () => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, worker, host, limits, options } = await windowsEditor('viewer')
+  const { editor, worker, host, limits, options } = await platformEditor('viewer')
   vi.spyOn(await import('../../resources'), 'resourceSnapshot').mockImplementation(() => ({
     active: 0, waiting: 0, cpu_threads: 0, ...options.resources.snapshot(),
   }))
@@ -441,7 +444,7 @@ test('a local sessions denial cannot borrow earlier memory numbers from the same
 })
 
 test('only the watched editor main frame can report a yield', async () => {
-  const { editor, frame, worker, host, settings, options } = await windowsEditor('viewer')
+  const { editor, frame, worker, host, settings, options } = await platformEditor('viewer')
   const mainFrame = {}
   frame.mockReturnValue(mainFrame)
   const scope = worker.scope()
@@ -466,7 +469,7 @@ test('only the watched editor main frame can report a yield', async () => {
 })
 
 test('a detached main frame returns the shared picture before any import', async () => {
-  const { editor, frame, host, worker } = await windowsEditor('viewer')
+  const { editor, frame, host, worker } = await platformEditor('viewer')
   const delivery = 'shared-d3d11'
   const scope = worker.scope()
   const grant = accepted(host.governor.plan({ ...plan, scope, delivery, requireHardware: true }, new Map()))
@@ -489,7 +492,7 @@ test('a detached main frame returns the shared picture before any import', async
 })
 
 test('only GPU child loss retires the Windows shared worker', async () => {
-  const { editor, host, worker } = await windowsEditor('viewer')
+  const { editor, host, worker } = await platformEditor('viewer')
   expect(host.launch.delivery).toBe('shared-d3d11')
   const children: EventEmitter = app
   children.emit('child-process-gone', {}, { type: 'Utility' })
@@ -509,7 +512,7 @@ test.each([
   ['copy', true, true, 'bytes', 'sw'],
 ] as const)('Windows %s with adapter %s and pool %s stages %s', async (mode, hardware, poolAvailable, delivery, lane) => {
   const { gpu, luid } = device()
-  const { editor, host, worker } = await windowsEditor(mode, vi.fn(), {
+  const { editor, host, worker } = await platformEditor(mode, vi.fn(), {
     gpu: poolAvailable ? gpu : null, luid: hardware ? luid : null,
   })
   expect(host.launch.delivery).toBe(delivery)
@@ -529,7 +532,7 @@ test('the E2E journal keeps the requesting session and the ledger at yield time'
     active: 1, waiting: 0, reserved_mib: mib, cpu_threads: 0, holders: [{ kind: 'editor', mib, threads: 0 }],
   })
   try {
-    const { editor, frame } = await windowsEditor('copy')
+    const { editor, frame } = await platformEditor('copy')
     const mainFrame = {}
     frame.mockReturnValue(mainFrame)
     const scope = { view: '1', revision: '1' }
@@ -554,7 +557,7 @@ test('only the watched main frame can park and the journal samples each transiti
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
   const resources = await import('../../resources')
   const sample = vi.spyOn(resources, 'resourceSnapshot')
-  const { editor, frame, worker, host } = await windowsEditor('copy')
+  const { editor, frame, worker, host } = await platformEditor('copy')
   const senderFrame = {}
   frame.mockReturnValue(senderFrame)
   worker.serve()
@@ -592,7 +595,7 @@ test('only the watched main frame can park and the journal samples each transiti
 
 test('the playback journal snapshots each decoder capacity denial at answer time and skips grants', async () => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, host, worker, options, limits } = await windowsEditor('copy')
+  const { editor, host, worker, options, limits } = await platformEditor('copy')
   const snapshot = vi.spyOn(await import('../../resources'), 'resourceSnapshot')
   const ledger = (mib: number) => ({
     active: 1, waiting: 0, reserved_mib: mib, cpu_threads: 0, holders: [{ kind: 'proxy', mib, threads: 1 }],
@@ -638,7 +641,7 @@ test('the playback journal snapshots each decoder capacity denial at answer time
 
 test.each([['1', '1'], ['0', 'viewer']] as const)('build %s mode %s takes no capacity journal snapshot', async (build, mode) => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', build)
-  const { editor, host, limits } = await windowsEditor(mode)
+  const { editor, host, limits } = await platformEditor(mode)
   const [desktop] = vi.mocked((await import('.')).createPlayback).mock.calls[0]
   expect(desktop.capacityDenied).toBeUndefined()
   expect(desktop.wake).toBeUndefined()
@@ -653,7 +656,7 @@ test.each([['1', '1'], ['0', 'viewer']] as const)('build %s mode %s takes no cap
 test('the playback journal identifies each guarded PID even when launches spawn in reverse order', async () => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
   const guard = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-  const { editor, host } = await windowsEditor('copy', guard)
+  const { editor, host } = await platformEditor('copy', guard)
   editor.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
   editor.emit('did-finish-load')
   await vi.advanceTimersByTimeAsync(0)
@@ -674,7 +677,7 @@ test('viewer evidence retains a whole window independently of the short journal 
     active: 0, waiting: 0, reserved_mib: 0, cpu_threads: 0, holders: [],
   })
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, worker, host } = await windowsEditor('copy')
+  const { editor, worker, host } = await platformEditor('copy')
   const inspect = (section?: string) => JSON.parse((app as typeof app & {
     nativeVideoInspection(section?: string): string
   }).nativeVideoInspection(section))
@@ -729,7 +732,7 @@ test('only E2E viewers collect playback evidence', async () => {
   const target = app as typeof app & { nativeVideoInspection?: (section: string) => string }
   delete target.nativeVideoInspection
   const guard = vi.fn()
-  const { editor, host } = await windowsEditor('viewer', guard)
+  const { editor, host } = await platformEditor('viewer', guard)
   expect(host.guard).toBe(guard)
   expect(target.nativeVideoInspection).toBeUndefined()
   expect(host.launch.mode).toBe('viewer')
@@ -758,7 +761,7 @@ test('the journal reports the effective viewer lead staged under the E2E overrid
   vi.stubEnv('WEFTCUT_E2E_VIDEO_LEAD', '0')
   vi.resetModules()
   vi.doUnmock('./electron')
-  const { editor, worker } = await windowsEditor('copy')
+  const { editor, worker } = await platformEditor('copy')
   const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
   expect(worker.last.policy.leadFrames).toBe(0)
   expect(JSON.parse(inspect('playback')).leadFrames).toBe(worker.last.policy.leadFrames)
@@ -769,7 +772,7 @@ test.each(['0', '1'])('E2E=%s keeps picture IPC identical and only the viewer jo
   vi.stubEnv('WEFTCUT_E2E_BUILD', build)
   const target = app as typeof app & { nativeVideoInspection?: (section: string) => string }
   delete target.nativeVideoInspection
-  const { editor, host, worker, frame } = await windowsEditor('copy')
+  const { editor, host, worker, frame } = await platformEditor('copy')
   const senderFrame = {}
   frame.mockReturnValue(senderFrame)
   const scope = worker.scope()
@@ -816,7 +819,7 @@ test.each(['0', '1'])('E2E=%s keeps picture IPC identical and only the viewer jo
 
 test('a failed send and a loan settled on teardown have no measured acknowledgement', async () => {
   vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-  const { editor, host, worker, frame } = await windowsEditor('copy')
+  const { editor, host, worker, frame } = await platformEditor('copy')
   const senderFrame = {}
   frame.mockReturnValue(senderFrame)
   const scope = worker.scope()
@@ -842,7 +845,7 @@ test('a failed send and a loan settled on teardown have no measured acknowledgem
 test.each([['1', '1'], ['0', 'copy'], ['1', 'viewer']] as const)(
   'build %s mode %s leaves the pipe probe off without an E2E byte viewer', async (build, mode) => {
     vi.stubEnv('WEFTCUT_E2E_BUILD', build)
-    const { editor, host } = await windowsEditor(mode)
+    const { editor, host } = await platformEditor(mode)
     expect(host.launch).not.toHaveProperty('onPictureRead')
     editor.emit('destroyed')
   })
@@ -850,7 +853,7 @@ test.each([['1', '1'], ['0', 'copy'], ['1', 'viewer']] as const)(
 test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
   'the %s journal pairs pipe duration with the same publication and keeps only the payload length', async (mode, delivery) => {
     vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
-    const { editor, host, worker, frame } = await windowsEditor(mode)
+    const { editor, host, worker, frame } = await platformEditor(mode)
     const senderFrame = {}
     frame.mockReturnValue(senderFrame)
     const scope = worker.scope()
@@ -894,7 +897,7 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
     vi.stubEnv('WEFTCUT_E2E_VIDEO_DECODER_THREADS', requested?.toString())
     vi.resetModules()
     vi.doUnmock('./electron')
-    const { editor, worker, host } = await windowsEditor(mode)
+    const { editor, worker, host } = await platformEditor(mode)
     const spawn = vi.fn<NonNullable<Host['spawn']>>(() => { throw Error('intercepted') })
     startWorker({ ...host, spawn, event: vi.fn() })
     const args = spawn.mock.calls[0][1]
@@ -946,3 +949,57 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
     loan.release()
     editor.emit('destroyed')
   })
+
+test.each(['viewer', 'copy', '1'] as const)('Mac %s opens a fresh Mach channel only for viewer launches', async mode => {
+  const open = vi.spyOn(await import('./iosurface'), 'openSurfaces').mockImplementation(() => ({
+    name: 'example', accept: vi.fn(), allocate: vi.fn(), close: vi.fn(),
+  }))
+  const { worker, host, editor } = await platformEditor(mode, vi.fn(), { gpu: null, luid: null }, 'darwin')
+  const viewer = mode === 'viewer'
+  expect(open).toHaveBeenCalledTimes(Number(viewer))
+  expect(host.rendezvous).toBe(open.mock.results[0]?.value)
+  expect(host.launch.delivery).toBe(viewer ? 'shared-iosurface' : 'bytes')
+  expect(worker.last.requireHardware).toBe(viewer)
+  const children: EventEmitter = app
+  children.emit('child-process-gone', {}, { type: 'GPU' })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(worker.shutdown).toHaveBeenCalledTimes(Number(viewer))
+  expect(open).toHaveBeenCalledTimes(viewer ? 2 : 0)
+  editor.emit('destroyed')
+})
+
+test('the Mac viewer sends the selected RGBA surface to the page and waits for Chromium release', async () => {
+  const handles = Array.from({ length: viewer.outputCount }, (_, i) => Buffer.alloc(8, i + 1))
+  const close = vi.fn()
+  vi.spyOn(await import('./iosurface'), 'openSurfaces').mockImplementation(() => ({
+    name: 'example', accept: vi.fn(), allocate: () => ({ handles, send: vi.fn(), close }), close: vi.fn(),
+  }))
+  const imported = { release: vi.fn() }
+  vi.mocked(sharedTexture.importSharedTexture).mockReturnValueOnce(imported as unknown as Electron.SharedTextureImported)
+  const { editor, frame, host, worker } = await platformEditor('viewer', vi.fn(), { gpu: null, luid: null }, 'darwin')
+  const sender = {}
+  frame.mockReturnValue(sender)
+  const scope = worker.scope()
+  const delivery = 'shared-iosurface'
+  const grant = accepted(host.governor.plan({ ...plan, scope, delivery, requireHardware: true, adapterLuid: null }, new Map()))
+  worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
+  await vi.advanceTimersByTimeAsync(0)
+  report(editor, sender)
+  const release = vi.fn()
+  worker.send({ kind: 'Picture', body: { ...picture, scope, delivery }, release })
+  await vi.advanceTimersByTimeAsync(0)
+  const [{ textureInfo, allReferencesReleased }] = vi.mocked(sharedTexture.importSharedTexture).mock.calls[0]
+  expect(textureInfo.handle).toEqual({ ioSurface: handles[picture.publication.output] })
+  expect(textureInfo.pixelFormat).toBe('rgba')
+  expect(sharedTexture.sendSharedTexture).toHaveBeenCalledWith({ frame: sender, importedSharedTexture: imported },
+    { type: viewerIpc.texture, picture: expect.objectContaining({ delivery }) })
+  expect(imported.release).toHaveBeenCalledOnce()
+  grant.fixed.release()
+  grant.outputs.lease.release()
+  expect(close).not.toHaveBeenCalled()
+  expect(release).not.toHaveBeenCalled()
+  allReferencesReleased!()
+  expect(close).toHaveBeenCalledOnce()
+  expect(release).toHaveBeenCalledOnce()
+  editor.emit('destroyed')
+})

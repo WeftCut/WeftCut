@@ -12,7 +12,7 @@ and [ADR 0199](../../../../docs/adr/0199-the-playback-engine-is-a-hosted-library
 | --- | --- | --- |
 | unset | Pixi | Pixi |
 | `1` | Inspect via copy | Inspect via copy |
-| `viewer` | Shared textures on a hardware adapter, otherwise copy | Copy Viewer |
+| `viewer` | Shared textures on a hardware adapter, otherwise copy | IOSurfaces on a capable Mac, otherwise Copy Viewer |
 | `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
 
 The host copy source decodes to NV12 in host memory and passes the planes to the
@@ -21,8 +21,7 @@ surface into an RGBA8 texture. Both produce the same `Picture`, a
 timestamped, premultiplied GPU texture: RGBA8, or the half-float working
 picture when the caller opens the renderer with `OutputFormat::Working`.
 The Electron Viewer owns the output slot and chooses how to consume it.
-It can read back packed pixels or copy into a compatible Windows shared
-texture. Inspection can skip both. These choices are private to the host.
+It can read back packed pixels or copy into a Windows shared texture or a macOS IOSurface. Inspection can skip both. These choices are private to the host.
 
 Decoded NV12 video must have even dimensions. The compositor needs a compatible
 wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
@@ -285,7 +284,14 @@ After building the worker, set `WEFTCUT_REQUIRE_VIDEO_HOST=1` and run
 
 ## Play in the Viewer
 
-Build the release worker above. In an unpackaged editor choose Auto decoding
+Build the release worker above. On macOS install the
+[IOSurface addon](../iosurface/README.md) alongside it for shared delivery.
+With `viewer` main tries a fresh Mach channel per launch. A missing addon,
+unavailable channel or hardware refusal selects byte delivery and logs the
+reason. Inspection and `copy` always use bytes on macOS. VideoToolbox
+continues to supply planes.
+
+In an unpackaged editor choose Auto decoding
 and Full playback resolution. Run `WEFTCUT_NATIVE_VIDEO=viewer npm run dev`
 from `apps/desktop`, or set `$env:WEFTCUT_NATIVE_VIDEO = 'viewer'` in
 PowerShell before `npm run dev`. A Windows viewer with a hardware adapter
@@ -477,8 +483,8 @@ Pixi ownership cannot recover it.
 For the [Electron specs and pixel comparison](../../../../docs/conformance.md#native-engine)
 build the E2E app and run `npx playwright test native-viewer --workers=1`
 under each viewer value. The pixel spec compares a side-by-side H.264
-and MPEG-2 scene with software byte delivery. On Windows it checks both
-software-only and mixed inputs through the same shared output path.
+and MPEG-2 scene with software byte delivery. In viewer mode it compares both
+software-only and automatic inputs on the delivery reported by main.
 The benchmark can sample `nativeVideoScreen()` for
 owner, reason, displayed position and identity, tick and outcome counts,
 give-backs by reason and Pixi's unchanged owner composite count. During a
