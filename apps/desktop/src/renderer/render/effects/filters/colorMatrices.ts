@@ -1,5 +1,5 @@
-// The 4×5 colour matrices behind the brightness / contrast / saturation
-// catalog entries.
+// The 4×5 colour matrices behind the brightness / contrast / saturation /
+// temperature / tint catalog entries.
 //
 // Pixi's ColorMatrixFilter supplies the shader and nothing else: its fragment
 // program is dual-source (GLSL + WGSL) and already unpremultiplies before the
@@ -23,6 +23,8 @@
 // owns allocates nothing at 60 fps. Same in-place uniform idiom as
 // ChromaKeyFilter. The functions stay pure and GPU-free, which is what makes
 // the maths testable without a renderer.
+
+import { temperatureGains, tintGains } from "./whiteBalance";
 
 /// Rec.709 luma weights (BT.709 Y'), the luminance the whole render path is
 /// display-referred to (ADR 0014). Also the reason these writers exist.
@@ -81,4 +83,32 @@ export function writeSaturation(out: number[], amount: number): void {
   out[5] = lr * k; out[6] = lg * k + s; out[7] = lb * k; out[8] = 0; out[9] = 0;
   out[10] = lr * k; out[11] = lg * k; out[12] = lb * k + s; out[13] = 0; out[14] = 0;
   writeAlphaRow(out);
+}
+
+/// A diagonal of per-channel gains read from `gains`, no offset: black stays
+/// black.
+function writeChannelGains(out: number[], gains: readonly number[]): void {
+  out[0] = gains[0]!; out[1] = 0; out[2] = 0; out[3] = 0; out[4] = 0;
+  out[5] = 0; out[6] = gains[1]!; out[7] = 0; out[8] = 0; out[9] = 0;
+  out[10] = 0; out[11] = 0; out[12] = gains[2]!; out[13] = 0; out[14] = 0;
+  writeAlphaRow(out);
+}
+
+/// Scratch for the white-balance writers, so a frame allocates nothing.
+const GAINS = [1, 1, 1];
+
+/// Temperature as a white-balance gain along the Planckian locus, mired-linear
+/// (whiteBalance.ts). Positive is warmer. Blue moves more than red at both
+/// ends, as the locus does; a grey keeps its luminance.
+export function writeTemperature(out: number[], amount: number): void {
+  temperatureGains(GAINS, amount);
+  writeChannelGains(out, GAINS);
+}
+
+/// Tint as a white-balance gain across the Planckian locus at D65
+/// (whiteBalance.ts). Positive is magenta, negative green; a grey keeps its
+/// luminance.
+export function writeTint(out: number[], amount: number): void {
+  tintGains(GAINS, amount);
+  writeChannelGains(out, GAINS);
 }

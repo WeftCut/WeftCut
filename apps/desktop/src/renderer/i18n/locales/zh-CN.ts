@@ -2585,6 +2585,11 @@ const zhCN: Resources = {
       desc: "以中灰为轴调整反差",
       params: { amount: "数值" },
     },
+    gamma: {
+      name: "伽马",
+      desc: "提亮或压暗中间调，黑白场不变",
+      params: { amount: "数值" },
+    },
     highlights: {
       name: "高光",
       desc: "调整明亮区域并平滑过渡，保护较暗色调",
@@ -2593,6 +2598,16 @@ const zhCN: Resources = {
     saturation: {
       name: "饱和度",
       desc: "色彩浓度，可降至灰度",
+      params: { amount: "数值" },
+    },
+    temperature: {
+      name: "色温",
+      desc: "白平衡，偏暖或偏冷",
+      params: { amount: "数值" },
+    },
+    tint: {
+      name: "色调",
+      desc: "白平衡，偏洋红或偏绿",
       params: { amount: "数值" },
     },
     sharpen: {

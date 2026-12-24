@@ -1,6 +1,6 @@
 // @vitest-environment node
-// The heaviest correctness load of the colour trio, and entirely GPU-free:
-// these three writers ARE the grade. The gate that follows them proves
+// The heaviest correctness load of the colour matrices, and entirely GPU-free:
+// these writers ARE the grade. The gate that follows them proves
 // precision and says nothing about whether a matrix is right — the
 // equal-weight-saturation bug this module exists to avoid is invisible to it.
 import { describe, expect, it } from "vitest";
@@ -10,12 +10,17 @@ import {
   writeBrightness,
   writeContrast,
   writeSaturation,
+  writeTemperature,
+  writeTint,
 } from "./colorMatrices";
+import { DISPLAY_GAMMA } from "../../yuv/colourConversion";
 
 const WRITERS = {
   brightness: writeBrightness,
   contrast: writeContrast,
   saturation: writeSaturation,
+  temperature: writeTemperature,
+  tint: writeTint,
 } as const;
 
 const IDENTITY = [
@@ -197,5 +202,78 @@ describe("writeSaturation", () => {
       luma + 2 * (src[1] - luma),
       luma + 2 * (src[2] - luma),
     ]);
+  });
+});
+
+describe("white balance: writeTemperature and writeTint", () => {
+  /// A grey's luminance after the matrix, in linear light: the diagonal is a
+  /// gain on display-gamma values, so channel i scales linear light by m^γ.
+  const greyLuminance = (m: number[]) => {
+    const [lr, lg, lb] = REC709_LUMA;
+    return lr * m[0]! ** DISPLAY_GAMMA + lg * m[6]! ** DISPLAY_GAMMA + lb * m[12]! ** DISPLAY_GAMMA;
+  };
+  const gains = (write: (out: number[], v: number) => void, v: number) => {
+    const m = wrote(write, v);
+    return [m[0]!, m[6]!, m[12]!] as const;
+  };
+
+  for (const [name, write] of [["temperature", writeTemperature], ["tint", writeTint]] as const) {
+    it(`${name}: a diagonal with no offset — black stays black`, () => {
+      for (const v of [-100, -30, 30, 100]) {
+        const m = wrote(write, v);
+        expect([m[1], m[2], m[3], m[4], m[5], m[7], m[8], m[9], m[10], m[11], m[13], m[14]], `amount ${v}`)
+          .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      }
+    });
+
+    it(`${name}: keeps a grey's luminance at every amount — balance, not exposure`, () => {
+      for (const v of [-100, -40, -10, 10, 40, 100]) {
+        expect(greyLuminance(wrote(write, v)), `amount ${v}`).toBeCloseTo(1, 10);
+      }
+    });
+  }
+
+  it("temperature: a positive amount warms a grey, a negative one cools it", () => {
+    for (const v of [20, 50, 100]) {
+      const [wr, , wb] = gains(writeTemperature, v);
+      const [cr, , cb] = gains(writeTemperature, -v);
+      expect(wr, `amount ${v}`).toBeGreaterThan(wb);
+      expect(cb, `amount ${-v}`).toBeGreaterThan(cr);
+    }
+  });
+
+  it("temperature: grows warmer with every step of amount", () => {
+    let last = -Infinity;
+    for (let v = -100; v <= 100; v += 5) {
+      const [r, , b] = gains(writeTemperature, v);
+      expect(r / b, `amount ${v}`).toBeGreaterThan(last);
+      last = r / b;
+    }
+  });
+
+  it("temperature: blue moves further than red at both ends, as the locus does", () => {
+    for (const v of [50, 100]) {
+      for (const signed of [v, -v]) {
+        const [r, , b] = gains(writeTemperature, signed);
+        expect(Math.abs(b - 1), `amount ${signed}`).toBeGreaterThan(Math.abs(r - 1));
+      }
+    }
+  });
+
+  it("tint: a positive amount pulls green below red and blue, a negative one lifts it", () => {
+    for (const v of [20, 50, 100]) {
+      const [mr, mg, mb] = gains(writeTint, v);
+      const [gr, gg, gb] = gains(writeTint, -v);
+      expect(mg, `amount ${v}`).toBeLessThan(Math.min(mr, mb));
+      expect(gg, `amount ${-v}`).toBeGreaterThan(Math.max(gr, gb));
+    }
+  });
+
+  it("tint: opposite amounts move every channel in opposite directions", () => {
+    for (const v of [10, 60, 100]) {
+      const plus = gains(writeTint, v);
+      const minus = gains(writeTint, -v);
+      for (let i = 0; i < 3; i++) expect((plus[i]! - 1) * (minus[i]! - 1), `amount ±${v}, channel ${i}`).toBeLessThan(0);
+    }
   });
 });

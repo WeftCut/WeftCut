@@ -5,7 +5,8 @@ import { getDescriptor } from "./effectRegistry";
 import { ChromaKeyFilter } from "./filters/ChromaKeyFilter";
 import { SharpenFilter } from "./filters/SharpenFilter";
 import { HighlightsFilter } from "./filters/HighlightsFilter";
-import { writeBrightness, writeContrast, writeSaturation } from "./filters/colorMatrices";
+import { GammaFilter } from "./filters/GammaFilter";
+import { writeBrightness, writeContrast, writeSaturation, writeTemperature, writeTint } from "./filters/colorMatrices";
 
 import { listEffects } from "./effectRegistry";
 import { VISUAL_EFFECT_PARAMS } from "../../../shared/effects/params";
@@ -67,14 +68,16 @@ describe("chromakey", () => {
   });
 });
 
-describe("the colour-matrix trio", () => {
+describe("the colour-matrix entries", () => {
   // kind → the writer it must be wired to. The pairing is the thing worth
-  // pinning: all three descriptors are the same shape, so a copy-paste that
+  // pinning: every such descriptor is the same shape, so a copy-paste that
   // hands contrast the brightness writer type-checks and renders.
-  const TRIO = {
+  const MATRIX_EFFECTS = {
     brightness: writeBrightness,
     contrast: writeContrast,
     saturation: writeSaturation,
+    temperature: writeTemperature,
+    tint: writeTint,
   } as const;
 
   const expected = (write: (out: number[], v: number) => void, v: number): number[] => {
@@ -83,7 +86,7 @@ describe("the colour-matrix trio", () => {
     return m;
   };
 
-  for (const [kind, write] of Object.entries(TRIO)) {
+  for (const [kind, write] of Object.entries(MATRIX_EFFECTS)) {
     it(`${kind} builds a ColorMatrixFilter on the shared calibration`, () => {
       const d = getDescriptor(kind)!;
       expect(d.kind).toBe(kind);
@@ -122,9 +125,9 @@ describe("the colour-matrix trio", () => {
     expect(f.matrix[2]).toBeCloseTo(0.0722, 6);
   });
 
-  it("all three are in the catalog under Color", () => {
+  it("all of them are in the catalog under Color", () => {
     const byKind = new Map(listEffects().map((d) => [d.kind, d]));
-    for (const kind of Object.keys(TRIO)) {
+    for (const kind of Object.keys(MATRIX_EFFECTS)) {
       expect(byKind.get(kind)?.category, kind).toBe("color");
     }
   });
@@ -140,6 +143,23 @@ describe("highlights", () => {
     expect(f).toBeInstanceOf(HighlightsFilter);
     d.params.amount!.apply(f, -35);
     expect((f.resources as Record<string, { uniforms: Record<string, number> }>).highlightsUniforms!.uniforms.uAmount).toBe(-35);
+  });
+});
+
+describe("gamma", () => {
+  it("builds a GammaFilter with a neutral, keyframeable scalar amount", () => {
+    const d = getDescriptor("gamma")!;
+    expect(d.category).toBe("color");
+    expect(d.fidelity).toBe("f16-verified");
+    expect(d.colorspace).toBe("display-gamma");
+    expect(d.nameI18nKey).toBe("effects.gamma.name");
+    expect(Object.keys(d.params)).toEqual(["amount"]);
+    expect(d.params.amount!.range).toEqual([-100, 100]);
+    expect(d.params.amount!.default).toBe(0);
+    const f = d.create() as GammaFilter;
+    expect(f).toBeInstanceOf(GammaFilter);
+    d.params.amount!.apply(f, 35);
+    expect((f.resources as Record<string, { uniforms: Record<string, number> }>).gammaUniforms!.uniforms.uAmount).toBe(35);
   });
 });
 

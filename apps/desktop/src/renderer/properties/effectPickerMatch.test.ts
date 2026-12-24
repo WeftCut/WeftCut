@@ -110,7 +110,8 @@ describe("the shipped catalog", () => {
     const rows = rowsIn(en);
     for (const [query, kind] of [
       ["bright", "brightness"], ["contr", "contrast"], ["satur", "saturation"],
-      ["high", "highlights"], ["sharp", "sharpen"],
+      ["gam", "gamma"], ["high", "highlights"], ["temper", "temperature"],
+      ["tint", "tint"], ["sharp", "sharpen"],
     ]) {
       expect(filterEffects(query!, rows)[0]?.kind, query).toBe(kind);
     }
@@ -120,7 +121,9 @@ describe("the shipped catalog", () => {
     const groups = groupEffects(rowsIn(en));
     const color = groups.find((g) => g.category === "color")!;
     expect(color.label).toBe("Color");
-    expect(color.items.map((i) => i.kind)).toEqual(["brightness", "contrast", "highlights", "saturation"]);
+    expect(color.items.map((i) => i.kind)).toEqual([
+      "brightness", "contrast", "gamma", "highlights", "saturation", "temperature", "tint",
+    ]);
   });
 
   it("groups sharpen under Stylize", () => {
