@@ -1,5 +1,5 @@
 // The 4×5 colour matrices behind the brightness / contrast / saturation /
-// temperature catalog entries.
+// temperature / tint catalog entries.
 //
 // Pixi's ColorMatrixFilter supplies the shader and nothing else: its fragment
 // program is dual-source (GLSL + WGSL) and already unpremultiplies before the
@@ -23,6 +23,8 @@
 // owns allocates nothing at 60 fps. Same in-place uniform idiom as
 // ChromaKeyFilter. The functions stay pure and GPU-free, which is what makes
 // the maths testable without a renderer.
+
+import { temperatureGains, tintGains } from "./whiteBalance";
 
 /// Rec.709 luma weights (BT.709 Y'), the luminance the whole render path is
 /// display-referred to (ADR 0014). Also the reason these writers exist.
@@ -83,23 +85,30 @@ export function writeSaturation(out: number[], amount: number): void {
   writeAlphaRow(out);
 }
 
-/// How far apart `amount = ±100` pushes the red and blue gains: 1.3 and 0.7
-/// warm, the mirror cool. Warm full scale is roughly a 3500 K white against
-/// D65: a strong grade, still short of a tungsten cast.
-export const TEMPERATURE_SPREAD = 0.3;
-
-/// Temperature as a white-balance shift along the warm–cool axis: red gain
-/// `1 + t`, blue gain `1 − t` with `t = TEMPERATURE_SPREAD · amount/100`, and
-/// the green gain that keeps a grey's Rec.709 luma where it was — so the
-/// control moves balance, not exposure, and greys at every level take the same
-/// tint. Green moves a little against red, the way a blackbody white does as
-/// it cools. A diagonal with no offset: black stays black. `amount = 0` is the
-/// identity; positive is warmer.
-export function writeTemperature(out: number[], amount: number): void {
-  const t = TEMPERATURE_SPREAD * (amount / 100);
-  const [lr, lg, lb] = REC709_LUMA;
-  out[0] = 1 + t; out[1] = 0; out[2] = 0; out[3] = 0; out[4] = 0;
-  out[5] = 0; out[6] = 1 - (t * (lr - lb)) / lg; out[7] = 0; out[8] = 0; out[9] = 0;
-  out[10] = 0; out[11] = 0; out[12] = 1 - t; out[13] = 0; out[14] = 0;
+/// A diagonal of per-channel gains read from `gains`, no offset: black stays
+/// black.
+function writeChannelGains(out: number[], gains: readonly number[]): void {
+  out[0] = gains[0]!; out[1] = 0; out[2] = 0; out[3] = 0; out[4] = 0;
+  out[5] = 0; out[6] = gains[1]!; out[7] = 0; out[8] = 0; out[9] = 0;
+  out[10] = 0; out[11] = 0; out[12] = gains[2]!; out[13] = 0; out[14] = 0;
   writeAlphaRow(out);
+}
+
+/// Scratch for the white-balance writers, so a frame allocates nothing.
+const GAINS = [1, 1, 1];
+
+/// Temperature as a white-balance gain along the Planckian locus, mired-linear
+/// (whiteBalance.ts). Positive is warmer. Blue moves more than red at both
+/// ends, as the locus does; a grey keeps its luminance.
+export function writeTemperature(out: number[], amount: number): void {
+  temperatureGains(GAINS, amount);
+  writeChannelGains(out, GAINS);
+}
+
+/// Tint as a white-balance gain across the Planckian locus at D65
+/// (whiteBalance.ts). Positive is magenta, negative green; a grey keeps its
+/// luminance.
+export function writeTint(out: number[], amount: number): void {
+  tintGains(GAINS, amount);
+  writeChannelGains(out, GAINS);
 }

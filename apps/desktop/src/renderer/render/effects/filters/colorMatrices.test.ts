@@ -7,18 +7,20 @@ import { describe, expect, it } from "vitest";
 import {
   COLOR_MATRIX_LENGTH,
   REC709_LUMA,
-  TEMPERATURE_SPREAD,
   writeBrightness,
   writeContrast,
   writeSaturation,
   writeTemperature,
+  writeTint,
 } from "./colorMatrices";
+import { DISPLAY_GAMMA } from "../../yuv/colourConversion";
 
 const WRITERS = {
   brightness: writeBrightness,
   contrast: writeContrast,
   saturation: writeSaturation,
   temperature: writeTemperature,
+  tint: writeTint,
 } as const;
 
 const IDENTITY = [
@@ -203,57 +205,75 @@ describe("writeSaturation", () => {
   });
 });
 
-describe("writeTemperature", () => {
-  const luma = (rgb: number[]) => {
+describe("white balance: writeTemperature and writeTint", () => {
+  /// A grey's luminance after the matrix, in linear light: the diagonal is a
+  /// gain on display-gamma values, so channel i scales linear light by m^γ.
+  const greyLuminance = (m: number[]) => {
     const [lr, lg, lb] = REC709_LUMA;
-    return lr * rgb[0]! + lg * rgb[1]! + lb * rgb[2]!;
+    return lr * m[0]! ** DISPLAY_GAMMA + lg * m[6]! ** DISPLAY_GAMMA + lb * m[12]! ** DISPLAY_GAMMA;
+  };
+  const gains = (write: (out: number[], v: number) => void, v: number) => {
+    const m = wrote(write, v);
+    return [m[0]!, m[6]!, m[12]!] as const;
   };
 
-  it("warms a grey with a positive amount and cools it with a negative one", () => {
+  for (const [name, write] of [["temperature", writeTemperature], ["tint", writeTint]] as const) {
+    it(`${name}: a diagonal with no offset — black stays black`, () => {
+      for (const v of [-100, -30, 30, 100]) {
+        const m = wrote(write, v);
+        expect([m[1], m[2], m[3], m[4], m[5], m[7], m[8], m[9], m[10], m[11], m[13], m[14]], `amount ${v}`)
+          .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      }
+    });
+
+    it(`${name}: keeps a grey's luminance at every amount — balance, not exposure`, () => {
+      for (const v of [-100, -40, -10, 10, 40, 100]) {
+        expect(greyLuminance(wrote(write, v)), `amount ${v}`).toBeCloseTo(1, 10);
+      }
+    });
+  }
+
+  it("temperature: a positive amount warms a grey, a negative one cools it", () => {
     for (const v of [20, 50, 100]) {
-      const warm = transform(wrote(writeTemperature, v), [0.5, 0.5, 0.5, 1]);
-      const cool = transform(wrote(writeTemperature, -v), [0.5, 0.5, 0.5, 1]);
-      expect(warm[0]!, `amount ${v}`).toBeGreaterThan(warm[2]!);
-      expect(cool[2]!, `amount ${-v}`).toBeGreaterThan(cool[0]!);
+      const [wr, , wb] = gains(writeTemperature, v);
+      const [cr, , cb] = gains(writeTemperature, -v);
+      expect(wr, `amount ${v}`).toBeGreaterThan(wb);
+      expect(cb, `amount ${-v}`).toBeGreaterThan(cr);
     }
   });
 
-  it("grows warmer with every step of amount", () => {
-    let lastRatio = -Infinity;
-    for (let v = -100; v <= 100; v += 10) {
-      const [r, , b] = transform(wrote(writeTemperature, v), [0.5, 0.5, 0.5, 1]);
-      expect(r! / b!, `amount ${v}`).toBeGreaterThan(lastRatio);
-      lastRatio = r! / b!;
+  it("temperature: grows warmer with every step of amount", () => {
+    let last = -Infinity;
+    for (let v = -100; v <= 100; v += 5) {
+      const [r, , b] = gains(writeTemperature, v);
+      expect(r / b, `amount ${v}`).toBeGreaterThan(last);
+      last = r / b;
     }
   });
 
-  it("keeps a grey's Rec.709 luma at every amount and level: balance, not exposure", () => {
-    for (const v of [-100, -40, -10, 10, 40, 100]) {
-      for (const level of [0.1, 0.5, 0.9]) {
-        const out = transform(wrote(writeTemperature, v), [level, level, level, 1]);
-        expect(luma(out), `amount ${v}, level ${level}`).toBeCloseTo(level, 10);
+  it("temperature: blue moves further than red at both ends, as the locus does", () => {
+    for (const v of [50, 100]) {
+      for (const signed of [v, -v]) {
+        const [r, , b] = gains(writeTemperature, signed);
+        expect(Math.abs(b - 1), `amount ${signed}`).toBeGreaterThan(Math.abs(r - 1));
       }
     }
   });
 
-  it("leaves black black — a gain with no offset", () => {
-    for (const v of [-100, 100]) {
-      expect(transform(wrote(writeTemperature, v), [0, 0, 0, 1]).slice(0, 3)).toEqual([0, 0, 0]);
+  it("tint: a positive amount pulls green below red and blue, a negative one lifts it", () => {
+    for (const v of [20, 50, 100]) {
+      const [mr, mg, mb] = gains(writeTint, v);
+      const [gr, gg, gb] = gains(writeTint, -v);
+      expect(mg, `amount ${v}`).toBeLessThan(Math.min(mr, mb));
+      expect(gg, `amount ${-v}`).toBeGreaterThan(Math.max(gr, gb));
     }
   });
 
-  it("mirrors warm and cool: red's gain one way is blue's the other", () => {
-    for (const v of [15, 60, 100]) {
-      const warm = wrote(writeTemperature, v);
-      const cool = wrote(writeTemperature, -v);
-      expect(warm[0]).toBeCloseTo(cool[12]!, 12);
-      expect(warm[12]).toBeCloseTo(cool[0]!, 12);
+  it("tint: opposite amounts move every channel in opposite directions", () => {
+    for (const v of [10, 60, 100]) {
+      const plus = gains(writeTint, v);
+      const minus = gains(writeTint, -v);
+      for (let i = 0; i < 3; i++) expect((plus[i]! - 1) * (minus[i]! - 1), `amount ±${v}, channel ${i}`).toBeLessThan(0);
     }
-  });
-
-  it("spreads red and blue by TEMPERATURE_SPREAD at full scale", () => {
-    const m = wrote(writeTemperature, 100);
-    expect(m[0]).toBeCloseTo(1 + TEMPERATURE_SPREAD, 12);
-    expect(m[12]).toBeCloseTo(1 - TEMPERATURE_SPREAD, 12);
   });
 });

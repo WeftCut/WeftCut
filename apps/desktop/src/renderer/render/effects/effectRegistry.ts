@@ -19,6 +19,7 @@ import {
   writeContrast,
   writeSaturation,
   writeTemperature,
+  writeTint,
 } from "./filters/colorMatrices";
 
 /// Picker grouping only — purely presentational. The render path never reads
@@ -193,6 +194,7 @@ const REGISTRY: Record<string, EffectDescriptor> = {
   },
   saturation: colorMatrixEffect("saturation", writeSaturation),
   temperature: colorMatrixEffect("temperature", writeTemperature),
+  tint: colorMatrixEffect("tint", writeTint),
   sharpen: {
     kind: "sharpen",
     nameI18nKey: "effects.sharpen.name",

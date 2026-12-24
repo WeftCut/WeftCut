@@ -178,7 +178,7 @@ void main(){ float v = vUV.x < 0.5 ? 0.4 : 0.6; finalColor=vec4(v,v,v,1.0); }`;
           phase("chroma", () => readRed(chromaRT, "chroma-passthrough"));
 
           // The colour matrices (brightness / contrast / saturation /
-          // temperature), each a stock ColorMatrixFilter driven by a
+          // temperature / tint), each a stock ColorMatrixFilter driven by a
           // NON-NEUTRAL amount of -40. A gain
           // BELOW 1 is deliberate: above 1 the ramp would run past 1.0 and the
           // 8-bit intermediate would clamp it, which looks like banding for the
@@ -231,13 +231,19 @@ void main(){ float v = vUV.x < 0.5 ? 0.4 : 0.6; finalColor=vec4(v,v,v,1.0); }`;
             0.08504, 0.28608, 0.62888, 0, 0,
             0, 0, 0, 1, 0,
           ]);
-          // amount -40 → t = 0.3 * -0.4 = -0.12: red gain 0.88 (the channel
-          // read back, below 1 so nothing clips), blue 1.12, green
-          // 1 + 0.12 * (0.2126 - 0.0722) / 0.7152.
+          // Temperature and tint at amount -40 are diagonal white-balance
+          // gains (whiteBalance.ts), printed from the product's writers: red,
+          // the channel read back, is below 1 in both, so nothing clips.
           colorMatrixPhase("temperature", [
-            0.88, 0, 0, 0, 0,
-            0, 1.02355705, 0, 0, 0,
-            0, 0, 1.12, 0, 0,
+            0.94599425, 0, 0, 0, 0,
+            0, 1.00383016, 0, 0, 0,
+            0, 0, 1.10690249, 0, 0,
+            0, 0, 0, 1, 0,
+          ]);
+          colorMatrixPhase("tint", [
+            0.95540502, 0, 0, 0, 0,
+            0, 1.01628311, 0, 0, 0,
+            0, 0, 0.96315409, 0, 0,
             0, 0, 0, 1, 0,
           ]);
 

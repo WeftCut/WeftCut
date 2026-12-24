@@ -18,7 +18,7 @@ Motif capture and caching: [`motifs.md`](motifs.md).
 - **Per-layer effects** are Pixi filter chains. Project state holds the
   instances and their keyframeable params; the renderer owns the catalog
   (`effects/effectRegistry.ts`: blur, chroma key, sharpen, brightness,
-  contrast, gamma, highlights, saturation, temperature; chroma key, gamma,
+  contrast, gamma, highlights, saturation, temperature, tint; chroma key, gamma,
   highlights and sharpen are shaders authored here, the other colour controls
   are colour matrices on Pixi's stock shader).
   `EffectChain` caches filters per layer. See

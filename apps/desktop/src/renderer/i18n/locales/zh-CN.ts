@@ -2604,6 +2604,11 @@ const zhCN: Resources = {
       desc: "白平衡，偏暖或偏冷",
       params: { amount: "数值" },
     },
+    tint: {
+      name: "色调",
+      desc: "白平衡，偏洋红或偏绿",
+      params: { amount: "数值" },
+    },
     sharpen: {
       name: "锐化",
       desc: "让偏软或缩小后的画面更清晰",

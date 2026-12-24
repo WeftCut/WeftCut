@@ -2873,6 +2873,11 @@ const enUS = {
       desc: "White balance, warmer or cooler",
       params: { amount: "Amount" },
     },
+    tint: {
+      name: "Tint",
+      desc: "White balance, toward magenta or green",
+      params: { amount: "Amount" },
+    },
     sharpen: {
       name: "Sharpen",
       desc: "Crisp soft or downscaled footage",

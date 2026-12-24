@@ -1,5 +1,6 @@
 // Gamma: a power curve on each unpremultiplied display-gamma channel, so black
-// and white stay where they are and only the midtones move. gammaReference.ts
+// and white stay where they are and only the midtones move. Per channel, as
+// ASC CDL power and lift/gamma/gain grading define it. gammaReference.ts
 // is its CPU twin; both backends share this calibration.
 // Keep this module plain JavaScript: the GPU parity gate loads the same sources.
 

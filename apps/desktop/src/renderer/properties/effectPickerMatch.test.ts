@@ -111,7 +111,7 @@ describe("the shipped catalog", () => {
     for (const [query, kind] of [
       ["bright", "brightness"], ["contr", "contrast"], ["satur", "saturation"],
       ["gam", "gamma"], ["high", "highlights"], ["temper", "temperature"],
-      ["sharp", "sharpen"],
+      ["tint", "tint"], ["sharp", "sharpen"],
     ]) {
       expect(filterEffects(query!, rows)[0]?.kind, query).toBe(kind);
     }
@@ -122,7 +122,7 @@ describe("the shipped catalog", () => {
     const color = groups.find((g) => g.category === "color")!;
     expect(color.label).toBe("Color");
     expect(color.items.map((i) => i.kind)).toEqual([
-      "brightness", "contrast", "gamma", "highlights", "saturation", "temperature",
+      "brightness", "contrast", "gamma", "highlights", "saturation", "temperature", "tint",
     ]);
   });
 

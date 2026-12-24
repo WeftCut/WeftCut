@@ -6,7 +6,7 @@ import { ChromaKeyFilter } from "./filters/ChromaKeyFilter";
 import { SharpenFilter } from "./filters/SharpenFilter";
 import { HighlightsFilter } from "./filters/HighlightsFilter";
 import { GammaFilter } from "./filters/GammaFilter";
-import { writeBrightness, writeContrast, writeSaturation, writeTemperature } from "./filters/colorMatrices";
+import { writeBrightness, writeContrast, writeSaturation, writeTemperature, writeTint } from "./filters/colorMatrices";
 
 import { listEffects } from "./effectRegistry";
 import { VISUAL_EFFECT_PARAMS } from "../../../shared/effects/params";
@@ -77,6 +77,7 @@ describe("the colour-matrix entries", () => {
     contrast: writeContrast,
     saturation: writeSaturation,
     temperature: writeTemperature,
+    tint: writeTint,
   } as const;
 
   const expected = (write: (out: number[], v: number) => void, v: number): number[] => {

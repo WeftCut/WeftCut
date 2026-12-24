@@ -89,6 +89,9 @@ function rgbToXyz(p: SourcePrimaries): Mat3 {
   return [scale(m[0]), scale(m[1]), scale(m[2])];
 }
 
+/// CIE XYZ → linear BT.709 RGB, D65 white at (1, 1, 1).
+export const XYZ_TO_BT709: Mat3 = invert(rgbToXyz("bt709"));
+
 const TO_BT709 = new Map<SourcePrimaries, Mat3 | null>();
 
 /// The matrix taking linear RGB in `p` to linear BT.709 RGB, or `null` for

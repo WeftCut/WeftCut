@@ -104,7 +104,7 @@ const F16_THRESHOLD = 900;
 // below instead of here: a high-pass does not band a ramp, it amplifies the
 // staircase the 8-bit pool made of it, so this loop's default-pool bound is the
 // wrong measure for it (see there).
-for (const filterPhase of ["blur", "chroma", "brightness", "contrast", "saturation", "temperature", "gamma"]) {
+for (const filterPhase of ["blur", "chroma", "brightness", "contrast", "saturation", "temperature", "tint", "gamma"]) {
   const distinctDefault = defaultResult.phases?.[filterPhase]?.distinct ?? -1;
   if (distinctDefault <= DEFAULT_THRESHOLD && distinctDefault > 0) {
     console.log(`[f16-parity] PASS default-pool ${filterPhase}: distinct=${distinctDefault} <= ${DEFAULT_THRESHOLD} (bands as expected)`);
