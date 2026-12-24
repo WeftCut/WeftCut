@@ -63,7 +63,7 @@ it('distinguishes absent output files from filesystem failures during filename c
   }
 });
 afterEach(async () => { vi.useRealTimers(); await Promise.all(cleanup.splice(0).map(p => fs.rm(p, { recursive: true, force: true }))); });
-async function setup(exportPreferences?: () => ExportPresetPreferences, installFolder?: string) {
+async function setup(exportPreferences?: () => ExportPresetPreferences) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-export-test-')); cleanup.push(dir);
   const project = blankProject(() => crypto.randomUUID(), 'Project');
   rootComposition(project).duration_us = 1_000_000;
@@ -77,7 +77,7 @@ async function setup(exportPreferences?: () => ExportPresetPreferences, installF
     if (channel === 'export_publish_output') { await fs.writeFile(String(args.output), 'complete'); return args.output; }
     return null;
   });
-  const jobs = new ExportJobs({ host: () => host, send, native, readyTimeoutMs: READY_TIMEOUT_MS, exportPreferences, installFolder });
+  const jobs = new ExportJobs({ host: () => host, send, native, readyTimeoutMs: READY_TIMEOUT_MS, exportPreferences });
   const ready = () => jobs.rendererReady('renderer', project.root_id);
   const run = () => send.mock.calls.find(([event]) => event === 'export:run')![1] as ExportRun;
   return { jobs, dir, project, send, native, ready, run, handleInvoke, open: (to: string) => { opened = { dir: to }; }, close: () => { opened = null; } };
@@ -430,14 +430,6 @@ it('refuses an agent request that cannot run before a job exists: strict conflic
   await expect(s.jobs.start({ output_path: path.join(s.dir, 'cut.txt') })).rejects.toMatchObject({ code: 'invalid_params' });
   await expect(s.jobs.start({ output_path: path.join(s.dir, 'no-such-folder', 'cut.mp4') })).rejects.toMatchObject({ code: 'output_parent_missing' });
   await expect(s.jobs.start({ output_path: 'relative/cut.mp4' })).rejects.toMatchObject({ code: 'invalid_params' });
-  expect(s.native.mock.calls.some(([c]) => c === 'export_begin' || c === 'export_prepare_output')).toBe(false);
-  expect(s.jobs.latest()).toBeNull();
-});
-
-it('refuses an output_path inside the install folder before a job exists, naming the folder', async () => {
-  const install = await fs.mkdtemp(path.join(os.tmpdir(), 'weftcut-install-')); cleanup.push(install);
-  const s = await setup(undefined, install);
-  await expect(s.jobs.start({ output_path: path.join(install, 'cut.mp4') })).rejects.toMatchObject({ code: 'invalid_params', message: expect.stringContaining(install) });
   expect(s.native.mock.calls.some(([c]) => c === 'export_begin' || c === 'export_prepare_output')).toBe(false);
   expect(s.jobs.latest()).toBeNull();
 });

@@ -14,7 +14,7 @@ describe("saveAsDialogOptions", () => {
   });
   it("offers a new folder beside the open one, named for the project, with no extension filter", async () => {
     const opts = await saveAsDialogOptions({ t, name: "My Film", openDir: "/home/u/Films/Cut", join: posix });
-    expect(opts).toEqual({ title: t("dialogs.save_title"), defaultPath: "/home/u/Films/My Film copy" });
+    expect(opts).toEqual({ title: t("dialogs.save_title"), defaultPath: "/home/u/Films/My Film copy", projectLocation: true });
   });
 
   it("never offers the open folder itself when it is named after the project", async () => {
@@ -35,8 +35,8 @@ describe("saveAsDialogOptions", () => {
 
   it("falls back to the parent folder without a name, and to no path without a folder", async () => {
     expect(await saveAsDialogOptions({ t, name: undefined, openDir: "/home/u/Films/Cut", join: posix }))
-      .toEqual({ title: t("dialogs.save_title"), defaultPath: "/home/u/Films" });
+      .toEqual({ title: t("dialogs.save_title"), defaultPath: "/home/u/Films", projectLocation: true });
     expect((await saveAsDialogOptions({ t, name: "My Film", openDir: null, join: posix })).defaultPath).toBe("My Film copy");
-    expect(await saveAsDialogOptions({ t, name: undefined, openDir: null, join: posix })).toEqual({ title: t("dialogs.save_title") });
+    expect(await saveAsDialogOptions({ t, name: undefined, openDir: null, join: posix })).toEqual({ title: t("dialogs.save_title"), projectLocation: true });
   });
 });

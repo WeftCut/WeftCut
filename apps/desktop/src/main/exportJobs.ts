@@ -16,7 +16,6 @@ import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type 
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
 import { decodeExportFault, faultJobCode, faultMessage, faultOptions, faultsData, faultsMessage, faultsOf, isExportFault, type ExportFault, type FaultEncoder, type FaultOf } from '../shared/exportFault';
 import { describeFault } from './mcp/faultText';
-import { installFolderRefusal, insideInstallFolder } from './installFolder';
 
 /** Rendered stills: JPEG bytes per time, or one labelled sheet of them. */
 export interface StillsResult {
@@ -55,8 +54,6 @@ interface Deps {
   exportPreferences?: () => ExportPresetPreferences;
   readyTimeoutMs?: number;
   generation?: () => number;
-  /** `installFolder()`: no export is written inside it. */
-  installFolder?: string | null;
 }
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value);
@@ -553,8 +550,6 @@ export class ExportJobs {
     else {
       if (typeof requested !== 'string' || !path.isAbsolute(requested)) throw new ExportValidationError(`output_path must be an absolute file path, got ${JSON.stringify(requested)}`);
       destination = path.resolve(requested);
-      // The UI's picker refuses it first; this covers an agent's output_path.
-      if (insideInstallFolder(this.deps.installFolder ?? null, destination)) throw new ExportValidationError(installFolderRefusal(destination, this.deps.installFolder!));
       const parent = path.dirname(destination);
       // The project's own output/ is the default path's folder: made on demand,
       // and only it (never a folder above it).

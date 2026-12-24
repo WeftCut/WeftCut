@@ -78,7 +78,7 @@ export async function unpackProject(t: TFunction, archive: string): Promise<stri
   } catch (err) {
     return describePackError(err, t, "unpack", archive);
   }
-  const parent = await openDialog({ title: t("pack.parent_title", { folder }), directory: true });
+  const parent = await openDialog({ title: t("pack.parent_title", { folder }), directory: true, projectLocation: true });
   if (typeof parent !== "string") return null;
   try {
     await projectUnpack(archive, parent);

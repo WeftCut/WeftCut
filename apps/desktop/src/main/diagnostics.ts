@@ -6,8 +6,6 @@ import { format } from 'node:util'
 import { childGoneMessage, DiagnosticsStore, redactDiagnosticText, rendererGoneMessage } from './diagnosticsStore'
 import type { DiagnosticSummary } from '../shared/diagnostics'
 import { importDiagnosticDetails } from './importDiagnosticExport'
-import { pickOutsideInstallFolder } from './installFolder'
-import { appInstallFolder, refuseInstallFolder } from './installFolderDialog'
 
 let store: DiagnosticsStore | null = null
 let ownerId: number | null = null
@@ -117,16 +115,13 @@ export function startDiagnostics(): void {
     exporting = true
     try {
       const win = BrowserWindow.fromWebContents(e.sender)!
-      const filePath = await pickOutsideInstallFolder(appInstallFolder, async () => {
-        const result = await dialog.showSaveDialog(win, {
-          defaultPath: `WeftCut-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`,
-          filters: [{ name: 'ZIP', extensions: ['zip'] }],
-        })
-        return result.canceled || !result.filePath ? null : result.filePath
-      }, async () => refuseInstallFolder(win))
-      if (filePath === null) return null
-      await fs.writeFile(filePath, store.bundle(environment))
-      return filePath
+      const result = await dialog.showSaveDialog(win, {
+        defaultPath: `WeftCut-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`,
+        filters: [{ name: 'ZIP', extensions: ['zip'] }],
+      })
+      if (result.canceled || !result.filePath) return null
+      await fs.writeFile(result.filePath, store.bundle(environment))
+      return result.filePath
     } finally { exporting = false }
   })
 }

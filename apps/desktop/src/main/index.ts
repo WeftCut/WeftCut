@@ -1228,7 +1228,7 @@ void app.whenReady().then(async () => {
     dir: app.getPath('userData'),
   })
 
-  const exportJobs = new ExportJobs({ host: () => tsHost, send: emitToRenderer, installFolder: appInstallFolder,
+  const exportJobs = new ExportJobs({ host: () => tsHost, send: emitToRenderer,
     exportPreferences: () => appSettings.get(),
     generation: () => workspaceEvents.requireCurrent(),
     native: async (channel, args) => JSON.parse(await backend!.invoke(channel, JSON.stringify(args))),
@@ -2522,6 +2522,7 @@ void app.whenReady().then(async () => {
       directory?: boolean
       filters?: { name: string; extensions: string[] }[]
       defaultPath?: string
+      projectLocation?: boolean
     }
     const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> = o.directory
       ? ['openDirectory']
@@ -2534,9 +2535,7 @@ void app.whenReady().then(async () => {
       filters: o.directory ? undefined : o.filters,
       properties,
     })
-    // A folder is picked only as somewhere to write: a new project's parent,
-    // an unpack's, an export's. A file is picked to be read.
-    if (o.directory && !o.multiple) {
+    if (o.projectLocation && !o.multiple) {
       return pickOutsideInstallFolder(appInstallFolder, async () => {
         const res = await show()
         return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0]
@@ -2551,15 +2550,17 @@ void app.whenReady().then(async () => {
       title?: string
       defaultPath?: string
       filters?: { name: string; extensions: string[] }[]
+      projectLocation?: boolean
     }
-    return pickOutsideInstallFolder(appInstallFolder, async () => {
+    const pick = async () => {
       const res = await dialog.showSaveDialog(mainWindow!, {
         title: o.title,
         defaultPath: o.defaultPath,
         filters: o.filters,
       })
       return res.canceled || !res.filePath ? null : res.filePath
-    }, async () => refuseInstallFolder(mainWindow))
+    }
+    return o.projectLocation ? pickOutsideInstallFolder(appInstallFolder, pick, async () => refuseInstallFolder(mainWindow)) : pick()
   })
 
   // dataRoot:* — user-managed data location. The migration COPY runs

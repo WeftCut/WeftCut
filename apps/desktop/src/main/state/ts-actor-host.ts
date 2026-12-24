@@ -108,8 +108,8 @@ export interface TsActorHostDeps {
   /** Whose path rules place the media in a project folder: the host's by
    *  default; tests standing in for another OS name it. */
   platform?: PathPlatform
-  /** `installFolder()`: no project, Motif export or agent export is written
-   *  inside it. Null or absent (tests, unpackaged) → nothing is refused. */
+  /** `installFolder()`: no project folder is made inside it. Null or absent
+   *  (tests, unpackaged) → nothing is refused. */
   installFolder?: string | null
   /** node:fs/promises — Save As copies the project content through it, and an
    *  upgrade's planned file moves run through it. Optional → neither happens
@@ -1006,7 +1006,6 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
       actor,
       emitChanged: () => deps.send('motifs:changed', {}),
       notifyAgents: () => deps.mcpResourcesChanged?.(),
-      installFolder: deps.installFolder,
     }, by)
   }
 
