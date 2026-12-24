@@ -93,6 +93,7 @@ import { watchProjectFonts } from './fonts/watcher.js'
 import { setMotifFontSource } from './motif/fontProps.js'
 import { collectMetrics } from './metrics.js'
 import { isAllowed } from './fsGuard.js'
+import { installFolder, pickOutsideInstallFolder, pickOutsideInstallFolderSync } from './installFolder.js'
 import { applyDerivativesEvent, applyWorkspacePathsEvent } from './state/jobs-writeback.js'
 import { createImportCopies } from './state/importCopies.js'
 import { ComputeCancelledError, ComputeJobs } from './compute/jobs.js'
@@ -145,6 +146,25 @@ const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && proce
 const useNativeViewer = !app.isPackaged && ['viewer', 'copy'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? '')
 const sharedViewer = process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
 let mainWindow: BrowserWindow | null = null
+/** The pickers keep the user's files out of it (installFolder.ts). */
+const appInstallFolder = installFolder({ packaged: app.isPackaged, platform: process.platform, execPath: process.execPath })
+
+/** Says why a path inside the install folder is refused; true when the user
+ *  chooses another. */
+function refuseInstallFolder(window: BrowserWindow | null): boolean {
+  const zh = app.getLocale().toLowerCase().startsWith('zh')
+  const options: Electron.MessageBoxSyncOptions = {
+    type: 'warning',
+    buttons: zh ? ['重新选择', '取消'] : ['Choose another folder', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    message: zh ? '不能把文件放在 WeftCut 的安装目录里' : "WeftCut's install folder can't hold your files",
+    detail: zh
+      ? `每次更新和卸载都会删除其中的所有内容：\n${appInstallFolder}\n\n请选择安装目录以外的位置。`
+      : `Every update and uninstall deletes everything in it:\n${appInstallFolder}\n\nChoose a folder outside it.`,
+  }
+  return (window ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 0
+}
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
 // module, renderer window and the reader utility gets its values from here.
@@ -769,11 +789,13 @@ void app.whenReady().then(async () => {
     },
     pickDirectory: () => {
       const zh = app.getLocale().toLowerCase().startsWith('zh')
-      const picked = dialog.showOpenDialogSync({
-        title: zh ? '选择数据文件夹' : 'Choose a data folder',
-        properties: ['openDirectory', 'createDirectory'],
-      })
-      return picked && picked.length > 0 ? picked[0] : null
+      return pickOutsideInstallFolderSync(appInstallFolder, () => {
+        const picked = dialog.showOpenDialogSync({
+          title: zh ? '选择数据文件夹' : 'Choose a data folder',
+          properties: ['openDirectory', 'createDirectory'],
+        })
+        return picked && picked.length > 0 ? picked[0] : null
+      }, () => refuseInstallFolder(null))
     },
     exit: () => app.exit(0),
   })
@@ -1212,6 +1234,7 @@ void app.whenReady().then(async () => {
     fs: atomicFs,
     path: path.join(app.getPath('userData'), 'recents.json'),
     dir: app.getPath('userData'),
+    installFolder: appInstallFolder,
   })
   // Machine capability cache (ADR 0030; docs/preview.md §Decode engine) —
   // persists <userData>/decode_capability.json. Keyed by (lane, format class),
@@ -2521,13 +2544,22 @@ void app.whenReady().then(async () => {
       ? ['openDirectory']
       : ['openFile']
     if (o.multiple) properties.push('multiSelections')
-    const res = await dialog.showOpenDialog(mainWindow!, {
+    const show = () => dialog.showOpenDialog(mainWindow!, {
       title: o.title,
       defaultPath: o.defaultPath,
       // Filters are meaningless for a directory picker.
       filters: o.directory ? undefined : o.filters,
       properties,
     })
+    // A folder is picked only as somewhere to write: a new project's parent,
+    // an unpack's, an export's. A file is picked to be read.
+    if (o.directory && !o.multiple) {
+      return pickOutsideInstallFolder(appInstallFolder, async () => {
+        const res = await show()
+        return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0]
+      }, async () => refuseInstallFolder(mainWindow))
+    }
+    const res = await show()
     if (res.canceled || res.filePaths.length === 0) return null
     return o.multiple ? res.filePaths : res.filePaths[0]
   })
@@ -2537,12 +2569,14 @@ void app.whenReady().then(async () => {
       defaultPath?: string
       filters?: { name: string; extensions: string[] }[]
     }
-    const res = await dialog.showSaveDialog(mainWindow!, {
-      title: o.title,
-      defaultPath: o.defaultPath,
-      filters: o.filters,
-    })
-    return res.canceled || !res.filePath ? null : res.filePath
+    return pickOutsideInstallFolder(appInstallFolder, async () => {
+      const res = await dialog.showSaveDialog(mainWindow!, {
+        title: o.title,
+        defaultPath: o.defaultPath,
+        filters: o.filters,
+      })
+      return res.canceled || !res.filePath ? null : res.filePath
+    }, async () => refuseInstallFolder(mainWindow))
   })
 
   // dataRoot:* — user-managed data location. The migration COPY runs
@@ -2584,14 +2618,17 @@ void app.whenReady().then(async () => {
   // On failure: roll back the new root and return the error (data_root unchanged).
   ipcMain.handle('dataRoot:pickAndMigrate', async (): Promise<DataRootMigrateResult> => {
     const zh = app.getLocale().toLowerCase().startsWith('zh')
-    const picked = dialog.showOpenDialogSync(mainWindow!, {
-      title: zh ? '选择新的数据文件夹' : 'Choose a new data folder',
-      properties: ['openDirectory', 'createDirectory'],
-    })
-    if (!picked || picked.length === 0) return { ok: false, cancelled: true }
+    const picked = pickOutsideInstallFolderSync(appInstallFolder, () => {
+      const chosen = dialog.showOpenDialogSync(mainWindow!, {
+        title: zh ? '选择新的数据文件夹' : 'Choose a new data folder',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      return chosen && chosen.length > 0 ? chosen[0] : null
+    }, () => refuseInstallFolder(mainWindow))
+    if (picked === null) return { ok: false, cancelled: true }
 
     const oldRoot = dataRoot.dataRoot
-    const newRoot = path.resolve(picked[0])
+    const newRoot = path.resolve(picked)
     const emit = (p: DataRootProgress): void => { emitToRenderer('dataRoot:progress', p) }
 
     try {

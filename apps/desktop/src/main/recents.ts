@@ -16,6 +16,7 @@
 
 import type { RecentEntry } from '../shared/recents'
 import { MAX_RECENTS } from '../shared/tuning'
+import { insideInstallFolder } from './installFolder'
 
 /** Minimal fs surface — injected so tests run in-memory; node:fs in production. */
 export interface RecentsFs {
@@ -62,7 +63,11 @@ function normPath(p: string): string {
   return process.platform === 'win32' ? p.toLowerCase() : p
 }
 
-export function createRecentsStore(deps: { fs: RecentsFs; path: string; dir: string }): RecentsStore {
+export function createRecentsStore(deps: {
+  fs: RecentsFs; path: string; dir: string
+  /** `installFolder()`: a remembered parent inside it is not offered again. */
+  installFolder?: string | null
+}): RecentsStore {
   function read(): RecentsFile {
     if (!deps.fs.exists(deps.path)) return { ...DEFAULTS, entries: [] }
     let body: string
@@ -114,7 +119,10 @@ export function createRecentsStore(deps: { fs: RecentsFs; path: string; dir: str
     },
 
     lastNewProjectParent(): string | null {
-      return read().last_new_project_parent
+      const parent = read().last_new_project_parent
+      // Its pickers refuse the folder, but a parent recorded by an earlier
+      // release would still prefill New project with it.
+      return parent !== null && insideInstallFolder(deps.installFolder ?? null, parent) ? null : parent
     },
 
     push(path: string, displayName: string): void {
