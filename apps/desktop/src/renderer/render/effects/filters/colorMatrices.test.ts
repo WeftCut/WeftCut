@@ -1,21 +1,24 @@
 // @vitest-environment node
-// The heaviest correctness load of the colour trio, and entirely GPU-free:
-// these three writers ARE the grade. The gate that follows them proves
+// The heaviest correctness load of the colour matrices, and entirely GPU-free:
+// these writers ARE the grade. The gate that follows them proves
 // precision and says nothing about whether a matrix is right — the
 // equal-weight-saturation bug this module exists to avoid is invisible to it.
 import { describe, expect, it } from "vitest";
 import {
   COLOR_MATRIX_LENGTH,
   REC709_LUMA,
+  TEMPERATURE_SPREAD,
   writeBrightness,
   writeContrast,
   writeSaturation,
+  writeTemperature,
 } from "./colorMatrices";
 
 const WRITERS = {
   brightness: writeBrightness,
   contrast: writeContrast,
   saturation: writeSaturation,
+  temperature: writeTemperature,
 } as const;
 
 const IDENTITY = [
@@ -197,5 +200,60 @@ describe("writeSaturation", () => {
       luma + 2 * (src[1] - luma),
       luma + 2 * (src[2] - luma),
     ]);
+  });
+});
+
+describe("writeTemperature", () => {
+  const luma = (rgb: number[]) => {
+    const [lr, lg, lb] = REC709_LUMA;
+    return lr * rgb[0]! + lg * rgb[1]! + lb * rgb[2]!;
+  };
+
+  it("warms a grey with a positive amount and cools it with a negative one", () => {
+    for (const v of [20, 50, 100]) {
+      const warm = transform(wrote(writeTemperature, v), [0.5, 0.5, 0.5, 1]);
+      const cool = transform(wrote(writeTemperature, -v), [0.5, 0.5, 0.5, 1]);
+      expect(warm[0]!, `amount ${v}`).toBeGreaterThan(warm[2]!);
+      expect(cool[2]!, `amount ${-v}`).toBeGreaterThan(cool[0]!);
+    }
+  });
+
+  it("grows warmer with every step of amount", () => {
+    let lastRatio = -Infinity;
+    for (let v = -100; v <= 100; v += 10) {
+      const [r, , b] = transform(wrote(writeTemperature, v), [0.5, 0.5, 0.5, 1]);
+      expect(r! / b!, `amount ${v}`).toBeGreaterThan(lastRatio);
+      lastRatio = r! / b!;
+    }
+  });
+
+  it("keeps a grey's Rec.709 luma at every amount and level: balance, not exposure", () => {
+    for (const v of [-100, -40, -10, 10, 40, 100]) {
+      for (const level of [0.1, 0.5, 0.9]) {
+        const out = transform(wrote(writeTemperature, v), [level, level, level, 1]);
+        expect(luma(out), `amount ${v}, level ${level}`).toBeCloseTo(level, 10);
+      }
+    }
+  });
+
+  it("leaves black black — a gain with no offset", () => {
+    for (const v of [-100, 100]) {
+      expect(transform(wrote(writeTemperature, v), [0, 0, 0, 1]).slice(0, 3)).toEqual([0, 0, 0]);
+    }
+  });
+
+  it("mirrors warm and cool: red's gain one way is blue's the other", () => {
+    for (const v of [15, 60, 100]) {
+      const warm = wrote(writeTemperature, v);
+      const cool = wrote(writeTemperature, -v);
+      expect(warm[0]).toBeCloseTo(cool[12]!, 12);
+      expect(warm[12]).toBeCloseTo(cool[0]!, 12);
+    }
+  });
+
+  it("spreads red and blue by TEMPERATURE_SPREAD at full scale", () => {
+    const m = wrote(writeTemperature, 100);
+    expect(m[0]).toBeCloseTo(1 + TEMPERATURE_SPREAD, 12);
+    expect(m[12]).toBeCloseTo(1 - TEMPERATURE_SPREAD, 12);
   });
 });

@@ -16,8 +16,8 @@
 //   ELECTRON_BIN=/path/to/electron node run.mjs
 //
 // What it checks — every catalog filter gets a phase, each driven by a
-// non-neutral parameter (the colour trio at amount -40, a gain below 1 so
-// nothing clips; sharpen at amount 60; highlights at -40 and 40):
+// non-neutral parameter (the colour matrices at amount -40, a red gain below 1
+// so nothing clips; sharpen at amount 60; highlights and gamma at -40 and 40):
 //   default-pool: each filter through an 8-bit pool intermediate
 //                 → gradient collapses to ~256 distinct values (banding)
 //   f16-pool:     each filter through an rgba16float pool intermediate
@@ -27,7 +27,7 @@
 // pass-through at amount 0, and the predicted ring around a hard step.
 //
 // And a third condition, `wgsl-webgpu`, which runs the WGSL half of the
-// dual-source sharpen and highlights on a real WebGPU device — the backend the PREVIEW uses,
+// dual-source sharpen, highlights and gamma on a real WebGPU device — the backend the PREVIEW uses,
 // and one nothing else in the repo executes.
 
 import { execFileSync } from "child_process";
@@ -104,7 +104,7 @@ const F16_THRESHOLD = 900;
 // below instead of here: a high-pass does not band a ramp, it amplifies the
 // staircase the 8-bit pool made of it, so this loop's default-pool bound is the
 // wrong measure for it (see there).
-for (const filterPhase of ["blur", "chroma", "brightness", "contrast", "saturation"]) {
+for (const filterPhase of ["blur", "chroma", "brightness", "contrast", "saturation", "temperature", "gamma"]) {
   const distinctDefault = defaultResult.phases?.[filterPhase]?.distinct ?? -1;
   if (distinctDefault <= DEFAULT_THRESHOLD && distinctDefault > 0) {
     console.log(`[f16-parity] PASS default-pool ${filterPhase}: distinct=${distinctDefault} <= ${DEFAULT_THRESHOLD} (bands as expected)`);
@@ -252,6 +252,34 @@ if (!wgsl.unavailable) {
   const ok = h && near(h.zero, [102, 153]) && near(h.lower, [102, 148]) && near(h.lift, [102, 161]);
   console.log(`[f16-parity] ${ok ? "PASS" : "FAIL"} WebGPU highlights`, JSON.stringify(h));
   if (!ok) failed = true;
+}
+
+// --- Gamma: every ramp pixel against the reference curve ---
+//
+// The page predicts each pixel from the input the filter actually read (the
+// 8-bit copy on the default pool), so the bound is the output's rounding: half
+// an 8-bit step, doubled to allow a truncating conversion, or under 2^-12 for
+// f16 near 1, which 0.001 covers along with the shader's float maths.
+for (const [label, result] of [["default-pool", defaultResult], ["f16-pool", f16Result]]) {
+  const g = result.phases?.gamma;
+  const bound = label === "f16-pool" ? 0.001 : 1 / 255;
+  check(`${label} gamma amount 0 is a pass-through`,
+    typeof g?.zeroMaxDiff === "number" && g.zeroMaxDiff <= (label === "f16-pool" ? 0 : 1 / 255),
+    `zeroMaxDiff=${g?.zeroMaxDiff}`);
+  check(`${label} gamma follows source^e in both directions`,
+    g?.monotonic === true && g.deepenMiss <= bound && g.liftMiss <= bound
+      && g.deepenAtMid < g.sourceAtMid && g.liftAtMid > g.sourceAtMid,
+    `${JSON.stringify(g)} — misses <= ${bound}`);
+}
+if (!wgsl.unavailable) {
+  const g = wgsl.phases?.gammaWgsl;
+  const level = (v, amount) => Math.round(255 * Math.pow(v, Math.pow(2, -amount / 100 * g.log2Range)));
+  const want = (amount) => [level(102 / 255, amount), level(153 / 255, amount)];
+  const near = (actual, expected) => actual?.length === expected.length
+    && actual.every((v, i) => Math.abs(v - expected[i]) <= 1);
+  check("wgsl-webgpu gamma follows the reference curve",
+    g && near(g.zero, [102, 153]) && near(g.deepen, want(-40)) && near(g.lift, want(40)),
+    `${JSON.stringify(g)} — expected zero [102, 153], deepen ${JSON.stringify(g && want(-40))}, lift ${JSON.stringify(g && want(40))}`);
 }
 
 if (failed) {

@@ -13,10 +13,12 @@ import type { AudioEffectRegion } from "../../../shared/audioEffects/catalog";
 import { ChromaKeyFilter, type ChromaParamName } from "./filters/ChromaKeyFilter";
 import { SharpenFilter } from "./filters/SharpenFilter";
 import { HighlightsFilter } from "./filters/HighlightsFilter";
+import { GammaFilter } from "./filters/GammaFilter";
 import {
   writeBrightness,
   writeContrast,
   writeSaturation,
+  writeTemperature,
 } from "./filters/colorMatrices";
 
 /// Picker grouping only — purely presentational. The render path never reads
@@ -97,7 +99,7 @@ export function effectI18nBase(
     : `effects.${descriptor.kind}`;
 }
 
-/// The three colour-matrix entries are one shape: a stock ColorMatrixFilter
+/// The colour-matrix entries are one shape: a stock ColorMatrixFilter
 /// used as a shader shell, one scalar `amount` on the shared calibration
 /// ([-100, 100], step 1, neutral at 0), and a writer that fills the filter's
 /// 4×5 matrix from that amount.
@@ -161,6 +163,20 @@ const REGISTRY: Record<string, EffectDescriptor> = {
   },
   brightness: colorMatrixEffect("brightness", writeBrightness),
   contrast: colorMatrixEffect("contrast", writeContrast),
+  gamma: {
+    kind: "gamma",
+    nameI18nKey: "effects.gamma.name",
+    category: "color",
+    create: () => new GammaFilter(),
+    params: {
+      amount: {
+        ...VISUAL_EFFECT_PARAMS.gamma!.amount!,
+        apply: (f, v) => (f as GammaFilter).applyAmount(v),
+      },
+    },
+    fidelity: "f16-verified",
+    colorspace: "display-gamma",
+  },
   highlights: {
     kind: "highlights",
     nameI18nKey: "effects.highlights.name",
@@ -176,13 +192,14 @@ const REGISTRY: Record<string, EffectDescriptor> = {
     colorspace: "display-gamma",
   },
   saturation: colorMatrixEffect("saturation", writeSaturation),
+  temperature: colorMatrixEffect("temperature", writeTemperature),
   sharpen: {
     kind: "sharpen",
     nameI18nKey: "effects.sharpen.name",
     category: "stylize",
     create: () => new SharpenFilter(),
     params: {
-      // The one deliberate break from the colour trio's shared calibration:
+      // The one deliberate break from the colour controls' shared calibration:
       // [0, 100], not [-100, 100]. A negative unsharp amount is a box blur and
       // `blur` is already in the catalog — the picker offers exactly one way to
       // soften an image.

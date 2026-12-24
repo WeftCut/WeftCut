@@ -177,8 +177,9 @@ void main(){ float v = vUV.x < 0.5 ? 0.4 : 0.6; finalColor=vec4(v,v,v,1.0); }`;
           renderer.render({ container: chromaStage, target: chromaRT });
           phase("chroma", () => readRed(chromaRT, "chroma-passthrough"));
 
-          // The colour trio (brightness / contrast / saturation), each a stock
-          // ColorMatrixFilter driven by a NON-NEUTRAL amount of -40. A gain
+          // The colour matrices (brightness / contrast / saturation /
+          // temperature), each a stock ColorMatrixFilter driven by a
+          // NON-NEUTRAL amount of -40. A gain
           // BELOW 1 is deliberate: above 1 the ramp would run past 1.0 and the
           // 8-bit intermediate would clamp it, which looks like banding for the
           // wrong reason.
@@ -230,6 +231,15 @@ void main(){ float v = vUV.x < 0.5 ? 0.4 : 0.6; finalColor=vec4(v,v,v,1.0); }`;
             0.08504, 0.28608, 0.62888, 0, 0,
             0, 0, 0, 1, 0,
           ]);
+          // amount -40 → t = 0.3 * -0.4 = -0.12: red gain 0.88 (the channel
+          // read back, below 1 so nothing clips), blue 1.12, green
+          // 1 + 0.12 * (0.2126 - 0.0722) / 0.7152.
+          colorMatrixPhase("temperature", [
+            0.88, 0, 0, 0, 0,
+            0, 1.02355705, 0, 0, 0,
+            0, 0, 1.12, 0, 0,
+            0, 0, 0, 1, 0,
+          ]);
 
           const highlightsText = fsMod.readFileSync(pathMod.resolve(__dirname, "../../src/renderer/render/effects/filters/highlightsSources.ts"), "utf8").replace(/^export /gm, "");
           const HL = new Function(highlightsText + "\nreturn { HIGHLIGHTS_FRAG_GL };")();
@@ -259,10 +269,54 @@ void main(){ float v = vUV.x < 0.5 ? 0.4 : 0.6; finalColor=vec4(v,v,v,1.0); }`;
               sourceAtBright:zero[768], lowerAtBright:lower[768], liftAtBright:lift[768] };
           });
 
+          // Gamma — a power curve, so the ramp's every pixel has a predicted
+          // value: source^e with e = 2^(-amount/100 * GAMMA_LOG2_RANGE), the
+          // formula gammaReference.ts holds. On the default pool the filter
+          // reads an 8-bit copy of the ramp, so the prediction starts from that
+          // copy: what is left is the output's own rounding, which run.mjs
+          // bounds per pool.
+          const gammaText = fsMod.readFileSync(pathMod.resolve(__dirname, "../../src/renderer/render/effects/filters/gammaSources.ts"), "utf8").replace(/^export /gm, "");
+          const GM = new Function(gammaText + "\nreturn { GAMMA_FRAG_GL, GAMMA_LOG2_RANGE };")();
+          function gammaThrough(amount) {
+            const target = RenderTexture.create({ width: W, height: H, format: "rgba16float" });
+            const stage = new Container();
+            const sprite = new Sprite(srcRT);
+            sprite.filters = [new Filter({
+              glProgram: GlProgram.from({ vertex: defaultFilterVert, fragment: GM.GAMMA_FRAG_GL, name: "gamma-gate" }),
+              resources: { gammaUniforms: new UniformGroup({ uAmount: { value: amount, type: "f32" } }) },
+            })];
+            stage.addChild(sprite);
+            renderer.render({ container: stage, target });
+            return target;
+          }
+          const gammaMiss = (reds, amount) => {
+            const e = Math.pow(2, -amount / 100 * GM.GAMMA_LOG2_RANGE);
+            let miss = 0;
+            for (let i = 0; i < W; i++) {
+              const input = F16 ? sourceReds[i] : Math.round(sourceReds[i] * 255) / 255;
+              miss = Math.max(miss, Math.abs(reds[i] - Math.pow(input, e)));
+            }
+            return r5(miss);
+          };
+          phase("gamma", () => {
+            const deepenRT = gammaThrough(-40);
+            const deepen = readRedRow(deepenRT);
+            const zero = readRedRow(gammaThrough(0));
+            const lift = readRedRow(gammaThrough(40));
+            let zeroMaxDiff = 0, monotonic = true;
+            for (let i = 0; i < W; i++) {
+              zeroMaxDiff = Math.max(zeroMaxDiff, Math.abs(zero[i] - sourceReds[i]));
+              if (i && (deepen[i] < deepen[i - 1] || lift[i] < lift[i - 1])) monotonic = false;
+            }
+            return { ...readRed(deepenRT, "gamma-amount-minus40"), zeroMaxDiff: r5(zeroMaxDiff), monotonic,
+              deepenMiss: gammaMiss(deepen, -40), liftMiss: gammaMiss(lift, 40),
+              sourceAtMid: r5(sourceReds[W >> 1]), deepenAtMid: r5(deepen[W >> 1]), liftAtMid: r5(lift[W >> 1]) };
+          });
+
           // Sharpen — the catalog's second custom shader, loaded from the REAL
           // product source exactly as chroma is above (both files are
           // type-annotation-free JS by contract, and a unit test replays this
-          // loading path). Unlike the colour trio, here the shared source is
+          // loading path). Unlike the colour matrices, here the shared source is
           // the point: the maths is the shader.
           const sharpenText = fsMod
             .readFileSync(pathMod.resolve(__dirname, "../../src/renderer/render/effects/filters/sharpenSources.ts"), "utf8")

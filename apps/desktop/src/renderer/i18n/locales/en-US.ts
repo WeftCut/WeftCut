@@ -2853,6 +2853,11 @@ const enUS = {
       desc: "Snap around mid gray",
       params: { amount: "Amount" },
     },
+    gamma: {
+      name: "Gamma",
+      desc: "Lift or deepen midtones — black and white stay put",
+      params: { amount: "Amount" },
+    },
     highlights: {
       name: "Highlights",
       desc: "Adjust bright tones with a soft transition, protecting darker tones",
@@ -2861,6 +2866,11 @@ const enUS = {
     saturation: {
       name: "Saturation",
       desc: "Color intensity, down to gray",
+      params: { amount: "Amount" },
+    },
+    temperature: {
+      name: "Temperature",
+      desc: "White balance, warmer or cooler",
       params: { amount: "Amount" },
     },
     sharpen: {

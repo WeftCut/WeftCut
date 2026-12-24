@@ -184,6 +184,26 @@
             return {zero:[zero[100],zero[900]],lower:[lower[100],lower[900]],lift:[lift[100],lift[900]]};
           });
 
+          const gmText = fsMod.readFileSync(pathMod.resolve(__dirname, "../../src/renderer/render/effects/filters/gammaSources.ts"), "utf8").replace(/^export /gm, "");
+          const GM = new Function(gmText + "\nreturn { GAMMA_FRAG_GL, GAMMA_WGSL, GAMMA_LOG2_RANGE };")();
+          function throughGamma(amount) {
+            const rt=RenderTexture.create({width:W,height:H});
+            const stage=new Container();
+            const sprite=new Sprite(stepTexture);
+            sprite.filters=[new Filter({
+              gpuProgram:GpuProgram.from({vertex:{source:GM.GAMMA_WGSL,entryPoint:"mainVertex"},fragment:{source:GM.GAMMA_WGSL,entryPoint:"mainFragment"}}),
+              glProgram:GlProgram.from({vertex:defaultFilterVert,fragment:GM.GAMMA_FRAG_GL,name:"gamma-wgsl-gate"}),
+              resources:{gammaUniforms:new UniformGroup({uAmount:{value:amount,type:"f32"}})},
+            })];
+            stage.addChild(sprite);renderer.render({container:stage,target:rt});return rt;
+          }
+          await phaseAsync("gammaWgsl",async()=>{
+            const zero=await rowOf(throughGamma(0));
+            const deepen=await rowOf(throughGamma(-40));
+            const lift=await rowOf(throughGamma(40));
+            return {log2Range:GM.GAMMA_LOG2_RANGE,zero:[zero[100],zero[900]],deepen:[deepen[100],deepen[900]],lift:[lift[100],lift[900]]};
+          });
+
           ipcRenderer.send("wgsl-result", out);
         } catch (err) {
           out.fatal = String((err && err.stack) || err);
