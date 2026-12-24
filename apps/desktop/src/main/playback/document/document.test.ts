@@ -1,13 +1,14 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { classKeyOf, type HwLaneResolution } from '../../decode-capability'
 import { rootComposition as root, type MediaItem, type Project } from '../../state/model'
+import { setup as budgets } from '../governor/testing/budgets'
 import type { Body } from '../wire'
 import type { Spec } from '../worker'
-import { capacity, Clock, denial, ended, inspection, invalid, park, picture, plan, ready, refused, retired, rig, sample, spec } from '../worker/testing/scripted'
+import { capacity, Clock, denial, ended, inspection, invalid, launch, park, picture, plan, ready, refused, retired, rig, sample, spec } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { Preparation } from './prepare'
-import { projectPicture } from './project'
-import { random, Script, timeline } from './testing/fixture'
+import { projectPicture, version } from './project'
+import { random, Script, stagedVideos, timeline } from './testing/fixture'
 import { createDocument, type DocumentEvent, type DocumentHost, type FileFacts } from '.'
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -35,6 +36,7 @@ function setup(options: Partial<DocumentHost> = {}) {
   const events: DocumentEvent[] = []
   const host: DocumentHost = {
     mode: 'viewer', delivery: 'bytes', requireHardware: false, policy: spec.policy,
+    hardwareLimits: () => ({ sessions: 0, area: 0 }),
     defer(run) { clock.after(0n, run) },
     stat: async () => ({ size: facts.file_size, mtimeSecs: facts.file_mtime }),
     probe: async () => facts, resolve: async () => lane(null),
@@ -304,7 +306,8 @@ test('only a named hardware failure retries and the ban follows path, version an
 })
 
 test('capacity signals only retry a denial once and rejection survives exit until reset', async () => {
-  const { workers, doc, events, flush, script, stages } = setup()
+  const hardwareLimits = vi.fn()
+  const { workers, doc, events, flush, script, stages } = setup({ hardwareLimits })
   await flush()
   doc.capacityChanged()
   const w = workers[0]
@@ -319,6 +322,7 @@ test('capacity signals only retry a denial once and rejection survives exit unti
   doc.capacityChanged()
   await flush()
   expect(stages()).toHaveLength(2)
+  expect(hardwareLimits).not.toHaveBeenCalled()
   const retry = workers.at(-1)!
   retry.send({ kind: 'Invalid', body: { ...invalid, scope: retry.scope() } })
   retry.send({ kind: 'Exit', exit: { kind: 'lost', code: 3 } })
@@ -1122,4 +1126,247 @@ test('a render divisor joins document revisions without entering the project or 
   doc.setRenderDivisor(4)
   await flush()
   expect(stages()).toHaveLength(5)
+})
+
+test('the supervisor carries the local excess decision across Refused and Ended without parking the old scene', async () => {
+  const delivery = 'shared-d3d11'
+  const { governor, settings } = budgets({ delivery })
+  let run!: ReturnType<typeof rig>
+  const { doc, events, flush, script } = setup({
+    delivery, mode: 'inspection', resolve: async () => lane('d3d11va'),
+    launch(config, send) {
+      run = rig({ event: send, governor, launch: { ...launch, ...config } })
+      run.hello()
+      return run.app
+    },
+  })
+  doc.setRenderDivisor(2)
+  await flush()
+  const { child } = run
+  const stage = () => child.of('Stage').at(-1)!.body
+  function quote() {
+    const { command, view, revision, project } = stage()
+    const scope = { view, revision, session: command }
+    const clips = stagedVideos({ project }).map((video, i) => ({ ...plan.clips[i], ...video }))
+    const slots = clips.map(({ slot, decodePath }) => ({ ...plan.slots[slot],
+      sourceKind: decodePath.lane === 'sw' ? 'planes' as const : 'd3d11' as const }))
+    child.send('Planned', { ...plan, scope, command, request: command, delivery, requireHardware: true, clips, slots })
+    return { command, scope }
+  }
+  const serve = (q: ReturnType<typeof quote>) => child.send('Ready',
+    { ...ready, ...q, delivery, outputCount: 1, outputSet: q.command })
+  const previous = quote()
+  serve(previous)
+  settings.preview_gpu_sessions = 1
+  script.edit(p => { root(p).width++ })
+  await flush()
+  const [kept, dropped] = stagedVideos(stage()).map(v => v.layerId).sort()
+  const rejected = quote()
+  const reason = { admissionDenied: 'sessions' as const }
+  expect(child.of('DenyPlan')[0].body).toMatchObject({ ...rejected, reason: reason.admissionDenied })
+  child.send('Refused', { ...refused, ...rejected, reason, previousSceneUsable: true })
+  await flush()
+  expect(child.of('Park')).toEqual([])
+  expect(child.of('Stage')).toHaveLength(2)
+  child.send('Ended', { ...ended, ...rejected, reason })
+  await flush()
+  expect(child.of('Stage')).toHaveLength(3)
+  expect(stage()).toMatchObject({ revision: rejected.scope.revision, renderDivisor: 2 })
+  expect(stagedVideos(stage())).toEqual(expect.arrayContaining([
+    expect.objectContaining({ layerId: kept, decodePath: { lane: 'd3d11va' } }),
+    expect.objectContaining({ layerId: dropped, decodePath: { lane: 'sw' } }),
+  ]))
+  const replacement = quote()
+  child.send('Ended', { ...ended, ...previous, reason: 'replaced' })
+  serve(replacement)
+  expect(run.failures()).toEqual([])
+  expect(events.at(-1)).toMatchObject({ kind: 'serving', scope: replacement.scope })
+  expect(events.some(e => e.kind === 'denied')).toBe(false)
+  child.exit()
+})
+
+function excess(...layerIds: string[]) {
+  return { reason: 'area' as const, detail: 'excess', degrade: { bounds: ['area' as const], asked: { sessions: 2, area: 20 }, limits: { sessions: 2, area: 10 }, layerIds } }
+}
+
+test('only new shared layers count as progress and an unused hardware entry cannot fail', async () => {
+  const { host, p, first, groupId } = setup({
+    delivery: 'shared-d3d11', resolve: async ({ path }) => lane(path.endsWith('.mp4') ? 'd3d11va' : 'nvdec'),
+  })
+  const projection = projectPicture(p, 1)
+  const prepared = await new Preparation(host, new Set()).prepare(projection, new AbortController().signal)
+  const video = root(p).tracks[0].layers[0].id
+  const otherLane = p.compositions[groupId].tracks[0].layers[0].id
+  const still = root(p).tracks[0].layers[1].id
+  const stale = [otherLane, still, 'unknown']
+  expect(prepared.reduce(excess(...stale).degrade)).toBeUndefined()
+  const reduced = prepared.reduce(excess(...stale, video).degrade)!
+  expect(reduced.degrade?.layerIds).toEqual([video])
+  expect(reduced.reduce(excess(video).degrade)).toBeUndefined()
+  expect(reduced.retry({ path: prepared.paths[first], version: version(p.media_pool[first]),
+    decodePath: { lane: 'd3d11va' } })).toBeUndefined()
+})
+
+test('a split preserves the selected proxy and existing IDs, then a failure covers every layer of that file', async () => {
+  const { script, workers, first: originalId, groupId, flush, events } = setup({
+    delivery: 'shared-d3d11', resolve: async () => lane('d3d11va'),
+  })
+  const moved = root(script.project).tracks[0].layers[0].id
+  const collision = 'sw:' + moved
+  const first = 'sw:' + collision
+  script.edit(p => {
+    const video = root(p).tracks[0].layers[0].params
+    if (video.kind !== 'VideoClip') throw Error('missing root clip')
+    video.media = first
+    p.media_pool[first] = { ...p.media_pool[originalId], id: first }
+    prefer(p, first)
+    const nested = p.compositions[groupId].tracks[0].layers[0].params
+    if (nested.kind !== 'VideoClip') throw Error('missing group clip')
+    nested.media = first
+    const still = root(p).tracks[0].layers[1].params
+    if (still.kind !== 'ImageOverlay') throw Error('missing image')
+    p.media_pool[collision] = { ...p.media_pool[still.media], id: collision }
+    still.media = collision
+  })
+  const saved = structuredClone(script.project)
+  await flush()
+  const w = workers[0]
+  const original = w.last
+  const alias = 'sw:' + first
+  const reason = { admissionDenied: 'area' as const }
+  w.send({ kind: 'Refused', body: { ...refused, scope: w.scope(), reason }, planDenial: excess(moved) })
+  await flush()
+  expect(script.project).toEqual(saved)
+  expect(stagedVideos(original).map(v => v.mediaId)).toEqual([first, first])
+  expect(stagedVideos(w.last)).toMatchObject([
+    { layerId: moved, mediaId: alias, decodePath: { lane: 'sw' } },
+    { mediaId: first, decodePath: { lane: 'd3d11va' } },
+  ])
+  expect(w.last.paths).toEqual({ ...original.paths, [alias]: proxy })
+  expect(pool(w.last)).toEqual({ ...pool(original), [alias]: { ...pool(original)[first], decode_path: { lane: 'sw' } } })
+  w.serve()
+  w.send({ kind: 'SourceFailed', body: { scope: w.scope(), source: {
+    path: proxy, version: pool(original)[first].version, decodePath: { lane: 'd3d11va' },
+    phase: 'open', kind: 'decode', message: 'device failed',
+  } } })
+  await flush()
+  expect(w.stages).toHaveLength(3)
+  expect(stagedVideos(w.last).map(v => [v.mediaId, v.decodePath.lane])).toEqual([[first, 'sw'], [first, 'sw']])
+  expect(w.last.paths).toEqual(original.paths)
+  w.serve()
+  expect(events.at(-1)).toMatchObject({ kind: 'serving', degrade: undefined })
+})
+
+test('a hardware failure frees space for an excluded source without making the budget choice sticky', async () => {
+  const resolve = vi.fn(async () => lane('d3d11va'))
+  const { workers, first, other, flush, script, events } = setup({ delivery: 'shared-d3d11', resolve })
+  await flush()
+  const w = workers[0]
+  resolve.mockClear()
+  const reason = { admissionDenied: 'area' as const }
+  const moved = stagedVideos(w.last).find(v => v.mediaId === other)!
+  w.send({ kind: 'Refused', body: { ...refused, scope: w.scope(), reason }, planDenial: excess(moved.layerId) })
+  await flush()
+  expect(stagedVideos(w.last).map(v => v.decodePath.lane)).toEqual(['d3d11va', 'sw'])
+  w.serve()
+  const source = { path: w.last.paths[first], version: pool(w.last)[first].version, decodePath: { lane: 'd3d11va' },
+    phase: 'open', kind: 'decode', message: 'device failed' } as const
+  w.send({ kind: 'SourceFailed', body: { scope: w.scope(), source } })
+  await flush()
+  expect(w.stages).toHaveLength(3)
+  expect(resolve).not.toHaveBeenCalled()
+  expect(pool(w.last)[first].decode_path.lane).toBe('sw')
+  expect(pool(w.last)[other].decode_path.lane).toBe('d3d11va')
+  w.serve()
+  expect(events.at(-1)).toMatchObject({ kind: 'serving', degrade: undefined })
+  script.edit(p => { root(p).width++ })
+  await flush()
+  expect(pool(w.last)[first].decode_path.lane).toBe('sw')
+  expect(pool(w.last)[other].decode_path.lane).toBe('d3d11va')
+})
+
+test('regrouped cuts can reduce the remaining set only, even if the worker repeats a stale quote', async () => {
+  const { workers, flush, events, script, first: media, groupId } = setup({
+    delivery: 'shared-d3d11', resolve: async () => lane('d3d11va'),
+  })
+  script.edit(p => {
+    const nested = p.compositions[groupId].tracks[0].layers[0].params
+    if (nested.kind !== 'VideoClip') throw Error('missing group clip')
+    nested.media = media
+  })
+  await flush()
+  const w = workers[0]
+  const [first, other] = stagedVideos(w.last).map(v => v.layerId)
+  for (const id of [first, other, first]) {
+    w.send({ kind: 'Ended', body: { ...ended, scope: w.scope(), reason: { admissionDenied: 'area' } }, planDenial: excess(id) })
+    await flush()
+  }
+  expect(w.stages).toHaveLength(3)
+  for (const { layerId, mediaId, decodePath } of stagedVideos(w.last)) {
+    expect(mediaId).toBe('sw:' + layerId)
+    expect(w.last.paths[mediaId]).toBe(w.last.paths[media])
+    expect(decodePath.lane).toBe('sw')
+  }
+  expect(events.at(-2)).toMatchObject({ kind: 'staged', degrade: { layerIds: [first, other] } })
+  expect(events.at(-1)).toMatchObject({ kind: 'failed' })
+})
+
+test.for([{ refused: 'adapter' }, { admissionDenied: 'resource' }, 'parked'] as const)(
+  'a withdrawn plan cannot retry over another terminal cause %j', async reason => {
+    const { workers, flush, events } = setup({ delivery: 'shared-d3d11', resolve: async () => lane('d3d11va') })
+    await flush()
+    const w = workers[0]
+    w.send({ kind: 'Refused', body: { ...refused, scope: w.scope(), reason }, planDenial: excess(stagedVideos(w.last)[0].layerId) })
+    await flush()
+    expect(w.stages).toHaveLength(1)
+    expect(events.at(-1)).toMatchObject({ reason })
+  })
+
+test('removing the other layer restores hardware even when both media IDs alias one file', async () => {
+  const { workers, flush, script, first, other, events } = setup({ delivery: 'shared-d3d11', resolve: async () => lane('d3d11va') })
+  script.edit(p => { p.media_pool[other] = { ...p.media_pool[first], id: other } })
+  await flush()
+  const w = workers[0]
+  const reason = { admissionDenied: 'area' as const }
+  w.send({ kind: 'Refused', body: { ...refused, scope: w.scope(), reason }, planDenial: excess(stagedVideos(w.last)[0].layerId) })
+  await flush()
+  expect(stagedVideos(w.last)[0].decodePath.lane).toBe('sw')
+  expect(pool(w.last)[other].decode_path.lane).toBe('d3d11va')
+  w.serve()
+  script.edit(p => { root(p).tracks.flatMap(t => t.layers).find(l => l.params.kind === 'CompositionRef')!.enabled = false })
+  await flush()
+  expect(pool(w.last)[other]).toBeUndefined()
+  expect(pool(w.last)[first].decode_path.lane).toBe('d3d11va')
+  w.serve()
+  expect(w.stages).toHaveLength(3)
+  expect(events.at(-1)).toMatchObject({ kind: 'serving', degrade: undefined })
+})
+
+test('a failed hardware decoder stays on planes during a further reduction and an ordinary thread denial', async () => {
+  const { workers, first, other, hidden, flush, script, events } = setup({
+    delivery: 'shared-d3d11', resolve: async () => lane('d3d11va'),
+  })
+  script.edit(p => {
+    root(p).tracks[1].enabled = true
+    p.media_pool[hidden].path_abs = '/home/u/third.mp4'
+  })
+  await flush()
+  const w = workers[0]
+  w.serve()
+  w.send({ kind: 'SourceFailed', body: { scope: w.scope(), source: {
+    path: w.last.paths[first], version: pool(w.last)[first].version, decodePath: { lane: 'd3d11va' },
+    phase: 'open', kind: 'decode', message: 'device failed',
+  } } })
+  await flush()
+  const lanes = () => stagedVideos(w.last).map(v => v.decodePath.lane)
+  expect(lanes()).toEqual(['sw', 'd3d11va', 'd3d11va'])
+  w.send({ kind: 'Refused', body: { ...refused, scope: w.scope(), reason: { admissionDenied: 'area' } },
+    planDenial: excess(stagedVideos(w.last).find(v => v.mediaId === other)!.layerId) })
+  await flush()
+  expect(lanes()).toEqual(['sw', 'd3d11va', 'sw'])
+  const reason = { admissionDenied: 'threads' as const }
+  w.send({ kind: 'Refused', body: { ...refused, scope: w.scope(), reason } })
+  await flush()
+  expect(events.at(-1)).toMatchObject({ kind: 'denied', reason })
+  expect(w.stages).toHaveLength(3)
 })

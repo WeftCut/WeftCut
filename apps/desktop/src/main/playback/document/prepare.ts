@@ -1,7 +1,7 @@
 import { classKeyOf, parseClassKey } from '../../decode-capability'
 import type { MediaVideoMetadata } from '../../state/model'
 import type { Body } from '../wire'
-import type { Spec } from '../worker'
+import type { Degradation, Spec } from '../worker'
 import type { DocumentHost, FileFacts } from './contract'
 import { metadata, version, type Projection } from './project'
 
@@ -22,6 +22,16 @@ function wait<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
     signal.addEventListener('abort', abort, { once: true })
     start().then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
   })
+}
+
+function* videos(compositions: Projection['compositions']) {
+  for (const composition of Object.values(compositions)) {
+    for (const track of composition.tracks) {
+      for (const { id, params } of track.layers) {
+        if (params.kind === 'VideoClip') yield { id, params }
+      }
+    }
+  }
 }
 
 export class Preparation {
@@ -76,10 +86,11 @@ export class Preparation {
       return { id, path, item, video }
     })))
     signal.throwIfAborted()
-    const assemble = (): Prepared => {
+    const assemble = (degrade?: Degradation): Prepared => {
+      const dropped = new Set(degrade?.layerIds)
       const paths: Record<string, string> = {}
       const pool: Record<string, object> = {}
-      const hardware = new Set<string>()
+      const hardware = new Map<string, Source>()
       for (const { id, path, item, video } of entries) {
         paths[id] = path
         if (!video) {
@@ -88,14 +99,36 @@ export class Preparation {
         }
         const unsupported = video.decodePath.lane === 'd3d11va' && this.host.delivery !== 'shared-d3d11'
         const decodePath = unsupported || this.failed.has(key(video)) ? software : video.decodePath
-        if (decodePath.lane !== 'sw') hardware.add(key(video))
+        if (decodePath.lane !== 'sw') hardware.set(id, video)
         pool[id] = { ...item, decode_path: decodePath }
       }
+      const compositions = degrade ? structuredClone(document.compositions) : document.compositions
+      const active = new Map<string, Source>()
+      for (const { id, params } of videos(compositions)) {
+        const media = params.media
+        const source = hardware.get(media)
+        if (!source) continue
+        if (!dropped.has(id)) {
+          active.set(id, source)
+          continue
+        }
+        let alias = 'sw:' + id
+        while (Object.hasOwn(pool, alias)) alias = 'sw:' + alias
+        pool[alias] = { ...pool[media], decode_path: software }
+        paths[alias] = paths[media]
+        params.media = alias
+      }
       return {
-        renderDivisor, project: { ...document, media_pool: pool } as unknown as Spec['project'], paths,
+        renderDivisor, project: { ...document, compositions, media_pool: pool } as unknown as Spec['project'], paths,
+        degrade,
+        reduce: decision => {
+          const moved = decision.layerIds.filter(id => active.get(id)?.decodePath.lane === 'd3d11va')
+          if (!moved.length) return
+          return assemble({ ...decision, layerIds: [...dropped, ...moved] })
+        },
         retry: (source: Source) => {
           const id = key(source)
-          if (!hardware.has(id)) return
+          if (![...active.values()].some(video => key(video) === id)) return
           this.failed.add(id)
           return assemble()
         },
@@ -109,5 +142,7 @@ export type Prepared = {
   renderDivisor: number
   project: Spec['project']
   paths: Record<string, string>
+  degrade?: Degradation
+  reduce(decision: Degradation): Prepared | undefined
   retry(source: Source): Prepared | undefined
 }

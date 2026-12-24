@@ -8,6 +8,8 @@ import { validate } from '../../state/validate'
 import { startWorker, type Archive } from '../worker'
 import { Bank, launch, sample, spec } from '../worker/testing/scripted'
 import type { Body } from '../wire'
+import { Preparation } from './prepare'
+import { projectPicture } from './project'
 import { random, Script, timeline } from './testing/fixture'
 import { createDocument, type DocumentEvent, type DocumentHost } from '.'
 
@@ -27,6 +29,7 @@ function inspectionHost(context: TestContext) {
   const failures: unknown[] = []
   const host: Omit<DocumentHost, 'event'> = {
     mode: 'inspection', delivery: 'bytes', requireHardware: false, policy: spec.policy,
+    hardwareLimits: () => ({ sessions: 0, area: 0 }),
     defer(run) { queueMicrotask(run) },
     stat: async () => null, probe: async () => { throw Error('unexpected proxy') },
     resolve: async () => ({ ok: true, lane: null, reason: null, device: null }),
@@ -99,6 +102,37 @@ test('inspection quotes the visible videos and preserves the crate refusal witho
   expect(report.exit, report.stderr).toEqual({ kind: 'clean', code: 0 })
   bank.check()
 })
+
+test('two references to a composition expand its moved layer into two software clips on the same file',
+  { timeout: 100000 }, async context => {
+    const { p, groupId, other } = timeline()
+    const root = rootComposition(p)
+    const ref = root.tracks.find(t => t.layers[0]?.params.kind === 'CompositionRef')!
+    root.tracks = [ref, { ...ref, id: 'second-track', layers: [{ ...ref.layers[0], id: 'second-ref' }] }]
+    root.transitions = []
+    const layerId = p.compositions[groupId].tracks[0].layers[0].id
+    const { host, reports, quotes, bank } = inspectionHost(context)
+    const prepare = new Preparation({
+      ...host, delivery: 'shared-d3d11', event() {},
+      resolve: async () => ({ ok: true, lane: 'd3d11va', reason: null, device: null }),
+    }, new Set())
+    const original = await prepare.prepare(projectPicture(p, 1), new AbortController().signal)
+    const area = root.width * root.height
+    const reduced = original.reduce({ bounds: ['sessions'], layerIds: [layerId],
+      asked: { sessions: 2, area: 2 * area }, limits: { sessions: 1, area: 2 * area } })!
+    expect(reduced?.degrade?.layerIds).toEqual([layerId])
+    const worker = host.launch(host, e => {
+      if (e.kind === 'Ready' || e.kind === 'Refused' || e.kind === 'Invalid') worker.shutdown('done')
+    })
+    worker.stage({ ...spec, project: reduced.project, paths: reduced.paths })
+    const [report] = await Promise.all(reports)
+    expect(report.attempts.map(a => a.terminal?.kind), report.stderr).toEqual(['Ended'])
+    expect(quotes).toHaveLength(1)
+    expect(quotes[0].slots.map(s => s.sourceKind)).toEqual(['planes', 'planes'])
+    const clip = { layerId, mediaId: 'sw:' + layerId, path: p.media_pool[other].path_abs, decodePath: { lane: 'sw' } }
+    expect(quotes[0].clips).toMatchObject([clip, clip])
+    bank.check()
+  })
 
 test.for([19, 521, 1853])('real inspection under interleaved edits with seed %i', { timeout: 120000 }, async (seed, context) => {
   const { p, first, other } = timeline()

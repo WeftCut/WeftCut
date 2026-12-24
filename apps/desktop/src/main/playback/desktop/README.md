@@ -61,7 +61,8 @@ loans first. A return between a denial decision and the worker's reply
 waits until the attachment receives the outcome. A resource denial also
 starts sampling the ledger after rollback. A decrease retries the same
 revision. Preparation, parking and detach stop the watch. A fresh denial
-sets a new baseline.
+sets a new baseline. A [shared decoder reduction](../governor/README.md#shared-decoder-limits)
+stays inside planning. Only a subsequent admission denial can offer a yield.
 
 ## Viewer ownership
 

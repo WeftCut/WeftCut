@@ -16,8 +16,8 @@ const timeout = 90_000
 const pixiShared = process.platform === 'win32'
 const width = 3840
 const height = 2160
-// Fit Pixi's two shared surfaces on Windows copy and the small composition,
-// while leaving the UHD planes input pool too large even without Pixi.
+// Keep Pixi's two shared surfaces and the small composition live. With zero
+// shared sessions the engine needs the UHD planes pool even on D3D11.
 const smallPoolMiB = 80
 type Budget = {
   preview: { sessions: { used: number }, codedPixelArea: { used: number } }
@@ -31,6 +31,7 @@ type Journal = Budget & {
   events: (ViewRevision & Partial<Budget> & {
     kind: string, cause?: string, reason?: string | { admissionDenied?: string }, scope?: ViewRevision
     asked?: number, held?: number, limit?: number, editor?: number, blocked?: boolean
+    lanes?: string[], degrade?: { bounds: string[] }
   })[]
 }
 
@@ -141,7 +142,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     await waitForHook(page, 'nativeVideoScreen')
     original = await invokeCmd<AppSettings>(page, 'app_settings_get')
     await settings({ build_quick_proxies_on_import: false, ...generous,
-      performance_policy: { ...generous.performance_policy, ...(pixiShared && mode === 'copy' && { buffer_frames: 2 }) } })
+      performance_policy: { ...generous.performance_policy, ...(pixiShared && { buffer_frames: 2 }) } })
     const name = 'HandOver'
     await newProject(page, { parentFolder, name, canvas: { width: 320, height: 180, fpsNum: 30, fpsDen: 1 } })
     const { layerId } = await importAndPlaceMedia(page, { mediaAbsPath }, { timeout })
@@ -177,7 +178,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       }
       const memory_mib = shared || fails ? RESOURCE_MEMORY_RANGE.max : await memoryTarget(page, engine, held, decoder)
       const decoder_limit = shared ? Number(!fails) : null
-      const gpu_buffer_mib = fails && !shared ? smallPoolMiB : generous.performance_policy.gpu_buffer_mib
+      const gpu_buffer_mib = fails ? smallPoolMiB : generous.performance_policy.gpu_buffer_mib
       await settings({ resource_policy: { memory_mib }, performance_policy: { decoder_limit, gpu_buffer_mib } })
       const before = await screen()
       if (scenario === 'playing') {
@@ -211,10 +212,14 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       const attempts = events.filter(e => e.view === last.view && e.revision === last.revision)
       const report = events.findLast(e => e.kind === 'yielded' && e.scope?.view === last.view && e.scope.revision === last.revision)
       const denied = attempts.findIndex(e => e.kind === 'denied')
-      const admissionDenied = shared ? 'sessions' : fails ? 'bytes' : 'resource'
+      const admissionDenied = fails ? 'bytes' : shared ? 'sessions' : 'resource'
       expect(attempts[denied]?.reason).toMatchObject({ admissionDenied })
       const retry = attempts.slice(denied + 1).map(e => e.kind)
+      const plans = events.filter(e => e.kind === 'Planned' && e.scope?.view === last.view && e.scope.revision === last.revision)
+      console.log(scenario, { admissionDenied, yielded: !!report, retry, lanes: plans.map(e => e.lanes) })
       if (!fails) {
+        expect(attempts.some(e => e.degrade)).toBe(false)
+        if (shared) expect(plans.map(e => e.lanes)).toEqual(plans.map(() => ['d3d11va']))
         expect(retry).toContain('staged')
         expect(retry.indexOf('serving')).toBeGreaterThan(retry.indexOf('staged'))
         expect(report).toBeDefined()
@@ -231,8 +236,9 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
         continue
       }
       expect(report).toBeUndefined()
+      if (shared) expect(plans.at(-1)?.lanes).toEqual(['sw'])
       const skipped = events.findLast(e => e.kind === 'offerSkipped' && e.scope?.view === last.view && e.scope.revision === last.revision)!
-      expect(skipped).toMatchObject({ reason: admissionDenied, blocked: false, limit: shared ? 0 : smallPoolMiB * MIB })
+      expect(skipped).toMatchObject({ reason: admissionDenied, blocked: false, limit: smallPoolMiB * MIB })
       expect(skipped.asked!).toBeGreaterThan(skipped.limit!)
       expect(skipped.asked!).toBeGreaterThan(skipped.limit! - (skipped.held! - skipped.editor!))
       const liveBeforeEdit = held.lastRequest!

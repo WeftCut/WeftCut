@@ -91,7 +91,15 @@ a requested count invalidates the cell.
 
 Run a separate software engine cell with `WEFTCUT_FORCE_HW_LANE=software`
 and its own tag. Unset that variable for automatic hardware resolution.
-If a forced lane differs from any planned lane the cell is unavailable.
+A forced lane must match every planned clip, with one exception for
+`WEFTCUT_FORCE_HW_LANE=d3d11va`. When the serving decision records
+[excess shared demand](../apps/desktop/src/main/playback/governor/README.md#shared-decoder-limits),
+the cell accepts software only for the layers listed in
+`routeProof.degrade.layerIds`. Check `bounds`, `asked` and `limits` there
+for the comparisons in sessions and coded pixels. This fixture repeats
+one file across tracks. Each simultaneous layer gets its own slot, so
+the proof can show both hardware and software lanes for that file.
+An unproved substitution still makes the cell unavailable.
 Compare rows by delivery and planned lanes. On Windows and macOS, use `--route engine`
 with `WEFTCUT_FORCE_HW_LANE=software` and compare with `--route engine-copy`
 to measure shared textures against bytes with the same software lanes.
@@ -125,7 +133,7 @@ current, submitted picture and a serving plan covering every placed layer.
 Failure to settle is `unavailable`. The sweep shows the last attempt's
 reason and denial detail, or the observed screen when the attempt has
 no terminal event. `routeProof` records the worker, scope, `delivery`
-(`shared-d3d11`, `shared-iosurface` or `bytes`), and each planned clip's layer, index and lane
+(`shared-d3d11`, `shared-iosurface` or `bytes`), and each planned clip's layer, media ID, index and lane
 (`sw`, `d3d11va`, `videotoolbox`, `nvdec` or `vaapi`). A plan describes
 the worker's choice even if a decoder never opens.
 

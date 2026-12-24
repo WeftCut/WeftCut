@@ -2,6 +2,7 @@ import type { PlaybackResolution } from '../../../shared/app-settings'
 import { pageConditions, slowReasons, type Availability, type Control, type ViewRevision } from '../../../shared/nativeViewer'
 import { createDocument, type DocumentEvent, type DocumentHost, type ProjectSource } from '../document'
 import type { Amounts, GovernorOptions, Wake } from '../governor'
+import { hardwareLimits } from '../governor/hardware'
 import type { Scope } from '../wire'
 import { startWorker, type Denial, type Event, type Host } from '../worker'
 import { admission } from './admission'
@@ -120,6 +121,7 @@ export function createPlayback(desktop: Desktop) {
     mode: page ? 'viewer' : inspection.mode,
     get delivery() { return delivery },
     requireHardware: inspection.requireHardware,
+    hardwareLimits: () => hardwareLimits(desktop.budgets.preview),
     policy: page ? viewer.policy : inspection.policy, defer: queueMicrotask,
     ...proxyFiles(desktop.files), resolve: desktop.resolve,
     launch(options, send) {

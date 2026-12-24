@@ -38,7 +38,16 @@ export type Outputs = { lease: Lease } & (
   | { kind: 'shared-iosurface', count: number, send(reservations: bigint[]): void }
   | { kind: 'shared-d3d11', ownerPid: number, adapterLuid: string, handles: bigint[] }
 )
-export type Denial = Pick<Body<'DenyPlan'>, 'reason' | 'detail'>
+type Shared = { sessions: number, area: number }
+/** The layers to stage in software when a plan's own shared slots exceed a pool maximum. */
+export interface Degradation {
+  bounds: (keyof Shared)[]
+  asked: Shared
+  limits: Shared
+  layerIds: string[]
+}
+/** Only reason and detail cross the wire. */
+export type Denial = Pick<Body<'DenyPlan'>, 'reason' | 'detail'> & { degrade?: Degradation }
 export type Grant = Pick<Body<'Grant'>, 'decoderThreads' | 'maxActiveDecoders' | 'allowSpare' | 'retainedCredits'> & {
   fixed: Lease
   outputs: Outputs

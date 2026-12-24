@@ -3,7 +3,7 @@ import type { HwLaneResolution } from '../../decode-capability'
 import type { MediaItem, Project } from '../../state/model'
 import type { FileStat } from '../../state/poolFiles'
 import type { Body, Scope } from '../wire'
-import type { Denial, Event, Launch, Spec, Worker } from '../worker'
+import type { Degradation, Denial, Event, Launch, Spec, Worker } from '../worker'
 
 export interface ProjectSource {
   snapshot(): Project
@@ -17,10 +17,11 @@ type Failure = Extract<Event, { kind: 'Failure' | 'Exit' | 'Unsent' | 'Invalid' 
 
 export type DocumentEvent =
   | (Identity & (
-    | { kind: 'preparing' | 'staged' }
+    | { kind: 'preparing' }
+    | { kind: 'staged', degrade?: Degradation }
     | { kind: 'parked', reason: PageCondition | SlowReason }
     | { kind: 'resumed' }
-    | { kind: 'serving', scope: Scope }
+    | { kind: 'serving', scope: Scope, degrade?: Degradation }
     | { kind: 'refused', reason: Reason }
     | { kind: 'denied', reason: Extract<Reason, { admissionDenied: string }>, planDenial?: Denial }
     | { kind: 'failed', cause: Failure | Error }
@@ -33,6 +34,7 @@ export interface DocumentHost {
   /** Shared delivery always requires hardware. */
   requireHardware: boolean
   policy: Spec['policy']
+  hardwareLimits(): Degradation['limits']
   /** Run after the synchronous project commit, even at zero delay. */
   defer(run: () => void): void
   /** Cheap proxy cache check in the same units as the probe. */

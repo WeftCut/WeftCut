@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { PERFORMANCE_DEFAULTS } from '../../../shared/performance-settings'
+import { rootComposition } from '../../state/model'
 import { viewerIpc } from '../../../shared/nativeViewer'
 import { app, sharedTexture } from 'electron'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { startWorker } from '../worker/process'
 import { capacity, ended, invalid, picture, plan, progress, ready, refused } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { setup, accepted } from '../governor/testing/budgets'
-import { Script, timeline } from '../document/testing/fixture'
+import { Script, stagedVideos, timeline } from '../document/testing/fixture'
 import type { Device } from './outputs'
 import { device } from './testing/device'
 import { inspection, viewer } from './policy'
@@ -245,7 +245,7 @@ test('the viewer uses the application pool interface and its adapter identity', 
   host.quit()
 })
 
-async function platformEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), adapter: Device = device(), platform = 'win32') {
+async function platformEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), adapter: Device = device(), platform = 'win32', project = new Script(timeline().p)) {
   const module = (await loadInspection(false, mode))!
   const desktop = await import('.')
   const { options, settings, limits, background } = setup()
@@ -254,7 +254,6 @@ async function platformEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), ad
     ...inputs, budgets: options,
     resolve: async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }),
   }))
-  const project = new Script(timeline().p)
   const editor = Object.assign(new EventEmitter(), { ipc: ipc(), send: vi.fn() })
   const frame = vi.fn((): object => { throw Error('frame detached') })
   Object.defineProperty(editor, 'mainFrame', { get: frame })
@@ -272,28 +271,62 @@ async function platformEditor(mode: '1' | 'viewer' | 'copy', guard = vi.fn(), ad
   return { editor, frame, host, worker, settings, limits, options, background }
 }
 
-test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
-  'only shared textures stop at the default preview session limit in %s mode', async (mode, delivery) => {
-    const { editor, host, worker, options } = await platformEditor(mode)
-    expect(host.launch.delivery).toBe(delivery)
-    const scope = worker.scope()
-    const limit = PERFORMANCE_DEFAULTS.preview_gpu_sessions
-    const codedPixels = 1920n * 1080n
-    const slots = Array.from({ length: limit + 1 }, (_, slot) => ({
-      slot, sourceKind: mode === 'copy' ? 'planes' as const : 'd3d11' as const, width: 1920, height: 1080, codedPixels, inputBytes: codedPixels * 8n,
-    }))
-    const grant = accepted(host.governor.plan({ ...plan, scope, slots, delivery, requireHardware: worker.last.requireHardware }, new Map()))
-    expect(grant.maxActiveDecoders).toBe(slots.length)
-    worker.send({ kind: 'Ready', body: { ...ready, scope, delivery, outputCount: viewer.outputCount } })
-    const result = host.governor.capacity({ ...capacity, scope, slots })
-    if (delivery === 'bytes') {
-      expect(result).toHaveLength(slots.length)
-      expect(options.preview.snapshot()).toMatchObject({ sessions: { used: 0 }, codedPixelArea: { used: 0 } })
-      for (const loan of accepted(result)) loan.release()
-    } else {
-      expect(result).toMatchObject({ reason: 'sessions', detail: expect.stringContaining(
-        `slot ${limit} inputBytes=${slots[limit].inputBytes} sessions asked=1 held=${limit} limit=${limit}`) })
+test.each([['copy', 'bytes', 'sessions'], ['viewer', 'shared-d3d11', 'sessions'], ['viewer', 'shared-d3d11', 'area']] as const)(
+  '%s on %s one slot over the %s bound keeps every eligible layer of one file', async (mode, delivery, bound) => {
+    vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+    const { p, first } = timeline()
+    const root = rootComposition(p)
+    const [track] = root.tracks
+    const ids = ['c', 'a', 'b']
+    root.tracks = ids.map(id => ({ ...track, id: 'track-' + id, layers: [{ ...track.layers[0], id }] }))
+    root.transitions = []
+    const { editor, host, worker, options, settings } = await platformEditor(mode, vi.fn(), device(), 'win32', new Script(p))
+    const limit = ids.length - 1
+    const area = 320 * 240
+    if (bound === 'sessions') settings.preview_gpu_sessions = limit
+    else settings.preview_gpu_pixel_area = area * limit
+    function quote() {
+      const clips = stagedVideos(worker.last).map((video, slot) => ({ ...plan.clips[0], ...video, slot, clipIndex: slot }))
+      const slots = clips.map(({ slot, decodePath }) => ({ ...capacity.slots[0], slot, width: 320, height: 240,
+        codedPixels: BigInt(area), inputBytes: BigInt(area * 8),
+        sourceKind: decodePath.lane === 'sw' ? 'planes' as const : 'd3d11' as const }))
+      const body = { ...plan, scope: worker.scope(), slots, clips, delivery, requireHardware: worker.last.requireHardware }
+      const answer = host.governor.plan(body, new Map())
+      worker.send({ kind: 'Planned', body })
+      return { body, answer }
     }
+    if (mode === 'viewer') {
+      const { body, answer } = quote()
+      if (!('reason' in answer)) throw Error('expected a new plan')
+      expect(answer.reason).toBe(bound)
+      worker.send({ kind: 'Refused', body: { ...refused, scope: body.scope, reason: { admissionDenied: answer.reason } }, planDenial: answer })
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    const { body, answer } = quote()
+    const grant = accepted(answer)
+    expect(grant.maxActiveDecoders).toBe(body.slots.length)
+    worker.send({ kind: 'Ready', body: { ...ready, scope: body.scope, delivery, outputCount: viewer.outputCount } })
+    const loans = accepted(host.governor.capacity({ ...capacity, scope: body.scope, slots: body.slots }))
+    expect(loans).toHaveLength(body.slots.length)
+    const used = mode === 'viewer' ? limit : 0
+    expect(options.preview.snapshot()).toMatchObject({ sessions: { used }, codedPixelArea: { used: used * area } })
+    const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
+    const { events } = JSON.parse(inspect('playback'))
+    const plans = events.filter((e: { kind: string }) => e.kind === 'Planned')
+    expect(plans).toHaveLength(mode === 'viewer' ? 2 : 1)
+    expect(plans.at(-1).clips).toMatchObject(ids.map(layerId => ({
+      layerId, mediaId: mode === 'viewer' && layerId === 'c' ? 'sw:c' : first,
+      lane: mode === 'viewer' && layerId !== 'c' ? 'd3d11va' : 'sw',
+    })))
+    expect(events.some((e: { kind: string }) => ['denied', 'yielded', 'offerSkipped'].includes(e.kind))).toBe(false)
+    const serving = events.at(-1)
+    expect(serving.kind).toBe('serving')
+    if (mode === 'viewer') expect(serving.degrade).toMatchObject({
+      bounds: [bound], layerIds: ['c'], asked: { sessions: ids.length, area: ids.length * area },
+      limits: { sessions: settings.preview_gpu_sessions, area: settings.preview_gpu_pixel_area },
+    })
+    else expect(serving.degrade).toBeUndefined()
+    for (const loan of loans) loan.release()
     grant.fixed.release()
     grant.outputs.lease.release()
     editor.emit('destroyed')
@@ -707,7 +740,7 @@ test('viewer evidence retains a whole window independently of the short journal 
   expect(data.leadFrames).toBe(worker.last.policy.leadFrames)
   expect(data.events).toContainEqual({ kind: 'Planned', atMs, worker: id, scope: wire(scope), delivery: plan.delivery,
     slots: plan.slots.length, lanes: plan.clips.map(c => c.decodePath.lane),
-    clips: plan.clips.map(c => ({ clipIndex: c.clipIndex, layerId: c.layerId, lane: c.decodePath.lane })) })
+    clips: plan.clips.map(c => ({ clipIndex: c.clipIndex, layerId: c.layerId, mediaId: c.mediaId, lane: c.decodePath.lane })) })
   expect(data.events).toContainEqual({ kind: 'Ended', atMs, worker: id, scope: wire(scope), reason: 'shutdown' })
   expect(data.events).toContainEqual({ kind: 'Failure', atMs, worker: id, reason: { kind: 'boundary' } })
   expect(data.events).toContainEqual({ kind: 'Invalid', atMs, worker: id, scope: wire(scope), reason: wire(invalid.error) })

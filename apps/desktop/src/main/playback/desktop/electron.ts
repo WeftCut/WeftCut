@@ -152,8 +152,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
         const { scope, clips, delivery } = event.body
         record({ kind, scope, slots: event.body.slots.length, decoderThreads: grants.get(event.body),
           lanes: clips.map(c => c.decodePath.lane),
-          worker, delivery, clips: clips.map(({ clipIndex, layerId, decodePath }) =>
-            ({ clipIndex, layerId, lane: decodePath.lane })) })
+          worker, delivery, clips: clips.map(({ clipIndex, layerId, mediaId, decodePath }) =>
+            ({ clipIndex, layerId, mediaId, lane: decodePath.lane })) })
       }
       if (kind === 'Settled') record({ kind, worker, exit: event.archive.exit })
       if (kind === 'Failure') record({ ...event, worker })

@@ -7,6 +7,9 @@ import { applyAddLayer, applyAddTrack } from '../../../state/mutations/add'
 import { audioParams, imageOverlayParams, mediaItemTemplate, videoClipParams } from '../../../state/mutations/media'
 import { applyAddTransition } from '../../../state/mutations/transitions'
 import { validate } from '../../../state/validate'
+import type { Body } from '../../wire'
+import type { Spec } from '../../worker'
+import type { Projection } from '../project'
 
 export function timeline() {
   const id = seededGen()
@@ -43,6 +46,13 @@ export function timeline() {
   })
   validate(p)
   return { p, first, other, still, hidden, groupId, audio }
+}
+
+export function stagedVideos({ project }: Pick<Spec, 'project'>) {
+  const pool = project.media_pool as Record<string, { decode_path: Body<'Planned'>['clips'][number]['decodePath'] }>
+  const compositions = project.compositions as unknown as Projection['compositions']
+  return Object.values(compositions).flatMap(c => c.tracks.flatMap(t => t.layers.flatMap(({ id, params }) =>
+    params.kind === 'VideoClip' ? [{ layerId: id, mediaId: params.media, decodePath: pool[params.media].decode_path }] : [])))
 }
 
 export class Script {

@@ -149,7 +149,7 @@ class View {
       view, revision, project, paths, renderDivisor, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
     }, () => {
       process.owner = attempt
-      if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision })
+      if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision, degrade: prepared.degrade })
     })
     if (this.process !== process || !this.current(attempt)) return
     // Child exit closes the port before pipe close delivers Exit. That process is already dead.
@@ -209,7 +209,7 @@ class View {
     switch (e.kind) {
       case 'Ready':
         attempt.scope = scope
-        this.host.event({ kind: 'serving', view, revision, scope })
+        this.host.event({ kind: 'serving', view, revision, scope, degrade: prepared.degrade })
         break
       case 'Inspection': case 'Picture':
         if (scope.session === attempt.scope?.session) this.host.event(e)
@@ -227,12 +227,20 @@ class View {
         if (e.kind === 'SourceFailed') return sourceFailed(e.body.source)
         if (e.kind === 'Ended' && e.body.reason === 'replaced') return
         const { reason } = e.body
+        const denial = typeof reason === 'object' && 'admissionDenied' in reason ? reason : undefined
+        // A withdrawn plan can end for an unrelated reason. Only consume our own answer.
+        const excess = e.planDenial?.degrade
+        if (excess && denial?.admissionDenied === e.planDenial?.reason) {
+          const reduced = prepared.reduce(excess)
+          if (!reduced) return this.fail(attempt, Error('Shared slot plan did not change'))
+          return this.begin(attempt.projection, revision, reduced)
+        }
         attempt.abort.abort()
         if (e.kind === 'Refused' && e.body.previousSceneUsable) process.worker?.park()
         if (typeof reason === 'object' && 'source' in reason) return sourceFailed(reason.source)
-        if (typeof reason === 'object' && 'admissionDenied' in reason) {
+        if (denial) {
           attempt.denied = true
-          this.host.event({ kind: 'denied', view, revision, reason, planDenial: e.planDenial })
+          this.host.event({ kind: 'denied', view, revision, reason: denial, planDenial: e.planDenial })
         } else if (e.kind === 'Refused' || (typeof reason === 'object' && 'refused' in reason)) {
           this.host.event({ kind: 'refused', view, revision, reason })
         } else this.fail(attempt, e)
@@ -274,7 +282,9 @@ class View {
     const attempt = this.desired
     if (!this.pending && attempt?.denied) {
       onRetry?.()
-      this.begin(attempt.projection, attempt.revision)
+      const limits = attempt.prepared?.degrade?.limits
+      const reuse = limits && isDeepStrictEqual(limits, this.host.hardwareLimits())
+      this.begin(attempt.projection, attempt.revision, reuse ? attempt.prepared : undefined)
     }
   }
 

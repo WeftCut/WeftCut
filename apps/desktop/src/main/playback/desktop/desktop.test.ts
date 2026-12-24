@@ -4,7 +4,7 @@ import { previewDecoderMiB } from '../../previewGpuBudget'
 import { rootComposition } from '../../state/model'
 import * as attachment from '../document'
 import type { DocumentEvent } from '../document'
-import { Script, timeline } from '../document/testing/fixture'
+import { Script, stagedVideos, timeline } from '../document/testing/fixture'
 import { accepted, setup } from '../governor/testing/budgets'
 import { WireError } from '../wire'
 import { version } from '../wire/codec'
@@ -1626,4 +1626,153 @@ test('inspection never subscribes to viewer resolution and always stages the nat
   expect(watchResolution).not.toHaveBeenCalled()
   expect(f.workers[0].last.renderDivisor).toBe(1)
   f.app.quit()
+})
+
+async function sharedScene() {
+  const delivery = 'shared-d3d11'
+  const resolve = vi.fn<Desktop['resolve']>(async () => ({ ok: true, lane: 'd3d11va', device: null, reason: null }))
+  const f = fixture({ delivery, viewer: { ...device(), send: vi.fn(), texture: vi.fn() }, resolve })
+  f.app.editorLoaded()
+  await flush()
+  const worker = f.workers[0]
+  const { governor } = f.launches[0]
+  const ids = stagedVideos(worker.last).map(v => v.layerId)
+  const size = [256, 512]
+  const area = size.map(w => w * w)
+  function clips() {
+    return stagedVideos(worker.last).map((video, slot) => ({ ...plan.clips[slot], ...video }))
+  }
+  function quote() {
+    const scope = worker.scope()
+    const slots = clips().map(({ slot, decodePath }) => ({
+      slot, width: size[slot], height: size[slot], codedPixels: BigInt(area[slot]), inputBytes: BigInt(area[slot] * 8),
+      sourceKind: decodePath.lane === 'sw' ? 'planes' as const : 'd3d11' as const,
+    }))
+    const body: typeof plan = { ...plan, scope, delivery, requireHardware: true, clips: clips(), slots }
+    const answer = governor.plan(body, new Map())
+    worker.send({ kind: 'Planned', body })
+    if ('reason' in answer) {
+      const reason = { admissionDenied: answer.reason }
+      worker.send({ kind: 'Refused', body: { ...refused, scope, reason }, planDenial: answer })
+      worker.send({ kind: 'Ended', body: { ...ended, scope, reason }, planDenial: answer })
+    }
+    return { answer, scope, slots }
+  }
+  function serve() {
+    const { answer, scope, slots } = quote()
+    const grant = accepted(answer)
+    worker.send({ kind: 'Ready', body: { ...ready, delivery, scope, outputCount: viewer.outputCount } })
+    const loans = governor.capacity({ ...capacity, scope, slots })
+    function release() {
+      if (Array.isArray(loans)) for (const loan of loans) loan.release()
+      grant.fixed.release()
+      grant.outputs.lease.release()
+    }
+    return { loans, scope, slots, release }
+  }
+  return { ...f, quote, serve, worker, resolve, ids, area, lanes: () => clips().map(c => c.decodePath.lane) }
+}
+
+test.each(['sessions', 'area'] as const)('%s excess restages once, charges the mixed batch and reverses on edits', async bound => {
+  const { worker, resolve, quote, serve, settings, area, preview, resources, control, events, lanes, ids, project, log } = await sharedScene()
+  const hardware = ['d3d11va', 'd3d11va']
+  const total = area[0] + area[1]
+  settings.preview_gpu_sessions = 2
+  settings.preview_gpu_pixel_area = total
+  const first = serve()
+  expect(lanes()).toEqual(hardware)
+  expect(accepted(first.loans)).toHaveLength(2)
+  expect(worker.stages).toHaveLength(1)
+  if (bound === 'sessions') settings.preview_gpu_sessions = 1
+  else settings.preview_gpu_pixel_area = area[1]
+  const edit = async () => { project.edit(p => { rootComposition(p).width++ }); await flush() }
+  await edit()
+  const original = worker.last
+  resolve.mockClear()
+  expect(quote().answer).toMatchObject({ reason: bound })
+  await flush()
+  expect(worker.park).not.toHaveBeenCalled()
+  expect(worker.stages).toHaveLength(3)
+  expect(worker.last.revision).toBe(original.revision)
+  expect(resolve).not.toHaveBeenCalled()
+  expect(lanes()).toEqual(['sw', 'd3d11va'])
+  first.release()
+  const mixed = serve()
+  expect(accepted(mixed.loans)).toHaveLength(2)
+  expect(mixed.slots.map(s => s.sourceKind)).toEqual(['planes', 'd3d11'])
+  expect(preview.snapshot()).toMatchObject({ sessions: { used: 1 }, codedPixelArea: { used: area[1] } })
+  const decoder = (i: number, storage: 'copy' | 'shared') =>
+    Math.ceil(previewDecoderMiB(area[i], storage)) + Math.ceil(Number(mixed.slots[i].inputBytes) / MIB)
+  const fixed = [plan.sceneBytes + plan.targetBytes, plan.readbackBytes, plan.outputBytes * BigInt(viewer.outputCount)]
+    .reduce((sum, n) => sum + Math.ceil(Number(n) / MIB), 0)
+  expect(resources.snapshot().reserved_mib).toBe(fixed + decoder(0, 'copy') + decoder(1, 'shared'))
+  const degrade = { bounds: [bound], layerIds: [ids[0]], asked: { sessions: 2, area: total },
+    limits: { sessions: settings.preview_gpu_sessions, area: settings.preview_gpu_pixel_area } }
+  expect(events.at(-1)).toMatchObject({ kind: 'serving', degrade })
+  expect(log.line).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(degrade.layerIds)))
+  settings.preview_gpu_sessions = 2
+  settings.preview_gpu_pixel_area = total
+  await edit()
+  expect(lanes()).toEqual(hardware)
+  mixed.release()
+  const restored = serve()
+  expect(accepted(restored.loans)).toHaveLength(2)
+  expect(worker.stages).toHaveLength(4)
+  expect(events.filter(e => e.kind === 'denied')).toEqual([])
+  expect(control).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'clear' }))
+  restored.release()
+})
+
+test.each(['sessions', 'area'] as const)('%s contention offers a yield and the release retries every source in hardware', async bound => {
+  const { worker, serve, preview, settings, area, control, events, lanes } = await sharedScene()
+  settings.preview_gpu_sessions = bound === 'sessions' ? 2 : 3
+  settings.preview_gpu_pixel_area = area[0] + area[1] + Number(bound === 'sessions')
+  const pixi = preview.reserve('pixi', { width: 1, height: 1 }, 1)
+  const blocked = serve()
+  expect(blocked.loans).toMatchObject({ reason: bound })
+  blocked.release()
+  worker.send({ kind: 'Ended', body: { ...ended, scope: blocked.scope, reason: { admissionDenied: bound } } })
+  await flush()
+  expect(worker.stages).toHaveLength(1)
+  expect(events.at(-1)).toMatchObject({ kind: 'denied', reason: { admissionDenied: bound } })
+  expect(control).toHaveBeenLastCalledWith(expect.objectContaining({ makeRoom: expect.any(Object) }))
+  preview.release(pixi)
+  await flush()
+  expect(worker.stages).toHaveLength(2)
+  expect(lanes()).toEqual(['d3d11va', 'd3d11va'])
+  const retry = serve()
+  expect(retry.scope.revision).toBe(blocked.scope.revision)
+  expect(accepted(retry.loans)).toHaveLength(2)
+  expect(events.at(-1)).toMatchObject({ kind: 'serving', degrade: undefined })
+  retry.release()
+})
+
+test.each(['bytes', 'resource'] as const)('a degraded %s denial stays quiet and wakes directly into the mix until limits change', async reason => {
+  const { worker, quote, settings, limits, events, lanes, background, buffers, resolve } = await sharedScene()
+  settings.preview_gpu_sessions = 1
+  const blocker = buffers.reserve('motif', 1)
+  background(2)
+  if (reason === 'bytes') limits.bytes = 1
+  else limits.memory = 2
+  expect(quote().answer).toMatchObject({ reason: 'sessions' })
+  await flush()
+  resolve.mockClear()
+  for (let attempt = 2; attempt <= 3; ++attempt) {
+    expect(lanes()).toEqual(['sw', 'd3d11va'])
+    expect(quote().answer).toMatchObject({ reason })
+    await flush()
+    expect(events.at(-1)).toMatchObject({ kind: 'denied', reason: { admissionDenied: reason } })
+    expect(worker.stages).toHaveLength(attempt)
+    expect(resolve).not.toHaveBeenCalled()
+    if (attempt === 3) settings.preview_gpu_sessions++
+    if (attempt === 2) buffers.release(blocker)
+    else if (reason === 'resource') background(1)
+    else {
+      limits.bytes++
+      buffers.release(buffers.reserve('motif', 1))
+    }
+    await flush()
+  }
+  expect(worker.stages).toHaveLength(4)
+  expect(lanes()).toEqual(['d3d11va', 'd3d11va'])
 })

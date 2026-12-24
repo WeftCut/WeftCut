@@ -79,6 +79,28 @@ Main parks it if the replacement is refused, denied or invalid, or if the
 failed source has no retry. An explicit park also ends the suspension.
 A page change retires the worker, and process loss discards the scene.
 
+When the [governor](../governor/README.md#shared-decoder-limits) finds excess
+shared demand, the attachment consumes the matching worker rejection before
+parking the old scene or notifying the page. It stages the same revision
+with a private copy of the compositions. Each moved layer points to its
+own software pool entry named `sw:<layerId>`, prefixing another `sw:` until
+the key is unused. Its `paths` entry resolves to the same file. Other layers
+keep the original media ID. Multiple references to a composition expand
+one authored layer into several clips. All of them move together.
+The `staged` and `serving` records carry `degrade` with the layer IDs,
+exceeded bounds and both requested and maximum sessions and pixels.
+
+An unchanged fit takes one plan. Independent overlapping layers need at
+most one further plan. Separating planes from shared textures can regroup
+cuts and change slot maxima. Each further reduction removes at least one
+remaining D3D11VA layer and therefore at least one hardware clip. For a
+revision with L such layers, a pass takes at most L + 1 plans. A real
+hardware failure starts a fresh pass with that failure excluded. A material
+edit also starts fresh. Supply `hardwareLimits()`
+from the same preview authority so a capacity wake reuses a reduced
+stage while its bounds hold and reconsiders all eligible sources when
+they change.
+
 A denied plan carries the governor's original `planDenial`
 alongside the worker's category. Signal `capacityChanged()` when a denied
 request can try again. Other terminal outcomes wait for a different

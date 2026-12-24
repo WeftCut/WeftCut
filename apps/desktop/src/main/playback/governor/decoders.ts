@@ -22,7 +22,7 @@ export function decoderLoans(options: GovernorOptions) {
   const { preview } = options
   const live = new WeakMap<Lease, Holdings>()
 
-  function retained(p: Body<'Planned'>, existing: ReadonlyMap<bigint, Lease>) {
+  function retained(p: Body<'Planned'>, existing: ReadonlyMap<bigint, Lease>, headroom: number) {
     const approved = new Set<bigint>()
     for (const { slot, credit } of p.retained) {
       const loan = existing.get(credit)
@@ -30,7 +30,13 @@ export function decoderLoans(options: GovernorOptions) {
       const demand = p.slots[slot]
       if (held?.buffer && demand?.slot === slot && held.decoder?.storage === storageFor(demand) && validArea(demand)
         && demand.codedPixels <= BigInt(held.decoder.area)
-        && demand.inputBytes <= BigInt(held.buffer.bytes)) approved.add(credit)
+        && demand.inputBytes <= BigInt(held.buffer.bytes)) {
+        // A retained pool keeps its old charge. Leave room for every other shared slot.
+        const extra = held.decoder.session ? held.decoder.area - Number(demand.codedPixels) : 0
+        if (extra > headroom) continue
+        headroom -= extra
+        approved.add(credit)
+      }
     }
     return [...approved]
   }

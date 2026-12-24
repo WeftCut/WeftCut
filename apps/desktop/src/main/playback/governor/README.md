@@ -11,6 +11,7 @@ only that call. The worker owns the resulting leases.
 | File | Responsibility |
 | --- | --- |
 | [index.ts](index.ts) | Public types, plan admission and inspection outputs |
+| [hardware.ts](hardware.ts) | Empty-pool fit and layer selection |
 | [decoders.ts](decoders.ts) | Decoder batches and retained credit eligibility |
 | [reservations.ts](reservations.ts) | Charges, rollback, release and notifications |
 | [testing/budgets.ts](testing/budgets.ts) | Isolated budgets and a test resource ledger |
@@ -118,6 +119,26 @@ Fixed charges last through Ended. Decoder credits return at final
 retirement. Withdrawal unwinds a provisional answer. On process loss
 the worker settles its ownership after confirmed exit and pipe drain.
 Reader holds still apply.
+
+## Shared decoder limits
+
+Before any reservation, [hardware.ts](hardware.ts) compares the number and
+summed coded area of the plan's D3D11 slots with both maxima from the live
+preview snapshot. Each slot counts once, including a proposed transfer.
+Current usage matters only at Capacity. A retained shared pool keeps its
+original charge, so transfers can spend only the area left after accounting
+for the destination slots.
+
+Keep the largest coded slots on hardware first to save the most software
+decoding work. Break ties by ascending authored layer ID, which survives
+slot renumbering. A layer spanning several slots ranks by its largest
+slot and must fit in full under both maxima. Count only slots not already
+kept across a cut. Skip an unfit layer and try the next one.
+
+An over-limit quote returns a denial whose local `degrade` names the selected
+layer IDs and the two comparisons. The [document](../document/README.md)
+requests a new quote. The worker sees only the ordinary DenyPlan category
+and detail. The discarded quote holds no output set or decoder credits.
 
 ## Denials and retry
 

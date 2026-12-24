@@ -491,3 +491,126 @@ test('a smaller viewer quote fits after either target or output denial and retur
     }
   }
 })
+
+function sharedPlan(...placements: [number, ...string[]][]) {
+  const slots = placements.map(([width], slot) => ({
+    ...texture, slot, width, height: 1, codedPixels: BigInt(width), inputBytes: BigInt(width * 8),
+  }))
+  const clips = placements.flatMap(([, ...ids], slot) => ids.map(layerId =>
+    ({ ...plan.clips[0], layerId, slot, decodePath: { lane: 'd3d11va' as const } })))
+  return { ...plan, delivery: 'shared-d3d11' as const, slots, clips }
+}
+
+test('the empty pool fits both exact maxima despite Pixi, retained credits, cuts and planes', () => {
+  const { governor, preview, settings } = setup({ delivery: 'shared-d3d11' })
+  settings.preview_gpu_sessions = 2
+  settings.preview_gpu_pixel_area = 30
+  const p = sharedPlan([20, 'first', 'cut'], [10, 'second'], [50, 'software'])
+  const pixi = preview.reserve('pixi', p.slots[1], 1)
+  const [loan] = accepted(governor.capacity({ ...capacity, slots: [p.slots[0]] }))
+  const quote = { ...p, slots: [p.slots[0], p.slots[1], { ...p.slots[2], sourceKind: 'planes' as const }],
+    retained: [{ slot: 0, owner: 1n, credit: 1n }] }
+  const existing = new Map([[1n, loan]])
+  const grant = accepted(governor.plan(quote, existing))
+  expect(grant.retainedCredits).toEqual([1n])
+  grant.outputs.lease.release()
+  grant.fixed.release()
+  settings.preview_gpu_sessions--
+  settings.preview_gpu_pixel_area--
+  expect(governor.plan(quote, existing)).toMatchObject({ degrade: {
+    bounds: ['sessions', 'area'], asked: { sessions: 2, area: 30 }, limits: { sessions: 1, area: 29 }, layerIds: ['second'],
+  } })
+  loan.release()
+  preview.release(pixi)
+})
+
+test('old shared pools can transfer only their combined surplus within the new area headroom', () => {
+  const { governor, settings } = setup({ delivery: 'shared-d3d11' })
+  const old = sharedPlan([15, 'a'], [15, 'b'])
+  const loans = accepted(governor.capacity({ ...capacity, slots: old.slots }))
+  const existing = new Map(loans.map((loan, i) => [BigInt(i + 1), loan]))
+  const p = sharedPlan([10, 'a'], [10, 'b'], [10, 'c'])
+  const retained = old.slots.map(({ slot }) => ({ slot, owner: 1n, credit: BigInt(slot + 1) }))
+  settings.preview_gpu_pixel_area = 35
+  const grant = accepted(governor.plan({ ...p, retained }, existing))
+  expect(grant.retainedCredits).toEqual([1n])
+  grant.fixed.release()
+  grant.outputs.lease.release()
+  for (const loan of loans) loan.release()
+})
+
+test('largest slots win before repeated layers and equal slots follow layer IDs across renumberings', () => {
+  const { governor, settings, snapshot, limits } = setup({ delivery: 'shared-d3d11' })
+  limits.bytes = 0
+  const placements: [number, ...string[]][] = [[10, 'b', 'b'], [10, 'a'], [6, 'z'], [6, 'z']]
+  for (const order of [placements, [...placements].reverse()]) {
+    const p = sharedPlan(...order)
+    for (const [sessions, layerIds] of [[3, ['z']], [2, ['z']], [1, ['b', 'z']], [0, ['a', 'b', 'z']]] as const) {
+      settings.preview_gpu_sessions = sessions
+      const before = snapshot()
+      expect(governor.plan(p, new Map())).toMatchObject({
+        reason: 'sessions', detail: `Shared slots sessions asked=4 limit=${sessions}`,
+        degrade: { bounds: ['sessions'], asked: { sessions: 4, area: 32 }, layerIds },
+      })
+      expect(snapshot()).toEqual(before)
+    }
+  }
+})
+
+test('a repeated layer takes all its slots or none and a cut shares the kept slot', () => {
+  const { governor, settings } = setup({ delivery: 'shared-d3d11' })
+  settings.preview_gpu_sessions = 2
+  settings.preview_gpu_pixel_area = 30
+  const quote = sharedPlan([10, 'a', 'b'], [20, 'b'], [10, 'c'])
+  expect(governor.plan(quote, new Map())).toMatchObject({ degrade: { layerIds: ['c'] } })
+  settings.preview_gpu_pixel_area--
+  expect(governor.plan(quote, new Map())).toMatchObject({ degrade: { layerIds: ['b'] } })
+})
+
+test('a repeated layer ranks by its largest slot whichever clip arrives first', () => {
+  const { governor, settings } = setup({ delivery: 'shared-d3d11' })
+  settings.preview_gpu_sessions = 2
+  const p = sharedPlan([10, 'z'], [20, 'z'], [15, 'a'])
+  for (const clips of [p.clips, [...p.clips].reverse()]) {
+    expect(governor.plan({ ...p, clips }, new Map())).toMatchObject({ degrade: { layerIds: ['a'] } })
+  }
+})
+
+test.each([[1920, 1080, 3], [3840, 2160, 1]])('a repeated %i × %i file fills the available slots with %i excess layers',
+  (width, height, extra) => {
+    const { governor, preview } = setup({ delivery: 'shared-d3d11' })
+    const { sessions, codedPixelArea } = preview.snapshot()
+    const area = width * height
+    const keep = Math.min(sessions.max, Math.floor(codedPixelArea.max / area))
+    const count = keep + extra
+    const ids = Array.from({ length: count }, (_, i) => String(i)).sort()
+    const p = sharedPlan(...ids.map((id): [number, string] => [area, id]))
+    const slots = p.slots.map(s => ({ ...s, width, height }))
+    expect(governor.plan({ ...p, slots }, new Map())).toMatchObject({ degrade: {
+      asked: { sessions: count, area: count * area }, layerIds: ids.slice(keep),
+    } })
+  })
+
+test('coded area skips an oversized slot and packs smaller slots to the exact boundary', () => {
+  const { governor, settings } = setup({ delivery: 'shared-d3d11' })
+  settings.preview_gpu_sessions = 5
+  settings.preview_gpu_pixel_area = 30
+  const p = sharedPlan([31, 'large'], [20, 'middle'], [11, 'skip'], [10, 'small'])
+  expect(governor.plan(p, new Map())).toMatchObject({
+    reason: 'area', detail: 'Shared slots area asked=72 limit=30',
+    degrade: { bounds: ['area'], asked: { sessions: 4, area: 72 }, limits: { sessions: 5, area: 30 }, layerIds: ['large', 'skip'] },
+  })
+})
+
+test('a planes-only plan never consults the shared pool and can still retain larger copy storage', () => {
+  const { governor, preview } = setup()
+  const [loan] = accepted(governor.capacity(one))
+  const snapshot = vi.spyOn(preview, 'snapshot')
+  const smaller = { ...slot, width: 1, codedPixels: BigInt(slot.height), inputBytes: 4n * BigInt(slot.height) }
+  const grant = accepted(governor.plan({ ...plan, slots: [smaller], retained: [{ slot: 0, owner: 1n, credit: 1n }] }, new Map([[1n, loan]])))
+  expect(snapshot).not.toHaveBeenCalled()
+  expect(grant.retainedCredits).toEqual([1n])
+  grant.fixed.release()
+  grant.outputs.lease.release()
+  loan.release()
+})

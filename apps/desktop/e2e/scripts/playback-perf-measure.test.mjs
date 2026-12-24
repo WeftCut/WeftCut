@@ -1328,3 +1328,30 @@ for (const args of [[], ["eighth"]]) {
     assert.match(await runCli(t, ["--route", "engine", "--playback-resolution", ...args], 2), /--playback-resolution.*full, half or quarter/);
   });
 }
+
+test("a forced Windows lane measures only the software substitutions proved by the serving decision", () => {
+  const delivery = "shared-d3d11";
+  const hardware = engineRoute("engine", "win32", undefined, "d3d11va");
+  const picture = { ...screenAt().picture, delivery, width: 320, height: 180 };
+  const shared = { ...plan, delivery, clips: [
+    { ...plan.clips[0], mediaId: "sw:b" }, { ...plan.clips[1], mediaId: "file", lane: "d3d11va" },
+  ] };
+  const serving = { kind: "serving", atMs: 15, scope };
+  const degrade = { bounds: ["sessions"], asked: { sessions: 2, area: 30 },
+    limits: { sessions: 1, area: 30 }, layerIds: ["b"] };
+  const pin = (...events) => pinViewer({ events }, enginePlan(events, picture, layers),
+    {}, hardware, picture, picture.width, picture.height, 1);
+  const measured = pin(shared, { ...serving, degrade });
+  assert.equal(measured.kind, "ok");
+  assert.deepEqual(measured.routeProof.degrade, degrade);
+  assert.deepEqual(measured.routeProof.clips, shared.clips);
+  const repeated = { ...shared, clips: shared.clips.map(c => ({ ...c, mediaId: "sw:" + c.layerId, lane: "sw" })) };
+  const both = { ...degrade, layerIds: layers };
+  assert.equal(pin(repeated, { ...serving, degrade }).kind, "unavailable");
+  assert.equal(pin(repeated, { ...serving, degrade: both }).kind, "ok");
+  assert.equal(pin(shared, { ...serving, degrade }, serving).kind, "unavailable");
+  assert.equal(pin(shared, { ...serving, degrade: { ...degrade, layerIds: ["a"] } }).kind, "unavailable");
+  const wrongLane = { ...shared, clips: [{ ...shared.clips[0], lane: "nvdec" }, shared.clips[1]] };
+  assert.equal(pin(wrongLane, { ...serving, degrade }).kind, "unavailable");
+  assert.match(enginePinError({ ...repeated, degrade: both }, { ...hardware, forcedLane: "nvdec" }), /nvdec unavailable/);
+});

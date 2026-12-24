@@ -4,6 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
+import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
+import { PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
+import type { Degradation } from '../../src/main/playback/worker'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 import { expectedDelivery, interiorTolerance } from './helpers/nativeViewer'
 
@@ -322,3 +325,116 @@ test('playback resolution replaces the paused and playing picture on the serving
     console.log('serving worker', events[start].worker, { view, revisions })
   } finally { await app.close() }
 })
+
+test('shared slot limits keep the larger source in hardware and preserve both interiors @serial', () => sharedLimits(false))
+test('shared slot limits split two simultaneous layers of one file and preserve both interiors @serial', () => sharedLimits(true))
+
+async function sharedLimits(sameFile: boolean) {
+  test.setTimeout(8 * timeout)
+  const parentFolder = tmpDir('viewer-bounds-')
+  const inputs = sameFile ? [{ width: 1024, height: 576, x: 80, yuv: 'y=100:u=100:v=200' }] : [
+    { width: 640, height: 360, x: 80, yuv: 'y=64:u=200:v=100' },
+    { width: 1280, height: 720, x: 240, yuv: 'y=100:u=100:v=200' },
+  ]
+  const files = inputs.map(({ width, height, x, yuv }) => {
+    const path = join(parentFolder, `solid-${width}.mp4`)
+    execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+      `color=size=${width}x${height}:rate=30:duration=2`, '-vf', 'lutyuv=' + yuv,
+      '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-threads', '1', '-colorspace', 'bt709',
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', path])
+    return { width, height, x, path }
+  })
+  const time = 1_000_000
+  if (sameFile) files.push({ ...files[0], x: 240 })
+  const area = files.reduce((sum, f) => sum + f.width * f.height, 0)
+  async function render(software: boolean) {
+    const { app, page } = await launchApp({ env: { WEFTCUT_FORCE_HW_LANE: software ? 'software' : '' } })
+    try {
+      await waitForHook(page, 'nativeVideoScreen')
+      const limits = (decoder_limit: number, narrow = false) => invokeCmd(page, 'app_settings_set', { patch: {
+        build_quick_proxies_on_import: false, playback_resolution: 'full',
+        performance_policy: { decoder_limit,
+          buffer_frames: narrow ? PERFORMANCE_FIELDS.preview_gpu_pool_slots.max : null,
+          gpu_buffer_mib: narrow ? PERFORMANCE_BUDGET_FIELDS.gpu_buffer_mib.min : PERFORMANCE_BUDGET_FIELDS.gpu_buffer_mib.max },
+      } })
+      await limits(PERFORMANCE_FIELDS.preview_gpu_sessions.max)
+      await newProject(page, { parentFolder, name: software ? 'Reference' : 'Limited', canvas })
+      const ids: { mediaId: string, layerId: string }[] = []
+      for (const { path, width, x } of files) {
+        const mediaId = sameFile && ids.length ? ids[0].mediaId : await invokeCmd<string>(page, 'import_media', { path })
+        const trackId = await invokeCmd<string>(page, 'add_track')
+        const layerId = await invokeCmd<string>(page, 'add_media_layer', { trackId, mediaId, tStartUs: 0 })
+        await invokeCmd(page, 'update_layer_params', { layerId, patch: {
+          kind: 'VideoClip', x, y: 120, scale_x: 160 / width, scale_y: 160 / width,
+        } })
+        ids.push({ mediaId, layerId })
+      }
+      const [{ layerId }] = ids
+      const [kept, moved] = sameFile ? [...ids].sort((a, b) => a.layerId < b.layerId ? -1 : 1) : [ids[1], ids[0]]
+      const scene = { name: 'solids', time, pts: time, layerId }
+      const frames: PNG[] = []
+      let revision = '0'
+      for (const step of ['full', 'sessions', 'area', 'restored'] as const) {
+        if (step !== 'full') {
+          await limits(step === 'sessions' ? 1 : files.length, step === 'area')
+          await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_h: step !== 'area' } })
+        }
+        await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), time)
+        await page.waitForFunction(({ revision, time, sameFile }) => {
+          const api = window.__weftcutTest!
+          const s = api.nativeVideoScreen!()
+          if (s?.owner !== 'engine' || s.tick?.outcome !== 'exact' || !s.picture || s.picture.id !== s.submitted?.id
+            || BigInt(s.picture.revision) <= BigInt(revision) || Number(s.picture.positionUs) !== time) return false
+          const pixels = api.nativeVideoPicture!([[80, 120], [240, 120], [160, 0]])?.pixels
+          return pixels?.length && (sameFile ? pixels[0][0] > pixels[0][2] : pixels[0][2] > pixels[0][0])
+            && pixels[1][0] > pixels[1][2] && pixels[2][3] === 0
+        }, { revision, time, sameFile }, { timeout })
+        frames.push(await capture(page, scene, true))
+        const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
+        revision = picture.revision
+        const { events, preview, delivery } = JSON.parse(await app.evaluate(({ app }) =>
+          (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
+          delivery: string
+          preview: { sessions: { max: number }, codedPixelArea: { max: number } }
+          events: { kind: string, view?: string, revision?: string, degrade?: Degradation,
+            scope?: { view: string, revision: string }, clips?: { layerId: string, mediaId: string, lane: string }[] }[]
+        }
+        expect(delivery).toBe(expectedDelivery(mode))
+        const current = events.filter(e => (e.scope ?? e).view === picture.view && (e.scope ?? e).revision === revision)
+        const plans = current.filter(e => e.kind === 'Planned')
+        const serving = current.findLast(e => e.kind === 'serving')!
+        const clips = plans.at(-1)!.clips!
+        const lanes = new Map(clips.map(c => [c.layerId, c.lane]))
+        const shared = !software && delivery === 'shared-d3d11'
+        const mixed = shared && (step === 'sessions' || step === 'area')
+        console.log(step, { delivery, lanes: [...lanes], degrade: serving.degrade })
+        expect(current.filter(e => ['denied', 'yielded', 'offerSkipped'].includes(e.kind))).toEqual([])
+        expect(plans).toHaveLength(mixed ? 2 : 1)
+        expect(clips.map(c => c.layerId).sort()).toEqual(ids.map(v => v.layerId).sort())
+        expect(clips.find(c => c.layerId === kept.layerId)!.mediaId).toBe(kept.mediaId)
+        expect(clips.find(c => c.layerId === moved.layerId)!.mediaId).toBe(mixed ? 'sw:' + moved.layerId : moved.mediaId)
+        if (shared) {
+          expect(lanes.get(kept.layerId)).toBe('d3d11va')
+          expect(lanes.get(moved.layerId)).toBe(mixed ? 'sw' : 'd3d11va')
+        } else {
+          expect([...lanes.values()]).not.toContain('d3d11va')
+          if (software) expect([...lanes.values()]).toEqual(['sw', 'sw'])
+        }
+        if (mixed) {
+          expect(serving.degrade).toEqual({ bounds: [step], asked: { sessions: files.length, area },
+            limits: { sessions: preview.sessions.max, area: preview.codedPixelArea.max }, layerIds: [moved.layerId] })
+          expect(plans[0].clips!.map(c => c.lane)).toEqual(['d3d11va', 'd3d11va'])
+        } else expect(current.some(e => e.degrade)).toBe(false)
+        if (software) break
+      }
+      return frames
+    } finally { await app.close() }
+  }
+  const [reference] = await render(true)
+  const [full, sessions, areaLimited, restored] = await render(false)
+  compare('session bound against software', reference, sessions)
+  compare('area bound against software', reference, areaLimited)
+  compare('session bound against full', full, sessions)
+  compare('area bound against full', full, areaLimited)
+  compare('restored', full, restored)
+}

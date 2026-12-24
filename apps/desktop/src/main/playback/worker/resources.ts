@@ -169,7 +169,7 @@ export class Resources {
     }
     const { reason, detail } = denial
     if (this.send({ kind: 'DenyPlan', body: { scope, command, request, plan, reason, detail } }) !== undefined) {
-      return { reason, detail }
+      return denial
     }
   }
 

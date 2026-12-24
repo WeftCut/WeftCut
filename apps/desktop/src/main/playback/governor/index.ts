@@ -3,6 +3,7 @@ import type { GpuBufferBudget } from '../../gpuBufferBudget'
 import type { PreviewGpuBudgetController } from '../../previewGpuBudget'
 import type { Body } from '../wire'
 import type { Denial, Governor, Grant, Lease, Outputs } from '../worker'
+import { sharedHeadroom } from './hardware'
 import { decoderLoans } from './decoders'
 import { gpu, limit, memoryBytes, subscribe, transaction, type Holdings, type Wake } from './reservations'
 
@@ -73,11 +74,13 @@ export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor
       if (p.delivery !== options.delivery) {
         return { reason: 'refused', detail: `Expected ${options.delivery}, got ${p.delivery}` }
       }
+      const shared = sharedHeadroom(p, options.preview)
+      if ('reason' in shared) return shared
       for (const name of ['decoderThreads', 'maxActiveDecoders'] as const) {
         const ceiling = policy[name]
         if (slots && (!Number.isSafeInteger(ceiling) || ceiling < 1)) return limit('threads', name, 1, 0, ceiling)
       }
-      const retainedCredits = decoders.retained(p, existing)
+      const retainedCredits = decoders.retained(p, existing, shared.headroom)
       const fixed = open()
       const set = open()
       const bytes = p.outputBytes * BigInt(count)

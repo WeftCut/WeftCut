@@ -290,9 +290,10 @@ export function engineRoute(route, platform, lead, forcedLane, threads) {
 
 export function enginePinError(plan, spec) {
   if (plan.delivery !== spec.delivery) return `expected ${spec.delivery}, found ${plan.delivery}`;
-  const lanes = plan.clips.map((c) => c.lane);
-  if (spec.forcedLane && lanes.some((lane) => lane !== spec.forcedLane))
-    return `${spec.forcedLane} unavailable for this fixture (planned ${lanes.join(", ")})`;
+  const matches = ({ lane, layerId }) => lane === spec.forcedLane ||
+    (spec.forcedLane === "d3d11va" && lane === "sw" && plan.degrade?.layerIds.includes(layerId));
+  if (spec.forcedLane && !plan.clips.every(matches))
+    return `${spec.forcedLane} unavailable for this fixture (planned ${plan.clips.map(c => c.lane).join(", ")})`;
   return null;
 }
 
@@ -420,7 +421,7 @@ export function enginePlan(events, picture, layerIds, atMs = Infinity) {
   const plan = events.findLast((e) => e.kind === "Planned" && e.atMs <= serving.atMs && sameScope(e.scope, serving.scope));
   if (!plan || plan.delivery !== picture.delivery || plan.clips.length !== layerIds.length ||
       !layerIds.every((id) => plan.clips.some((c) => c.layerId === id))) return null;
-  return plan;
+  return serving.degrade ? { ...plan, degrade: serving.degrade } : plan;
 }
 
 const terminal = (e) => ["parked", "denied", "refused", "failed", "Ended", "Refused", "Invalid",
