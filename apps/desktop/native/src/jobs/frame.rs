@@ -29,6 +29,11 @@ pub async fn extract(cache: &CacheLayout, media: &MediaItem, t_us: TimeUs) -> Re
     if !ffmpeg_is_installed() {
         anyhow::bail!("ffmpeg not installed; cannot extract frame");
     }
+    // A still is the same picture at every time, so it has one cache entry
+    // and is never seeked: an input `-ss`, even `-ss 0`, makes ffmpeg's image
+    // demuxer return no frame and exit 0 with an empty output.
+    let still = media.kind == MediaKind::Image;
+    let t_us = if still { 0 } else { t_us };
 
     let dest = cache.frame(&media.file_hash_blake3, t_us);
     if cached_ok(&dest) {
@@ -56,17 +61,13 @@ pub async fn extract(cache: &CacheLayout, media: &MediaItem, t_us: TimeUs) -> Re
     )
     .await
     .map_err(anyhow::Error::msg)?;
-    let output = crate::ffmpeg::command(Bound::Timeout(crate::ffmpeg::FRAME_TIMEOUT))
-        .args([
-            "-y",
-            "-hide_banner",
-            "-nostats",
-            "-loglevel",
-            "error",
-            "-ss",
-            &format!("{t_seconds}"),
-            "-i",
-        ])
+    let mut command = crate::ffmpeg::command(Bound::Timeout(crate::ffmpeg::FRAME_TIMEOUT));
+    command.args(["-y", "-hide_banner", "-nostats", "-loglevel", "error"]);
+    if !still {
+        command.args(["-ss", &format!("{t_seconds}")]);
+    }
+    let output = command
+        .arg("-i")
         .arg(&media.path_abs)
         .args([
             "-frames:v",
@@ -211,6 +212,57 @@ mod tests {
             sentinel,
             "a cache hit runs no ffmpeg"
         );
+    }
+
+    #[tokio::test]
+    async fn a_still_gives_its_picture_at_any_time_from_one_cache_entry() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not on PATH — skipping still frame smoke");
+            return;
+        }
+        let tmp = TempDir::new().unwrap();
+        let cache = CacheLayout::new(tmp.path().join("cache"));
+        cache.ensure_dirs().unwrap();
+        let still = tmp.path().join("still.jpg");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .args(["testsrc=size=640x360", "-frames:v", "1"])
+            .arg(&still)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success(), "test fixture ffmpeg failed: {status}");
+        let media = MediaItem {
+            id: new_id(),
+            label: None,
+            path_abs: still,
+            path_rel: None,
+            kind: MediaKind::Image,
+            metadata: MediaMetadata::default(),
+            decode_route: DecodeRoute::Bypass,
+            waveform_path: None,
+            conform_path: None,
+            thumbnails_dir: None,
+            file_hash_blake3: "still-frame-test".into(),
+            file_size: 0,
+            file_mtime: 0,
+            imported_at: Utc::now(),
+        };
+
+        let at_zero = extract(&cache, &media, 0).await.expect("frame at 0");
+        assert!(cached_ok(&at_zero));
+        let later = extract(&cache, &media, 3_000_000)
+            .await
+            .expect("frame later in the still");
+        assert_eq!(at_zero, later, "a still has one frame, cached once");
     }
 
     #[tokio::test]
