@@ -20,6 +20,11 @@ export function insideInstallFolder(install: string | null, picked: string): boo
   return install !== null && isInside(install, picked)
 }
 
+/** The refusal an agent reads for a path inside `install`. */
+export function installFolderRefusal(picked: string, install: string): string {
+  return `${picked} is inside WeftCut's install folder ${install}, which every update and uninstall deletes whole. Ask the user for a location outside it.`
+}
+
 /** Runs `pick` until it answers a path outside `install` or is cancelled,
  *  calling `refuse` on each path inside it. `refuse` answers false when the
  *  user gives up, which cancels the pick. */

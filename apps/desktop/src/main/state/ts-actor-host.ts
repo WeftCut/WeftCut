@@ -108,6 +108,9 @@ export interface TsActorHostDeps {
   /** Whose path rules place the media in a project folder: the host's by
    *  default; tests standing in for another OS name it. */
   platform?: PathPlatform
+  /** `installFolder()`: no project, Motif export or agent export is written
+   *  inside it. Null or absent (tests, unpackaged) → nothing is refused. */
+  installFolder?: string | null
   /** node:fs/promises — Save As copies the project content through it, and an
    *  upgrade's planned file moves run through it. Optional → neither happens
    *  (tests). */
@@ -604,7 +607,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
       try { actor.replaceState(next) } finally { swapping = false }
     },
   }
-  const orchestratorDeps = { actor: swapActor, napi: deps.napi, fs: deps.fs, join: deps.join, idGen, enqueueDerivatives, relink, onRelink, onGridRepair, onSchemaUpgrade, migration, placeMigratedMotifs, legacyDraft, copyMotifs: copyProjectMotifs, carryTrust: deps.motifTrust ? (from: string, to: string) => deps.motifTrust!.carryProject(from, to) : undefined, contentFs: deps.contentFs, platform: deps.platform }
+  const orchestratorDeps = { actor: swapActor, napi: deps.napi, fs: deps.fs, join: deps.join, idGen, enqueueDerivatives, relink, onRelink, onGridRepair, onSchemaUpgrade, migration, placeMigratedMotifs, legacyDraft, copyMotifs: copyProjectMotifs, carryTrust: deps.motifTrust ? (from: string, to: string) => deps.motifTrust!.carryProject(from, to) : undefined, contentFs: deps.contentFs, platform: deps.platform, installFolder: deps.installFolder }
 
   // Hybrid orchestrator deps (native-compute → TS-write). enqueueDerivatives here
   // takes the inserted ITEMS (vs the orchestrator's whole-Project variant) and
@@ -1003,6 +1006,7 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
       actor,
       emitChanged: () => deps.send('motifs:changed', {}),
       notifyAgents: () => deps.mcpResourcesChanged?.(),
+      installFolder: deps.installFolder,
     }, by)
   }
 

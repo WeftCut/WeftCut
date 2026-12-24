@@ -382,6 +382,15 @@ describe('saveProjectAs', () => {
       expect(d.calls).toEqual([])
       expect(d.actor.dispatch).not.toHaveBeenCalled()
     })
+
+    it('a folder inside the install folder: refused before anything is written, copied or committed', async () => {
+      const { d, fs, before, touched } = occupied(() => {})
+      d.installFolder = '/app'
+      await expect(saveProjectAs(d, '/app/Saves/Copy', '/ws')).rejects.toThrow(new WorkspaceFailure({ error: 'ProjectInInstallFolder', install_folder: '/app' }))
+      expect(touched).toEqual([])
+      expect(fs.files).toEqual(before)
+      expect(d.calls).toEqual([])
+    })
   })
 })
 
@@ -409,6 +418,12 @@ describe('newWorkspace', () => {
   it('rejects an existing target folder', async () => {
     const fs = memFs(); fs.dirs.add('/parent/Fresh')
     await expect(newWorkspace(deps({ fs }), args)).rejects.toThrow(new WorkspaceFailure({ error: 'ProjectFolderExists' }))
+  })
+  it('refuses a parent inside the install folder before writing anything', async () => {
+    const d = deps({ installFolder: '/parent' })
+    await expect(newWorkspace(d, args)).rejects.toThrow(new WorkspaceFailure({ error: 'ProjectInInstallFolder', install_folder: '/parent' }))
+    expect((d.fs as any).files.size).toBe(0)
+    expect(d.calls).toEqual([])
   })
   it('creates a project at an n/1001 rate', async () => {
     const d = deps()

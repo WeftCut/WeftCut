@@ -93,6 +93,8 @@ const COPY: { [C in WorkspaceCode]: (err: WorkspaceOf<C>, ctx: CopyContext) => s
   // log entry's disclosure, not in the sentence the user reads.
   ProjectInvalid: (_e, { t }) => t("startup.project_invalid"),
   ProjectFolderExists: (_e, { t }) => t("new_project.folder_exists"),
+  ProjectInInstallFolder: (e, { t }) =>
+    t("new_project.in_install_folder", { folder: e.install_folder }),
   ProjectNameRequired: (_e, { t }) => t("new_project.validation_empty"),
   InvalidCanvasPreset: (_e, { t }) => t("new_project.invalid_preset"),
 };

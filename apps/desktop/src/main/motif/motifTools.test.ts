@@ -75,7 +75,7 @@ function world() {
   const deps: MotifToolDeps = { store, builtins: [], project: () => project, trust, actor, emitChanged: () => { changed++ } }
   const call = (name: string, args: Record<string, unknown> = {}, by: Actor | undefined = AGENT) => runMotifTool(name, args, deps, by) as any
   return {
-    root, store, projectDir, actor, call, seen, trashed, untrusted,
+    root, store, projectDir, actor, call, seen, trashed, untrusted, deps,
     close: () => { project = null },
     changes: () => changed,
     entries: () => actor.snapshot().motifs,
@@ -379,6 +379,16 @@ describe('read_motif and export_motif', () => {
     expect(read).toMatchObject({ status: 'invalid', revision: null, manifest: null, diagnostic: expect.stringMatching(/JSON/) })
     expect(read.files.map((f: { path: string }) => f.path)).toContain('manifest.json')
     expect(() => w.call('export_motif', { motif_id: 'lower', path: path.join(w.root, 'x.zip') })).toThrow(/is invalid/)
+  })
+
+  it('refuses a ZIP inside the install folder and writes nothing there', () => {
+    const w = world()
+    w.install('lower')
+    const install = path.join(w.root, 'install')
+    mkdirSync(install)
+    w.deps.installFolder = install
+    expect(() => w.call('export_motif', { motif_id: 'lower', group: 'library', path: path.join(install, 'lower.zip') })).toThrow(/install folder/)
+    expect(readdirSync(install)).toEqual([])
   })
 })
 

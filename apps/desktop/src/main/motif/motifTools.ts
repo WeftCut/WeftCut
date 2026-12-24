@@ -28,6 +28,7 @@ import { LibraryPublications, type Fork, type PublicationSource } from './public
 import { MotifRefusal, revisionConflict } from './refusal'
 import type { UserMotifStore } from './store'
 import { effectiveState, UNTRUSTED_DIAGNOSTIC, type ProjectTrustView } from './trust'
+import { installFolderRefusal, insideInstallFolder } from '../installFolder'
 
 export interface MotifToolDeps {
   store: UserMotifStore
@@ -43,6 +44,8 @@ export interface MotifToolDeps {
   emitChanged: () => void
   /** Tell connected agents the catalog changed (MCP resources list_changed). */
   notifyAgents?: () => void
+  /** `installFolder()`: `export_motif` writes no ZIP inside it. */
+  installFolder?: string | null
 }
 
 /** The user, as their own approval's commit records them. */
@@ -230,6 +233,8 @@ export function runMotifTool(name: string, rawArgs: Record<string, unknown>, dep
         throw new Error('export_motif needs path: an absolute app-machine .zip path in an existing folder')
       if (path.extname(a.path).toLowerCase() !== '.zip')
         throw new Error(`export_motif writes a ZIP: path must end in .zip, got ${a.path}`)
+      if (insideInstallFolder(deps.installFolder ?? null, a.path))
+        throw new Error(installFolderRefusal(a.path, deps.installFolder!))
       const ordered = [...files.filter(f => f.path === 'index.html'), ...files.filter(f => f.path !== 'index.html')]
       // `wx`: never over an existing file (the same policy as
       // start_export's on_conflict: fail), and a missing parent folder

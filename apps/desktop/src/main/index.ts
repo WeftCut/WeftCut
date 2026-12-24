@@ -93,7 +93,8 @@ import { watchProjectFonts } from './fonts/watcher.js'
 import { setMotifFontSource } from './motif/fontProps.js'
 import { collectMetrics } from './metrics.js'
 import { isAllowed } from './fsGuard.js'
-import { installFolder, pickOutsideInstallFolder, pickOutsideInstallFolderSync } from './installFolder.js'
+import { pickOutsideInstallFolder, pickOutsideInstallFolderSync } from './installFolder.js'
+import { appInstallFolder, refuseInstallFolder } from './installFolderDialog.js'
 import { applyDerivativesEvent, applyWorkspacePathsEvent } from './state/jobs-writeback.js'
 import { createImportCopies } from './state/importCopies.js'
 import { ComputeCancelledError, ComputeJobs } from './compute/jobs.js'
@@ -146,25 +147,6 @@ const e2eFailingHardwareEncoder = process.env.WEFTCUT_E2E_BUILD === '1' && proce
 const useNativeViewer = !app.isPackaged && ['viewer', 'copy'].includes(process.env.WEFTCUT_NATIVE_VIDEO ?? '')
 const sharedViewer = process.platform === 'win32' && process.env.WEFTCUT_NATIVE_VIDEO === 'viewer'
 let mainWindow: BrowserWindow | null = null
-/** The pickers keep the user's files out of it (installFolder.ts). */
-const appInstallFolder = installFolder({ packaged: app.isPackaged, platform: process.platform, execPath: process.execPath })
-
-/** Says why a path inside the install folder is refused; true when the user
- *  chooses another. */
-function refuseInstallFolder(window: BrowserWindow | null): boolean {
-  const zh = app.getLocale().toLowerCase().startsWith('zh')
-  const options: Electron.MessageBoxSyncOptions = {
-    type: 'warning',
-    buttons: zh ? ['重新选择', '取消'] : ['Choose another folder', 'Cancel'],
-    defaultId: 0,
-    cancelId: 1,
-    message: zh ? '不能把文件放在 WeftCut 的安装目录里' : "WeftCut's install folder can't hold your files",
-    detail: zh
-      ? `每次更新和卸载都会删除其中的所有内容：\n${appInstallFolder}\n\n请选择安装目录以外的位置。`
-      : `Every update and uninstall deletes everything in it:\n${appInstallFolder}\n\nChoose a folder outside it.`,
-  }
-  return (window ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 0
-}
 let layoutTheme = DEFAULT_LAYOUT_THEME
 // The one read of WEFTCUT_MOTIF_TUNING (docs/motifs.md#tuning). Every Motif
 // module, renderer window and the reader utility gets its values from here.
@@ -1246,7 +1228,7 @@ void app.whenReady().then(async () => {
     dir: app.getPath('userData'),
   })
 
-  const exportJobs = new ExportJobs({ host: () => tsHost, send: emitToRenderer,
+  const exportJobs = new ExportJobs({ host: () => tsHost, send: emitToRenderer, installFolder: appInstallFolder,
     exportPreferences: () => appSettings.get(),
     generation: () => workspaceEvents.requireCurrent(),
     native: async (channel, args) => JSON.parse(await backend!.invoke(channel, JSON.stringify(args))),
@@ -1307,6 +1289,7 @@ void app.whenReady().then(async () => {
   let inspection: ReturnType<typeof videoInspection> | undefined
   tsHost = createTsActorHost({
     exportJobs,
+    installFolder: appInstallFolder,
     trash: (target) => shell.trashItem(target),
     readEditorPlayhead: () => playheadReader.read(),
     editorUi: { read: () => editorUi.read(), walkthrough: (client, steps) => editorUi.walkthrough(client, steps) },

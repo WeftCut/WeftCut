@@ -476,6 +476,8 @@ const enUS = {
     folder_exists:
       "A folder with that name is already there. Pick a different name, or a different location.",
     invalid_preset: "That canvas size or frame rate isn't valid — pick another.",
+    in_install_folder:
+      "That location is inside WeftCut's install folder ({{folder}}), which every update and uninstall deletes. Choose a location outside it.",
     create_failed: "Couldn't create the project: {{detail}}",
     collects_hint: "Media, Motifs and fonts you use are copied into this folder, so the project opens anywhere you take it.",
   },
