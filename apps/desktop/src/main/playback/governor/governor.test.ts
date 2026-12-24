@@ -455,3 +455,39 @@ test('equal IOSurface and D3D11 sets take exactly the same charges without byte 
   }
   expect(charge('shared-iosurface')).toEqual(charge('shared-d3d11'))
 })
+
+test('a smaller viewer quote fits after either target or output denial and returns both charges', () => {
+  const { governor, policy, limits, snapshot } = setup({ outputs: {
+    kind: 'bytes', acquire: (p, count) => ({ kind: 'bytes',
+      views: Array.from({ length: count }, () => new Uint8Array(Number(p.outputBytes))), lease: { release() {} } }),
+  } })
+  policy.outputCount = 3
+  const quote = (width: number, height: number) => {
+    const outputBytes = BigInt(width * height * 4)
+    return { ...plan, width, height, outputBytes, targetBytes: outputBytes * 3n, readbackBytes: outputBytes }
+  }
+  const full = quote(1024, 512)
+  const targets = Number(full.sceneBytes + full.targetBytes)
+  const outputs = Number(full.outputBytes) * policy.outputCount
+  for (const [held, asked] of [[0, targets], [targets, outputs]]) {
+    limits.bytes = held + asked - 1
+    const before = snapshot()
+    const refusal = governor.plan(full, new Map())
+    if (!('reason' in refusal)) throw Error('expected GPU denial')
+    expect(refusal.reason).toBe('bytes')
+    expect(denialAmounts(refusal)).toEqual({ asked, held, limit: limits.bytes })
+    expect(snapshot()).toEqual(before)
+    for (const scaled of [quote(512, 256), quote(256, 128)]) {
+      const grant = accepted(governor.plan(scaled, new Map()))
+      const fixedBytes = Number(scaled.sceneBytes + scaled.targetBytes)
+      const setBytes = Number(scaled.outputBytes) * policy.outputCount
+      expect(snapshot().buffers.preview_bytes).toBe(fixedBytes + setBytes)
+      expect(snapshot().held).toBe([fixedBytes, Number(scaled.readbackBytes), setBytes, setBytes * 2]
+        .reduce((sum, n) => sum + Math.ceil(n / MIB), 0))
+      grant.fixed.release()
+      expect(snapshot().buffers.preview_bytes).toBe(setBytes)
+      grant.outputs.lease.release()
+      expect(snapshot()).toEqual(before)
+    }
+  }
+})

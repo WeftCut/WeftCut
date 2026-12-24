@@ -244,7 +244,7 @@ impl Snapshot {
         self.grid
     }
 
-    /// Root canvas width and height in pixels.
+    /// Root picture width and height in output pixels.
     pub fn size(&self) -> (u32, u32) {
         self.size
     }

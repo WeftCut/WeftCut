@@ -233,3 +233,92 @@ test('H.264 and MPEG-2 share one picture with independently selected decoders @s
   if (mode === 'viewer') compare('software viewer', reference, await render('viewer', true))
   compare('pair', reference, await render(mode!, false))
 })
+
+test('playback resolution replaces the paused and playing picture on the serving worker @serial', async () => {
+  test.setTimeout(6 * timeout)
+  const { app, page } = await launchApp()
+  const set = (playback_resolution: 'full' | 'half' | 'quarter') =>
+    invokeCmd(page, 'app_settings_set', { patch: { playback_resolution } })
+  const time = 1_000_000
+  const right = 124, bottom = 92
+  try {
+    await waitForHook(page, 'nativeVideoScreen')
+    await set('full')
+    await newProject(page, { parentFolder: tmpDir('viewer-scale-'), name: 'Edges', canvas })
+    for (const [width, height, r, b] of [[canvas.width, canvas.height, 0, 255], [right, bottom, 255, 0]]) {
+      const trackId = await invokeCmd<string>(page, 'add_track')
+      await invokeCmd(page, 'add_color_layer', {
+        trackId, tStartUs: 0, durationUs: 60_000_000, width, height, color: { r, g: 0, b, a: 255 },
+      })
+    }
+    await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), time)
+    async function shown(divisor: number, playing = false) {
+      const width = canvas.width / divisor, height = canvas.height / divisor
+      const handle = await page.waitForFunction(({ width, height, time, playing }) => {
+        const api = window.__weftcutTest!
+        const s = api.nativeVideoScreen!()
+        if (s?.owner !== 'engine' || s.tick?.playing !== playing || s.submitted?.width !== width
+          || s.submitted.height !== height || s.submitted.id !== s.picture?.id) return
+        if (!playing && (s.tick.outcome !== 'exact' || Number(s.picture.positionUs) !== time)) return
+        const sample = api.nativeVideoPicture!([[0, 0], [width - 1, height - 1]])
+        if (sample && sample.pixels[0][0] > sample.pixels[0][2] && sample.pixels[1][2] > sample.pixels[1][0]) return s
+      }, { width, height, time, playing }, { timeout })
+      const s = (await handle.jsonValue())!
+      expect(s.picture!.delivery).toBe(expectedDelivery(mode))
+      console.log('submitted', s.picture, { playing })
+      return s
+    }
+    async function read() {
+      const result = await page.evaluate(() => window.__weftcutTest!.capturePreviewFrame())
+      expect(result.positionUs).toBe(time)
+      const png = PNG.sync.read(Buffer.from(result.pngBase64, 'base64'))
+      expect([png.width, png.height]).toEqual([canvas.width, canvas.height])
+      return png
+    }
+    const initial = await shown(1)
+    const full = await read()
+    const { view, revision } = initial.picture!
+    const revisions = [revision]
+    function check(s: typeof initial) {
+      expect(s).toMatchObject({
+        reports: initial.reports, waits: initial.waits, yields: initial.yields,
+        ownerCompositeCount: initial.ownerCompositeCount,
+      })
+      expect(s.giveBacks).toEqual(initial.giveBacks)
+      revisions.push(String(BigInt(revisions.at(-1)!) + 1n))
+      expect(s.picture).toMatchObject({ view, revision: revisions.at(-1) })
+    }
+    for (const [setting, divisor] of [['half', 2], ['quarter', 4]] as const) {
+      await set(setting)
+      check(await shown(divisor))
+      const scaled = await read()
+      let difference = 0
+      for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+        if ((Math.abs(x + .5 - right) < divisor && y < bottom + divisor)
+          || (Math.abs(y + .5 - bottom) < divisor && x < right + divisor)) continue
+        const i = (y * canvas.width + x) * 4
+        const channel = x < right && y < bottom ? 0 : 2
+        difference = Math.max(difference, 255 - full.data[i + channel], 255 - full.data[i + 3])
+        for (let c = i; c < i + 4; c++) difference = Math.max(difference, Math.abs(full.data[c] - scaled.data[c]))
+      }
+      expect(difference).toBeLessThanOrEqual(interiorTolerance)
+    }
+    await page.evaluate(() => window.__weftcutTest!.transportPlay())
+    await shown(4, true)
+    await set('full')
+    check(await shown(1, true))
+    const { events } = JSON.parse(await app.evaluate(({ app }) =>
+      (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection('playback'))) as {
+        events: { kind: string, worker?: string, revision?: string, scope?: { view: string, revision: string } }[]
+      }
+    const start = events.findLastIndex(e => e.kind === 'Planned' && e.scope?.view === view && e.scope.revision === revision)
+    expect(start).toBeGreaterThanOrEqual(0)
+    const changes = events.slice(start + 1)
+    expect(changes.some(e => e.kind === 'spawned' || e.kind === 'parked')).toBe(false)
+    expect(changes.filter(e => e.kind === 'staged').map(e => e.revision)).toEqual(revisions.slice(1))
+    const plans = changes.filter(e => e.kind === 'Planned')
+    expect(events[start].worker).toBeDefined()
+    expect(plans.map(e => [e.worker, e.scope?.revision])).toEqual(revisions.slice(1).map(r => [events[start].worker, r]))
+    console.log('serving worker', events[start].worker, { view, revisions })
+  } finally { await app.close() }
+})

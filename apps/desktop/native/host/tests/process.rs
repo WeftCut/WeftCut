@@ -366,10 +366,17 @@ fn parent_reads_d3d11va_from_its_own_pool_and_releases_the_child() {
 #[cfg(target_os = "macos")]
 #[test]
 fn announced_iosurfaces_match_consecutive_byte_pictures_at_publication() {
+    for divisor in [1, 2, 4] {
+        compare_iosurfaces(divisor);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn compare_iosurfaces(divisor: u16) {
     use objc2_io_surface::IOSurfaceLockOptions;
     use weftcut_iosurface::{Inbox, Parent, Pool};
 
-    let name = format!("test.viewer.{}", std::process::id());
+    let name = format!("test.viewer.{}.{divisor}", std::process::id());
     let inbox = Inbox::register(&name).unwrap();
     // A valid introduction from a different process must leave the worker's
     // return port available and its own inbox empty.
@@ -391,6 +398,7 @@ fn announced_iosurfaces_match_consecutive_byte_pictures_at_publication() {
     let peer = inbox.receive(worker.child.id(), 0).unwrap();
 
     let mut scene = stage(1, 1);
+    scene.render_divisor = divisor.try_into().unwrap();
     let root = &mut scene.project.get_mut("compositions").unwrap()["timeline"];
     root["fps"] = serde_json::json!({"num":25,"den":1});
     let (reference, mut bytes) = Process::connect(&launch(Mode::Viewer));
@@ -406,6 +414,10 @@ fn announced_iosurfaces_match_consecutive_byte_pictures_at_publication() {
     };
     assert_eq!(p.delivery, delivery);
     assert!(p.adapter_luid.is_none() && p.require_hardware);
+    assert_eq!(
+        (p.width, p.height),
+        (320 / u32::from(divisor), 240 / u32::from(divisor))
+    );
     assert_eq!(p.slots[0].source_kind, SourceKind::Planes);
     let tags = [31, 17, 9];
     let pool = Pool::allocate(p.width, p.height, tags.len() as u16).unwrap();

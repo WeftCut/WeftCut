@@ -17,6 +17,13 @@ See [decoder credits by source kind](../governor/README.md#decoder-credits).
 Inspection decodes and composes with a synchronous inspection destination.
 The worker publishes source selections without sending pixels.
 
+Only the viewer subscribes to playback resolution. Main reads the
+setting at startup and after settings commits. Full, half and quarter
+select Stage divisors 1, 2 and 4. Inspection keeps divisor 1.
+Output providers, reservations and page picture identities follow the
+worker's Planned extent. A resolution change keeps the last picture
+visible while its replacement prepares on the same worker.
+
 ## View and lifetime
 
 A view belongs to one loaded editor document and one admitted open project.

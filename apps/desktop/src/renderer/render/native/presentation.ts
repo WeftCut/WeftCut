@@ -14,7 +14,7 @@ import { hasTransformOverrides, subscribeTransformOverrides } from '../transform
 import { createProgress, pageCondition, type Inputs } from './ownership'
 import type { Selection } from './selection'
 import type { PageStages } from './stages'
-import { createSurface } from './surface'
+import { createSurface, type CompositionSize } from './surface'
 
 export interface PreviewBridge {
   refresh(): void
@@ -225,7 +225,7 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
       return !retiring && !progress.blocked()
     }
 
-    function present(t: Tick, selected: Selection<ImageBitmap>, now: number) {
+    function present(t: Tick, selected: Selection<ImageBitmap>, now: number, composition: CompositionSize) {
       if (!refresh()) return
       if (pending && now > pending.deadline) return expire()
       const blocked = progress.check(t, now)
@@ -241,7 +241,7 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
       try {
         const stage = stages?.pending(picture)
         if (stage) stage.tick ??= performance.timeOrigin + now
-        surface.show(picture, bitmap, stage)
+        surface.show(picture, bitmap, composition, stage)
         finish('taken')
       } catch (error) {
         console.error('[native-video] draw failed', error)
@@ -322,10 +322,10 @@ export function createPresentation(report: ClockBridge['yielded'], availability:
     control,
     begin: progress.reset,
     nested() { tick = null },
-    present(t: Tick, selected: Selection<ImageBitmap>, now: number) {
+    present(t: Tick, selected: Selection<ImageBitmap>, now: number, composition: CompositionSize) {
       tick = t
       ticks[t.outcome]++
-      panel?.present(t, selected, now)
+      panel?.present(t, selected, now, composition)
     },
     snapshot: () => panel?.snapshot(),
     captureAt<T>(us: number, read: () => Promise<T>) {

@@ -203,3 +203,35 @@ fn preflight_checks_each_source_colour_field_independently() {
         );
     }
 }
+
+#[test]
+fn render_divisor_cannot_admit_an_oversized_source() {
+    let surface = surface_for(&layers(&[80]));
+    let width = surface.gpu.device().limits().max_texture_dimension_2d + 2;
+    let mut scene = description(nv12(), &[(80, 0, PERIOD)]);
+    scene.compositions.get_mut("root").unwrap().size = (width, 4);
+    let check = |scene: &SceneDescription| {
+        let mut stage = Stage {
+            snapshot: Snapshot::scaled(scene, 4.try_into().unwrap()).unwrap(),
+            ..layers(&[80])
+        };
+        let quote = plan::quote(
+            &mut stage,
+            None,
+            &Factory(false),
+            PlanId::new(1).unwrap(),
+            0,
+        )
+        .unwrap();
+        surface.graphics.preflight(&stage, &quote)
+    };
+    assert_eq!(check(&scene), Ok(()));
+    let MediaSource::Video(source) = scene.media.get_mut("80").unwrap() else {
+        panic!()
+    };
+    source.size = (width, 4);
+    assert_eq!(
+        check(&scene),
+        Err(EndReason::InvalidStage(StageError::Extent))
+    );
+}

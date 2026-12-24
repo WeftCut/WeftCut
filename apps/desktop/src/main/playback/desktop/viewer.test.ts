@@ -3,7 +3,7 @@ import type { PictureIdentity } from '../../../shared/nativeViewer'
 import { device } from './testing/device'
 import { sendSharedPicture } from '../../frameCarrier/sharedTextureImport'
 import { setup } from '../governor/testing/budgets'
-import { ended, launch, picture, plan, ready, rig, spec } from '../worker/testing/scripted'
+import { bound, ended, launch, picture, plan, ready, replacement, rig, spec } from '../worker/testing/scripted'
 import { admission } from './admission'
 import { playbackLog } from './log'
 import { outputProvider, type Generation } from './outputs'
@@ -520,4 +520,92 @@ test.each(['worker', 'reader'])('IOSurface set capacity returns only after both 
   expect(live.has(generation)).toBe(false)
   expect(sessions.has(plan.scope.session)).toBe(false)
   expect(snapshot()).toEqual(before)
+})
+
+test.each(['bytes', 'shared-d3d11', 'shared-iosurface'] as const)(
+  '%s binds each scaled quote and keeps retired storage charged through its last reader', delivery => {
+    const d = device()
+    const { options, snapshot } = setup()
+    const before = snapshot()
+    const channel = { name: 'example', accept: vi.fn(), close: vi.fn(), allocate: vi.fn(() => ({
+      handles: Array.from({ length: viewer.outputCount }, () => Buffer.alloc(8)), send: vi.fn(), close: vi.fn(),
+    })) }
+    const delivered: PictureIdentity[] = []
+    const release: (() => void)[] = []
+    const view = createViewer({
+      ...d,
+      send(m) {
+        if (m.kind === 'picture') {
+          delivered.push(m.picture)
+          expect(m.bytes.byteLength).toBe(m.picture.width * m.picture.height * 4)
+          release.push(() => view.acknowledge(m.picture.id))
+        }
+      },
+      async texture(tag, texture, finish) {
+        delivered.push(tag)
+        expect(texture).toMatchObject({ width: tag.width, height: tag.height })
+        release.push(finish)
+      },
+    }, playbackLog({ line: vi.fn(), diagnostic: vi.fn(), failure: vi.fn() }))
+    const route = delivery === 'shared-iosurface' ? channel : delivery
+    const outputs = view.launch(route)
+    const governor = admission(options, delivery, vi.fn(), outputs.provider, d.luid)
+    const r = rig({
+      launch: { ...launch, ...viewer.launch(delivery), delivery }, governor,
+      rendezvous: delivery === 'shared-iosurface' ? channel : undefined,
+      event(e) {
+        outputs.event(e)
+        if (e.kind === 'Ready') {
+          view.serve(e.body.scope)
+          view.observe(picture.publication.epoch)
+        }
+        if (e.kind === 'Picture') view.publish(e)
+      },
+    })
+    r.hello()
+    let held = 0
+    for (const [i, q, opening, width, height] of [[0, plan, ready, 161, 120], [1, replacement, bound, 81, 60]] as const) {
+      const requireHardware = delivery !== 'bytes'
+      const renderDivisor = i === 0 ? 2 : 4
+      const { scope } = q
+      const outputBytes = BigInt(width * height * 4)
+      r.app.stage({ ...spec, revision: scope.revision, requireHardware, renderDivisor, project: { width: 321, height: 239 } })
+      expect(r.child.of('Stage')[i].body.renderDivisor).toBe(renderDivisor)
+      const scaled = { ...q, delivery, requireHardware, width, height, outputBytes, targetBytes: outputBytes * 3n }
+      r.child.send('Planned', scaled)
+      const grant = r.child.of('Grant')[i].body.outputs
+      expect(grant).toMatchObject({ kind: delivery, width, height })
+      if (delivery === 'bytes') expect(grant).toMatchObject({ bytesPerOutput: outputBytes })
+      if (delivery === 'shared-d3d11') expect(d.gpu.openPool).toHaveBeenCalledWith({ use: 'copy', format: 'rgba', width, height })
+      if (delivery === 'shared-iosurface') expect(channel.allocate).toHaveBeenCalledWith(width, height, viewer.outputCount)
+      if (i) r.child.send('Ended', { ...ended, reason: 'replaced' })
+      r.child.send('Ready', { ...opening, delivery, outputCount: viewer.outputCount })
+      const publication = { ...picture.publication, outputSet: opening.outputSet, ticket: picture.publication.ticket + BigInt(i) }
+      r.child.send('Picture', { ...picture, delivery, scope, publication }, r.child.sent,
+        Buffer.alloc(delivery === 'bytes' ? Number(outputBytes) : 0))
+      expect(delivered[i]).toMatchObject({ delivery, width, height, revision: String(scope.revision) })
+      const cost = Number(outputBytes) * viewer.outputCount
+      const fixed = Number(scaled.sceneBytes + scaled.targetBytes)
+      expect(snapshot().buffers.preview_bytes).toBe(fixed + cost + held)
+      if (i) release[0]()
+      expect(snapshot().buffers.preview_bytes).toBe(fixed + cost)
+      held = cost
+    }
+    release[1]()
+    expect(r.failures()).toEqual([])
+    r.child.exit(5)
+    governor.unsubscribe()
+    expect(snapshot()).toEqual(before)
+  },
+)
+
+test('the packed ceiling admits a scaled composition up to the last byte', () => {
+  const { provider } = outputProvider('bytes', device(), new Set())
+  const { maxPayloadBytes } = viewer.launch('bytes')
+  const quote = (width: number, height: number) => ({ ...plan, width, height, outputBytes: BigInt(width * height * 4) })
+  expect(provider.acquire(quote(7680, 4320), 1)).toMatchObject({ reason: 'refused' })
+  const scaled = provider.acquire(quote(3840, 2160), 1)
+  if (!('views' in scaled)) throw Error('expected scaled storage')
+  expect(scaled.views[0].byteLength).toBe(Number(maxPayloadBytes))
+  scaled.lease.release()
 })

@@ -52,7 +52,7 @@ export class Preparation {
     return { lane }
   }
 
-  async prepare({ sources, ...document }: Projection, signal: AbortSignal) {
+  async prepare({ sources, renderDivisor, ...document }: Projection, signal: AbortSignal) {
     const probes = new Map<string, Promise<FileFacts>>()
     const selected = new Map<string, Promise<DecodePath>>()
     const entries = await wait(signal, () => Promise.all(Object.entries(sources).map(async ([id, source]) => {
@@ -92,7 +92,7 @@ export class Preparation {
         pool[id] = { ...item, decode_path: decodePath }
       }
       return {
-        project: { ...document, media_pool: pool } as unknown as Spec['project'], paths,
+        renderDivisor, project: { ...document, media_pool: pool } as unknown as Spec['project'], paths,
         retry: (source: Source) => {
           const id = key(source)
           if (!hardware.has(id)) return
@@ -106,6 +106,7 @@ export class Preparation {
 }
 
 export type Prepared = {
+  renderDivisor: number
   project: Spec['project']
   paths: Record<string, string>
   retry(source: Source): Prepared | undefined

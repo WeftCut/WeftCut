@@ -83,7 +83,7 @@ pub struct Pass {
 #[derive(Debug, Clone, Copy, PartialEq)]
 /// Per-picture parameters in canvas coordinates.
 pub struct DrawParams {
-    /// Target dimensions in pixels.
+    /// Logical composition dimensions before projection.
     pub canvas: Size,
     /// Normalized pivot.
     pub anchor: [f32; 2],

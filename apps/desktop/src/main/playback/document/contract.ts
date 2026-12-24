@@ -51,6 +51,7 @@ export interface DocumentAttachment {
   detach(): void
   /** Explicit re-entry with the current snapshot. Session hardware failures still apply. */
   reset(): void
+  setRenderDivisor(divisor: number): void
   availability(value: Availability): void
   capacityChanged(onRetry?: () => void): void
   observe(sample: Parameters<Worker['observe']>[0]): boolean

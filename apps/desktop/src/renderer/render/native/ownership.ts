@@ -11,7 +11,7 @@ export interface Inputs {
   crop: boolean
   path: boolean
   monitor: boolean
-  settings: Pick<AppSettings, 'decode_engine' | 'playback_resolution'>
+  settings: Pick<AppSettings, 'decode_engine'>
 }
 
 export function pageCondition(s: Inputs, capture: boolean): PageCondition | null {
@@ -25,7 +25,6 @@ export function pageCondition(s: Inputs, capture: boolean): PageCondition | null
   if (s.crop) return 'crop'
   if (s.path) return 'path'
   if (s.monitor) return 'monitor'
-  if (s.settings.playback_resolution !== 'full') return 'resolution'
   if (s.settings.decode_engine !== 'auto') return 'decode'
   return null
 }

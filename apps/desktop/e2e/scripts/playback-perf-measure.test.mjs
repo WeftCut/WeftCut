@@ -8,7 +8,7 @@ import { RESOURCE_MEMORY_RANGE } from "../../src/shared/resource-policy.ts";
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode,
   startVisibleFrameSampler, windowError, routeUnsettled, workerSample, workerMetrics, workerReport,
-  settleFailure, pinEngine, threadTargets, memoryPinError, memoryTarget,
+  settleFailure, pinEngine, pinViewer, playbackDivisor, threadTargets, memoryPinError, memoryTarget,
   collectEngineWindow, copyPathStages, joinPictureStages,
   engineOpeningError, enginePinError, enginePlan, engineRoute, engineUnavailable, engineWindow, engineCounters, engineDrift,
 } from "./playback-perf-measure.mjs";
@@ -716,7 +716,7 @@ test("an out-of-range lead is refused in preflight", async (t) => {
 });
 
 test("the sweep prints the observed delivery, lead and thread counts even for a failed window", async (t) => {
-  const routeProof = { ...plan, leadFrames: 0, softwareThreads: 4, decoderThreads: 1 };
+  const routeProof = { ...plan, width: 960, height: 540, leadFrames: 0, softwareThreads: 4, decoderThreads: 1 };
   const cells = [
     { tracks: 1, kind: "ok", routeProof, verdict: { pass: true }, metrics: { cpu: {} }, gpu: {},
       nativeMode: "viewer", perClip: [], engineStats: engineCounters(totals(0, 1), totals(0, 2)) },
@@ -729,7 +729,7 @@ test("the sweep prints the observed delivery, lead and thread counts even for a 
   assert.match(table, /lead \| software threads \| decoder threads \| error/);
   const rows = table.split("\n").filter((line) => line.startsWith("|")).slice(0, 4);
   for (const row of rows) assert.equal(row.split("|").length, rows[0].split("|").length);
-  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| bytes \| sw, sw \| 0 \| 4 \| 1/);
+  assert.match(table, /smooth .* 2 \| 1 \/ 2 \/ 4 \| 5 .*viewer \| 960x540 \| bytes \| sw, sw \| 0 \| 4 \| 1/);
   assert.match(table, /invalid .*bytes \| sw, sw \| 0 \| 4 \| 1 \| route drift: waits moved/);
   assert.doesNotMatch(table, /ring fate absent/);
 });
@@ -1296,3 +1296,35 @@ test("loading the desktop policy preserves the app launch environment", async (t
   await threadTargets(["--decoder-threads", "2"], true);
   assert.equal(env.NODE_ENV, "");
 });
+
+test("each engine route proves both submitted axes and rejects silent full resolution", () => {
+  const { journal } = engineFixture();
+  for (const [route, platform] of [["engine-copy", "linux"], ["engine", "darwin"], ["engine", "win32"]]) {
+    const spec = engineRoute(route, platform);
+    const serving = { ...plan, delivery: spec.delivery, width: 1920, height: 1080 };
+    for (const [resolution, width, height] of [["full", 1920, 1080], ["half", 960, 540], ["quarter", 480, 270]]) {
+      const pin = (picture, settings = spec, threads = {}) =>
+        pinViewer(journal, serving, threads, settings, picture, 1920, 1080, playbackDivisor(resolution));
+      const ok = pin({ width, height });
+      assert.equal(ok.kind, "ok");
+      assert.equal(ok.routeProof.width, width);
+      assert.equal(ok.routeProof.height, height);
+      assert.equal(pin({ width, height }, spec, { decoderThreads: 3 }).kind, "invalid");
+      assert.equal(pin({ width, height }, { delivery: "other" }).kind, "unavailable");
+      for (const picture of [{ width: width + 1, height }, { width, height: height + 1 }, {},
+        ...(resolution === "full" ? [] : [{ width: 1920, height: 1080 }])]) {
+        const bad = pin(picture);
+        assert.equal(bad.kind, "unavailable");
+        assert.equal(bad.routeProof.width, picture.width);
+        assert.equal(bad.routeProof.height, picture.height);
+        assert.equal(bad.error, `expected ${width}x${height}, submitted ${picture.width}x${picture.height}`);
+      }
+    }
+  }
+});
+
+for (const args of [[], ["eighth"]]) {
+  test(`playback resolution ${args[0] ?? "missing"} fails preflight`, async t => {
+    assert.match(await runCli(t, ["--route", "engine", "--playback-resolution", ...args], 2), /--playback-resolution.*full, half or quarter/);
+  });
+}

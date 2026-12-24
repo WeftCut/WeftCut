@@ -634,3 +634,62 @@ fn inspection_suspends_and_closes_a_failed_bind_on_the_retained_thread() {
     park(&mut app, next.scope, 2);
     done(app, rx);
 }
+
+#[test]
+fn render_divisor_places_the_d3d11va_clip_in_the_quoted_shared_texture() {
+    let (mut app, rx) = viewer(vec![]);
+    let mut video = support::shared::video(1);
+    let root = &mut video.project.get_mut("compositions").unwrap()["timeline"];
+    root["width"] = 240.into();
+    root["height"] = 180.into();
+    let pos = &mut root["tracks"][0]["layers"][0]["params"]["transform"]["position"];
+    pos["x"]["value"] = 16.into();
+    pos["y"]["value"] = 12.into();
+    let mut full = vec![];
+    for d in [1usize, 2, 4] {
+        video.command = U(d as u64);
+        video.revision = video.command;
+        video.render_divisor = (d as u16).try_into().unwrap();
+        let Some(p) = app.shared_plan(video.clone()) else {
+            return done(app, rx);
+        };
+        assert_eq!(p.slots[0].source_kind, SourceKind::D3d11);
+        assert_eq!((p.slots[0].width, p.slots[0].height), (192, 144));
+        assert_eq!((p.width as usize, p.height as usize), (240 / d, 180 / d));
+        let (g, pool) = app.shared_grant(&p, 1);
+        app.send(g);
+        app.shared_ready(&p);
+        app.send(observe(p.scope, 1));
+        let Some(pic) = app.decoded_picture() else {
+            return done(app, rx);
+        };
+        let pixels = pool.read(pic.publication.output);
+        assert_eq!(pixels.len() as u64, p.output_bytes.0);
+        for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let x = i % (240 / d) * d;
+            let y = i / (240 / d) * d;
+            let inside = (16..208).contains(&x) && (12..156).contains(&y);
+            assert_eq!(px[3], if inside { 255 } else { 0 });
+            if d == 1 || !inside {
+                continue;
+            }
+            let centre = 4 * ((y + d / 2 - 1) * 240 + x + d / 2 - 1);
+            for (c, &value) in px.iter().enumerate() {
+                let sum: u16 = [0, 4, 960, 964]
+                    .into_iter()
+                    .map(|offset| u16::from(full[centre + offset + c]))
+                    .sum();
+                assert!(
+                    value.abs_diff(((sum + 2) / 4) as u8) <= 1,
+                    "1/{d} at {x},{y}"
+                );
+            }
+        }
+        if d == 1 {
+            full = pixels;
+        }
+        app.send(release(p.scope, pic.publication));
+        park(&mut app, p.scope, video.command.0);
+    }
+    done(app, rx);
+}

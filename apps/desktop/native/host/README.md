@@ -86,13 +86,20 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 3.0 with the launched mode and limits, no features
+The worker offer is version 4.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
 explicitly for every used viewer video. A layer's media ID is independent
 of its path. See [describe](../project/src/lib.rs) and the
 [engine hosting guide](../engine/README.md) for scene, policy and quote details.
+
+Version 4 requires `renderDivisor` on Stage, a JSON integer from 1 to
+65535. This changes the closed record shape and requires a matching
+major version. Use 1 for the original size. Both modes honour it.
+For viewer delivery allocate from Planned's `width`, `height` and
+`outputBytes`, including for shared outputs. The packed payload ceiling
+applies to a single planned byte output.
 
 ### Worked example
 
@@ -104,7 +111,7 @@ Progress may interleave.
 1. Main sends Hello with worker `"29"`, mode `viewer`, deliveries
    `["bytes"]`, the launch ceilings and no features. The worker sends HelloAck.
 2. Main sends Stage command `"1"`, view `"8"`, revision `"9"`, the document
-   and paths, `bytes`, `rgba8`, requireHardware false and policy
+   and paths, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
    `{"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
    plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves

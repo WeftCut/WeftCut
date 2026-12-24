@@ -672,3 +672,41 @@ fn empty_root_has_a_distinct_planning_error() {
     assert_eq!(error, PlanError::EmptyRoot);
     assert_eq!(error.to_string(), "no visible layers");
 }
+
+#[test]
+fn render_divisor_rounds_each_target_outwards_without_changing_draws_or_sources() {
+    use weftcut_video::{Resource, RGBA8_BYTES, WORKING_BYTES};
+    let mut scene = nested();
+    scene.compositions.get_mut("timeline").unwrap().size = (321, 239);
+    let child = scene.compositions.get_mut("child").unwrap();
+    child.size = (1, 13);
+    child.tracks[0].layers.push(solid("in", 0..500_000));
+    child.transitions.push(crossfade("base", "in", 500_000));
+    let full = Snapshot::new(&scene).unwrap();
+    let draws = |s: &Snapshot| {
+        s.passes(0)
+            .into_iter()
+            .flat_map(|pass| pass.draws.into_iter().map(|draw| draw.params))
+            .collect::<Vec<_>>()
+    };
+    for (divisor, root, height) in [(1u16, (321, 239), 13), (2, (161, 120), 7), (4, (81, 60), 4)] {
+        let s = Snapshot::scaled(&scene, divisor.try_into().unwrap()).unwrap();
+        assert_eq!(s.size(), root);
+        assert_eq!(draws(&s), draws(&full));
+        assert_eq!(s.demand().decoder_sizes, [(320, 240)]);
+        assert_eq!(s.clips()[0].source, full.clips()[0].source);
+        let targets: Vec<_> = s
+            .resources()
+            .iter()
+            .filter(|r| matches!(r, Resource::Target(_)))
+            .map(Resource::size)
+            .collect();
+        assert_eq!(targets, [(1, height); 3]);
+        let scene_bytes = (3 * u64::from(height) + 1) * WORKING_BYTES;
+        assert_eq!(s.demand().scene_bytes, scene_bytes);
+        assert_eq!(
+            s.demand().texture_bytes,
+            scene_bytes + u64::from(root.0 * root.1) * (WORKING_BYTES + RGBA8_BYTES)
+        );
+    }
+}

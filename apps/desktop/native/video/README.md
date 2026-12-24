@@ -291,8 +291,13 @@ unavailable channel or hardware refusal selects byte delivery and logs the
 reason. Inspection and `copy` always use bytes on macOS. VideoToolbox
 continues to supply planes.
 
-In an unpackaged editor choose Auto decoding
-and Full playback resolution. Run `WEFTCUT_NATIVE_VIDEO=viewer npm run dev`
+In an unpackaged editor choose Auto decoding. Full, half and quarter
+playback resolution select the render scale. The engine keeps source
+frames at decoded size. Each pass projects composition coordinates onto
+its own rounded target. The shader converts fragment centres and pixel
+footprints back to composition units for UVs and edge coverage.
+
+Run `WEFTCUT_NATIVE_VIDEO=viewer npm run dev`
 from `apps/desktop`, or set `$env:WEFTCUT_NATIVE_VIDEO = 'viewer'` in
 PowerShell before `npm run dev`. A Windows viewer with a hardware adapter
 delivers shared textures even when every source decodes in software.
@@ -323,9 +328,10 @@ and no usable picture is `none`.
 [Eligibility](../../src/renderer/render/native/ownership.ts) is checked on
 ticks and through subscriptions, including when visibility or export stops
 presentation. Normally Pixi keeps composing until the first exact or late picture.
-The presenter copies that bitmap into a reusable composition-sized canvas
-with replacement blending, preserving transparent pixels. It adds one
-sprite immediately above the compositor and below editor overlays. Pixi
+The presenter copies that bitmap into a reusable picture-sized canvas
+with replacement blending, preserving transparent pixels. It stretches
+one sprite across the exact composition box immediately above the
+compositor and below editor overlays. Pixi
 submits the same stage at low priority in that tick. Its compositor stage
 is hidden and suspension releases its decoder pool. The sprite stays
 through a seek, play, pause or preparation of a replacement edit.
@@ -418,7 +424,7 @@ doesn't return credits on a timeout or add another timer.
 The page reports the first local condition on `nativeViewer:availability`
 and sends `available` when the last one ends. Export, a hidden or nested
 preview, capture, transform, effect or colour overrides, crop or path
-editing, a borrowed monitor, reduced playback resolution and an explicit
+editing, a borrowed monitor and an explicit
 decode choice all count. Changing between conditions keeps the same park.
 A mount checks the inputs even if the ticker never starts.
 
@@ -512,9 +518,14 @@ To keep the same live Pixi session through denial and an edit without a
 yield, the spec sets a zero session limit for shared textures or a GPU
 buffer limit below the planes input pool. Once the engine draws
 under a larger budget the overlap can yield again. With room for one set
-of decoders the spec enters half resolution and crop editing, compares
+of decoders the spec selects FFmpeg and enters crop editing, compares
 flipped interiors against Pixi after parked edits, and checks continued
-playback at half resolution. It also fills the remaining work budget
+playback with explicit decoding. It also fills the remaining work budget
 during play and releases the claim after a denial. A ledger wake must
 stage and serve the same revision. The page can show its picture or
 give back to Pixi for a slowdown. The spec restores the settings.
+
+The resolution test in `native-viewer-pixels.spec.ts` changes Full to
+half and quarter while paused and returns to Full during play. It checks
+submitted dimensions, coloured regions and edge placement across the
+composition, one revision per change and uninterrupted worker ownership.

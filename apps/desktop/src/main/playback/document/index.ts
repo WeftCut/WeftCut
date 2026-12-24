@@ -42,7 +42,7 @@ class View {
   private scheduled = false
 
   constructor(private readonly host: DocumentHost, private readonly view: bigint, failed: Set<string>,
-    private readonly parked: () => boolean) {
+    private readonly parked: () => boolean, private readonly divisor: () => number) {
     this.preparation = new Preparation(host, failed)
   }
 
@@ -70,6 +70,10 @@ class View {
     old?.worker?.shutdown('retired')
   }
 
+  refresh() {
+    if (this.unsubscribe) this.change(this.latest)
+  }
+
   private change(project: Project) {
     this.latest = project
     this.pending = true
@@ -86,7 +90,7 @@ class View {
     // A retiring worker has no current attempt to defend. Its receipts
     // must not split a burst of page changes into separate preparations.
     if (!this.pending || this.parked() || (!this.desired && this.scheduled)) return
-    const projection = projectPicture(this.latest)
+    const projection = projectPicture(this.latest, this.divisor())
     this.pending = false
     const current = this.desired
     if (current && isDeepStrictEqual(current.projection, projection)) return
@@ -124,7 +128,7 @@ class View {
   }
 
   private stage(attempt: Attempt, prepared: Prepared) {
-    const { project, paths } = prepared
+    const { project, paths, renderDivisor } = prepared
     if (!this.current(attempt)) return
     if (!this.process) {
       const process: Process = { owner: attempt }
@@ -142,7 +146,7 @@ class View {
     const { view } = this
     const { revision } = attempt
     const accepted = process.worker!.stage({
-      view, revision, project, paths, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
+      view, revision, project, paths, renderDivisor, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
     }, () => {
       process.owner = attempt
       if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision })
@@ -262,7 +266,7 @@ class View {
     if (!this.unsubscribe) return
     this.retire()
     if (this.parked()) return
-    this.begin(projectPicture(this.latest), ++this.revision)
+    this.begin(projectPicture(this.latest, this.divisor()), ++this.revision)
   }
 
   capacityChanged(onRetry?: () => void) {
@@ -284,15 +288,21 @@ export function createDocument(host: DocumentHost): DocumentAttachment {
   let view = 0n
   let active: View | undefined
   let parked = false
+  let divisor = 1
   return {
     attach(project) {
       active?.detach()
-      active = new View(host, ++view, failed, () => parked)
+      active = new View(host, ++view, failed, () => parked, () => divisor)
       active.attach(project)
       return view
     },
     detach() { active?.detach(); active = undefined },
     reset() { active?.reset() },
+    setRenderDivisor(next) {
+      if (divisor === next) return
+      divisor = next
+      active?.refresh()
+    },
     availability(value) {
       if (typeof value === 'string') {
         if (parked === (value !== 'available')) return

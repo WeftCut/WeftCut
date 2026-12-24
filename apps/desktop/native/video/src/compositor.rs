@@ -37,7 +37,7 @@ pub struct Pipeline {
 }
 
 /// Bytes of immediate data required by the layer shader.
-pub const LAYER_BYTES: u32 = 96;
+pub const LAYER_BYTES: u32 = 112;
 
 /// One native submission. wgpu consumes the encoder when it finishes.
 pub struct Commands {
@@ -524,7 +524,7 @@ impl Compositor {
         }
     }
 
-    fn parameters(draw: &Draw) -> Result<[u8; 96]> {
+    fn parameters(draw: &Draw, target: &Texture) -> Result<[u8; LAYER_BYTES as usize]> {
         let p = draw.params;
         let fields = [
             [
@@ -538,8 +538,14 @@ impl Compositor {
             p.crop,
             p.tint,
             p.transition,
+            [
+                p.canvas.0 as f32 / target.width() as f32,
+                p.canvas.1 as f32 / target.height() as f32,
+                0.,
+                0.,
+            ],
         ];
-        let mut bytes = [0; 96];
+        let mut bytes = [0; LAYER_BYTES as usize];
         for (dst, value) in bytes
             .as_chunks_mut::<4>()
             .0
@@ -600,7 +606,7 @@ impl Compositor {
                     }
                 };
                 render.set_bind_group(0, &source.group, &[]);
-                render.set_immediates(0, &Self::parameters(draw)?);
+                render.set_immediates(0, &Self::parameters(draw, target.texture())?);
                 render.draw(0..4, 0..1);
             }
         }

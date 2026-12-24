@@ -699,6 +699,14 @@ impl Snapshot {
 
     /// Compile and validate a scene before requesting any device resources.
     pub fn new(description: &SceneDescription) -> Result<Self> {
+        Self::scaled(description, std::num::NonZeroU16::MIN)
+    }
+
+    /// Render at the reciprocal of the divisor. Round outwards to retain
+    /// the last partial pixel and keep even a one-pixel axis nonempty.
+    pub fn scaled(description: &SceneDescription, divisor: std::num::NonZeroU16) -> Result<Self> {
+        let d = u32::from(divisor.get());
+        let picture = |(w, h): Size| (w.div_ceil(d), h.div_ceil(d));
         let grid = description.validate()?;
         let mut builder = Builder {
             description,
@@ -713,10 +721,15 @@ impl Snapshot {
         let scene = builder.compile(&description.root, Clock::root(), 0..grid.duration_us())?;
         let Builder {
             mut clips,
-            resources,
+            mut resources,
             ..
         } = builder;
-        let size = scene.size;
+        let size = picture(scene.size);
+        for resource in &mut resources {
+            if let Resource::Target(extent) = resource {
+                *extent = picture(*extent);
+            }
+        }
         let area = |(w, h): Size| u64::from(w).checked_mul(u64::from(h));
         let (first, decoder_sizes) = decoder_layout(&mut clips, |_| ())?;
         let scene_bytes = resources

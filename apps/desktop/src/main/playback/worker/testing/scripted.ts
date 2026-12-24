@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { expect } from 'vitest'
 import { decode, encode, type Body, type From, type Header, type Scope } from '../../wire'
+import { version } from '../../wire/codec'
 import { frame, limits } from '../../wire/testing/corpus'
 import { startWorker, type Archive, type Event, type Host, type Launch, type Lease, type Spec } from '..'
 
@@ -15,7 +16,7 @@ export const ceilings = { maxHeaderBytes: Number(launch.maxHeaderBytes), maxPayl
 export const scope = { view: 7n, revision: 11n, session: 1n }
 export const next = { ...scope, revision: 12n, session: 2n }
 export const spec: Spec = {
-  view: scope.view, revision: scope.revision, output: 'rgba8', project: {}, paths: {}, requireHardware: false,
+  view: scope.view, revision: scope.revision, renderDivisor: 1, output: 'rgba8', project: {}, paths: {}, requireHardware: false,
   policy: { leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
     decodeAhead: false, prepareNext: false, gpuTimeoutMs: 10000n },
 }
@@ -133,7 +134,7 @@ export function rig(options: Partial<Host> = {}, bank = new Bank(), child = new 
   function hello() {
     child.emit('spawn')
     child.stdout.write(encode('worker', { kind: 'HelloAck', worker: config.worker, body: {
-      mode: config.mode, delivery: config.delivery, features: [], major: 3, minor: 0,
+      mode: config.mode, delivery: config.delivery, features: [], ...version,
       limits: { maxHeaderBytes: Number(config.maxHeaderBytes), maxPayloadBytes: config.maxPayloadBytes },
     } }, ceilings))
   }

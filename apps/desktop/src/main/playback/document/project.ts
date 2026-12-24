@@ -57,7 +57,7 @@ function picture(c: Composition, pending: Set<string>, media: Set<string>) {
 }
 
 /** Only synchronous inputs to preparation participate in project change detection. */
-export function projectPicture(p: Project) {
+export function projectPicture(p: Project, renderDivisor: number) {
   const pending = new Set([p.root_id])
   const media = new Set<string>()
   const compositions: Record<string, ReturnType<typeof picture>> = {}
@@ -70,7 +70,7 @@ export function projectPicture(p: Project) {
     const item = p.media_pool[id]
     if (item) sources[id] = source(item, p.settings)
   }
-  return { schema_version: p.schema_version, root_id: p.root_id, compositions, sources }
+  return { renderDivisor, schema_version: p.schema_version, root_id: p.root_id, compositions, sources }
 }
 
 export type Projection = ReturnType<typeof projectPicture>

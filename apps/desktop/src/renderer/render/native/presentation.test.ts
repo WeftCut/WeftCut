@@ -24,7 +24,7 @@ const limits = { firstMs: 50, stallMs: 10, lagUs: 100, lagWindowMs: 20 }
 const opening = { kind: 'open', root: 'root', view: '1', revision: '1', firstEpoch: '1', cadenceMs: 1,
   viewer: { capacity: 3, summaryMs: 100, limits } } satisfies Open
 const normal: Inputs = { visible: true, exporting: false, root: true, transform: false, effect: false,
-  color: false, crop: false, path: false, monitor: false, settings: { decode_engine: 'auto', playback_resolution: 'full' } }
+  color: false, crop: false, path: false, monitor: false, settings: { decode_engine: 'auto' } }
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -54,6 +54,7 @@ function fixture(initial: Open = opening, stages?: PageStages) {
   const output = stage.addChild(new Container())
   const overlay = stage.addChild(new Container())
   const pixi = output.addChild(new Container())
+  const composition = { width: 8, height: 4 }
   let inputs = normal
   let bound = true
   let ready = true
@@ -156,7 +157,7 @@ function fixture(initial: Open = opening, stages?: PageStages) {
     const selected = queue.tick(BigInt(position))
     const t: Tick = { epoch: String(epoch), playing, tickUs: String(position), outcome: selected.outcome,
       picture: selected.outcome === 'none' ? null : selected.entry.picture }
-    screen.present(t, selected, performance.now())
+    screen.present(t, selected, performance.now(), composition)
     compositor.compositeFrame(position)
   }
   function tick(position: number, advance = 0, playing = true) {
@@ -194,7 +195,7 @@ function fixture(initial: Open = opening, stages?: PageStages) {
     expect(stage.children).toEqual([background, output, overlay])
   }
   edit()
-  return { original, tick, present, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
+  return { composition, original, tick, present, arrive, begin, edit, screen, rendered, change, dispose, app, submit, queue, availability, clear,
     failRender() {
       renderFailed = true
       render.mockImplementationOnce(({ target }) => { frozen.set(target, 'failed'); throw Error('render') })
@@ -413,7 +414,6 @@ const changes: [string, Partial<Inputs>][] = [
   ['hidden', { visible: false }], ['export', { exporting: true }], ['nested', { root: false }],
   ['transform', { transform: true }], ['color', { color: true }], ['effect', { effect: true }],
   ['crop', { crop: true }], ['path', { path: true }], ['monitor', { monitor: true }],
-  ['resolution', { settings: { ...normal.settings, playback_resolution: 'half' } }],
   ['decode', { settings: { ...normal.settings, decode_engine: 'ffmpeg' } }],
 ]
 
@@ -744,7 +744,7 @@ test('the store subscriptions publish both edges of every edit without a tick an
     useAppSettingsStore.setState({ settings })
   }
   expect(reasons).toEqual(['transform', null, 'color', null, 'effect', null, 'effect', null, 'crop', null,
-    'path', null, 'nested', null, 'decode', 'resolution', null, 'export', null])
+    'path', null, 'nested', null, 'decode', null, null, 'export', null])
 })
 
 test('gizmo geometry survives suspension and capture waits for the bound frame of the right Group instance', () => {
@@ -1226,5 +1226,23 @@ test('a Pixi render with the outgoing picture still lent clears the submitted id
   f.submit()
   expect(f.rendered()).toBe(picture.id)
   expect(f.snapshot()).toMatchObject({ owner: 'pixi', picture, submitted: null })
+  f.dispose()
+})
+
+test('paused replacements fill the composition even with a rounded backing store or reused texture', () => {
+  const f = fixture()
+  Object.assign(f.composition, { width: 321, height: 239 })
+  for (const [width, height] of [[321, 239], [161, 120], [81, 60], [81, 60]]) {
+    f.edit()
+    const picture = f.arrive(7, width, height)
+    expect(f.tick(7, 0, false)).toMatchObject({ owner: 'engine', picture, positionUs: 7, reports: 0, giveBacks: {} })
+    const sprite = f.app.stage.children[2] as Sprite
+    expect(sprite).toMatchObject({ x: 0, y: 0, ...f.composition })
+    expect(sprite.texture.source).toMatchObject({ pixelWidth: width, pixelHeight: height })
+    expect(f.rendered()).toBe(picture.id)
+    if (width === 81) Object.assign(f.composition, { width: 323, height: 238 })
+  }
+  expect(f.canvases).toHaveLength(3)
+  expect(f.availability).not.toHaveBeenCalled()
   f.dispose()
 })

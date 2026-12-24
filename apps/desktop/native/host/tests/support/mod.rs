@@ -65,6 +65,7 @@ pub fn stage(n: u64, videos: usize) -> Stage {
         paths.insert(key, TS_25.to_string());
     }
     Stage {
+        render_divisor: std::num::NonZeroU16::MIN,
         command: U(n),
         view: U(1),
         revision: U(n),

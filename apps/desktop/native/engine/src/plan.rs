@@ -85,7 +85,7 @@ pub enum SourceKind {
 }
 /// One immutable graph intent. Submission takes ownership to align whole slots.
 pub struct Stage {
-    /// Planned scene.
+    /// Planned scene including its render scale. See [Snapshot::scaled].
     pub snapshot: Snapshot,
     /// Timing and optional work.
     pub policy: Policy,

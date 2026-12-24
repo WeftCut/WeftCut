@@ -36,6 +36,7 @@ pub(super) fn stage(n: u64) -> Stage {
         }}
     });
     Stage {
+        render_divisor: std::num::NonZeroU16::MIN,
         command: U(n),
         view: U(7),
         revision: U(10 + n),
@@ -341,10 +342,12 @@ pub(super) fn records() -> Vec<Example> {
         ..s.clone()
     };
     let shared = Stage {
+        render_divisor: 2.try_into().unwrap(),
         delivery: Delivery::SharedD3d11,
         ..s
     };
     let mac = Stage {
+        render_divisor: 4.try_into().unwrap(),
         delivery: Delivery::SharedIosurface,
         require_hardware: true,
         ..shared.clone()

@@ -46,7 +46,7 @@ export function withJson(bytes: Buffer, text: string) {
 export function outsideProject(bytes: Buffer) {
   const text = json(bytes)
   const start = text.indexOf('"project":') + '"project":'.length
-  const end = text.lastIndexOf(',"requireHardware":')
+  const end = text.lastIndexOf(',"renderDivisor":')
   if (end <= start) throw new Error('Missing project delimiters')
   return withJson(bytes, text.slice(0, start) + '{}' + text.slice(end))
 }

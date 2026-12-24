@@ -23,7 +23,7 @@ pub struct Version {
 }
 impl Version {
     /// Current private wire.
-    pub const CURRENT: Self = Self { major: 3, minor: 0 };
+    pub const CURRENT: Self = Self { major: 4, minor: 0 };
 }
 
 /// Record failure. A clean boundary EOF is returned separately.

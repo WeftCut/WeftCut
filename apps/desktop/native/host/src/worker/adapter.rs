@@ -95,7 +95,7 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
         } else {
             e::AdapterPolicy::AllowSoftware
         },
-        snapshot: e::Snapshot::new(&scene)?,
+        snapshot: e::Snapshot::scaled(&scene, s.render_divisor)?,
     };
     let dictionary = convert::Dictionary {
         media,

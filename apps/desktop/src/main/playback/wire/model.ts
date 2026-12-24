@@ -1,8 +1,8 @@
-// Protocol 3.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 4.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
-export type Field = 'U' | 'I' | 'u16' | 'u32' | 'string' | 'bool' | 'project' | 'paths'
+export type Field = 'U' | 'I' | 'u16' | 'u32' | 'divisor' | 'string' | 'bool' | 'project' | 'paths'
   | { list: Field } | { nullable: Field } | { fields: Fields }
   | { units: readonly string[], cases: Fields }
   | { tag: string, variants: Record<string, Fields> }
@@ -11,7 +11,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 type Members<F> = { -readonly [K in keyof F]: Value<F[K]> }
 type Value<T> =
   T extends 'U' | 'I' ? bigint :
-  T extends 'u16' | 'u32' ? number :
+  T extends 'u16' | 'u32' | 'divisor' ? number :
   T extends 'bool' ? boolean :
   T extends 'string' ? string :
   T extends 'project' ? Record<string, Json> :
@@ -123,7 +123,7 @@ export const kinds = {
   Hello: [1, 'main', { ...handshake, deliveries: list(delivery) }],
   Stage: [3, 'main', {
     command: 'U', view: 'U', revision: 'U', project: 'project', paths: 'paths',
-    delivery, output: format, requireHardware: 'bool', policy,
+    renderDivisor: 'divisor', delivery, output: format, requireHardware: 'bool', policy,
   }],
   Grant: [4, 'main', {
     ...quote, decoderThreads: 'u32', maxActiveDecoders: 'u32', allowSpare: 'bool',

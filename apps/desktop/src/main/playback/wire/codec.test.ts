@@ -25,7 +25,7 @@ test('obsolete transport fields and the old protocol major are rejected in both 
     const old = 'delivery' in fields ? 'transport' : 'transports'
     reject(row, JSON.stringify({ ...fields, [old]: 'planes' }), old)
     const obsolete = Buffer.from(row.frame)
-    obsolete.writeUInt16LE(2, 4)
+    obsolete.writeUInt16LE(3, 4)
     expect(() => decode(row.from, obsolete, limits)).toThrowError(expect.objectContaining({ violation: 'version' }))
   }
 })
@@ -92,8 +92,9 @@ function checkTree(row: Example, root: unknown, value: unknown, shape: Field, pa
     if (field === 'U' || field === 'I') {
       for (const v of [1, '01', '+1', '-0', '1.0', '1e0', ' 1', '1 ',
         ...(field === 'I' ? ['9223372036854775808', '-9223372036854775809'] : ['-1', '18446744073709551616'])]) bad(v)
-    } else if (field === 'u16' || field === 'u32') {
-      for (const v of ['1', -1, 0.5, 2 ** (field === 'u16' ? 16 : 32)]) bad(v)
+    } else if (field === 'u16' || field === 'u32' || field === 'divisor') {
+      for (const v of ['1', -1, 0.5, 2 ** (field === 'u32' ? 32 : 16)]) bad(v)
+      if (field === 'divisor') bad(0)
     } else if (typeof original === 'string' && typeof field === 'object' && 'units' in field) {
       bad(original + '!')
     }
@@ -112,7 +113,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":3', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":4', '"major":' + raw), 'major')
   }
 })
 
@@ -159,5 +160,22 @@ test.each(['major', 'minor'] as const)('handshake body %s must match the valid p
     expect(() => decode(from, withJson(frame, body), limits)).toThrowError(mismatch)
     header.body[key] = 1
     expect(() => encode(from, header, limits)).toThrowError(mismatch)
+  }
+})
+
+test('render divisors are positive u16 values on both encode and decode', () => {
+  const { header } = decode('main', frame('stage.empty'), limits)
+  if (header.kind !== 'Stage') throw Error('expected Stage')
+  for (const renderDivisor of [1, 2, 4, 65535]) {
+    header.body.renderDivisor = renderDivisor
+    expect(decode('main', encode('main', header, limits), limits).header).toEqual(header)
+  }
+  for (const renderDivisor of [0, 0.5, 65536]) {
+    header.body.renderDivisor = renderDivisor
+    const failure = expect.objectContaining({ violation: 'json', path: 'renderDivisor' })
+    expect(() => encode('main', header, limits)).toThrowError(failure)
+    const base = frame('stage.empty')
+    expect(() => decode('main', withJson(base, json(base).replace('"renderDivisor":1', '"renderDivisor":' + renderDivisor)), limits))
+      .toThrowError(failure)
   }
 })

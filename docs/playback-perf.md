@@ -39,6 +39,7 @@ npm run bench:decode:fixtures -- --only h264-1080
 npm run bench:playback -- --resolution 1080 --tracks 1 --route engine --tag first
 # Windows and macOS
 npm run bench:playback -- --resolution 1080 --tracks 1 --route engine,engine-copy --tag both
+npm run bench:playback -- --resolution 2160 --tracks 1 --route engine,engine-copy --playback-resolution half --tag half
 ```
 
 The bench drives the built bundle in `out/`, not the dev server: rebuild
@@ -58,7 +59,7 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 | `--tracks 1,3,5` | — | explicit list; disables the early stop |
 | `--window-s` / `--warmup-s` | 20 / 5 | measured window and warm-up |
 | `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells. A sweep including either engine route is refused before launch because the Viewer removes the Pixi rings |
-| `--playback-resolution` | `full` | diagnostic only, never a comparison axis |
+| `--playback-resolution full,half,quarter` | `full` | choose one playback resolution for the sweep |
 | `--trace` / `--ui-probe` | off | Chromium trace (read with `trace-gaps.mjs`) / input-latency probe; perturb the cell, diagnostic only |
 | `--quiet-cpu N` | 20 | the quiet gate's CPU ceiling; a cell run with another value is not a comparison row |
 | `--tag NAME` | — | suffixes the report file |
@@ -128,6 +129,15 @@ no terminal event. `routeProof` records the worker, scope, `delivery`
 (`sw`, `d3d11va`, `videotoolbox`, `nvdec` or `vaapi`). A plan describes
 the worker's choice even if a decoder never opens.
 
+On both engine routes `routeProof.width` and `routeProof.height` come
+from the submitted picture. The sweep table shows this size. Either
+axis disagreeing with the requested scale makes the cell `unavailable`,
+including a Full picture at half or quarter. The 3840 × 2160 fixture
+should submit 1920 × 1080 at half and 960 × 540 at quarter. All matrix
+dimensions divide evenly. The engine scales targets and outputs while
+keeping the same source dimensions. Compare separate tagged sweeps with
+the same fixture, route and track count.
+
 **Settle evidence.** On timeout the benchmark reads the playback history
 and the current inspection budgets once. `settle.events` keeps timed stages,
 denials, refusals, invalid plans, failures, terminal events, yields, wakes, skipped offers and
@@ -188,9 +198,9 @@ and fallback count. A changed count catches a fallback followed by recovery
 between samples. Drift or a vanished clip makes the cell `invalid`, with
 `routeDrift` in the report and the reason in the sweep table.
 
-**Pinned conditions.** `playback_resolution: full`; `prefer_proxies` false via
-the test hook (the raw IPC command does not reach the renderer store); a
-per-media override forces Original; both are read back into the cell.
+**Pinned conditions.** The sweep sets `playback_resolution` to the selected
+value (default Full) and disables `prefer_proxies` via the test hook.
+A per-media override forces Original. The cell records both proxy choices.
 
 **Memory target.** Before creating the project, each scratch profile saves
 `resource_policy.memory_mib` through `app_settings_set`. The cooperative

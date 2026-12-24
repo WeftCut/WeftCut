@@ -633,6 +633,7 @@ void app.whenReady().then(async () => {
     memory: os.totalmem(), gpu: gpuIdentity, previewGpu: performanceGpu && { name: performanceGpu.name, memory: performanceGpu.dedicatedMemoryMib }, electron: process.versions.electron,
   })).digest('hex')
   let updatePreferenceChanged = () => {}
+  let playbackResolutionChanged = () => {}
   // Automatic temporary cache space follows the size of the open Workspace's
   // disk, whose Cache/ it governs; before one opens, the profile disk stands in.
   const diskMiB = (stats: fs.StatsFs) => Math.floor(stats.blocks * stats.bsize / MIB)
@@ -649,6 +650,7 @@ void app.whenReady().then(async () => {
     machineId: performanceMachineId, appVersion: app.getVersion(),
     onCommitted: settings => {
       updatePreferenceChanged()
+      playbackResolutionChanged()
       layoutTheme = readLayoutTheme(settings.layout_theme)
       syncMainWindowMinimumSize()
       hydrateResourceAllocation(settings.resource_allocation)
@@ -2299,6 +2301,10 @@ void app.whenReady().then(async () => {
   const load = loadInspection(app.isPackaged, process.env.WEFTCUT_NATIVE_VIDEO)
   if (load) inspection = (await load).startInspection({
     gpu: motifGpuNative, luid: performanceGpu?.luid ?? null,
+    watchResolution(change) {
+      playbackResolutionChanged = () => change(appSettings.get().playback_resolution)
+      playbackResolutionChanged()
+    },
     project: () => workspaceAdmissionOpen && workspaceEvents.current() !== null && tsHost?.openedProject() ? tsHost.actor : null,
     files: { statAsync: poolFs.statAsync, probeMedia: computeFacade.probeMedia },
     read: () => playheadReader.read(), guard: guardProcess, release: releaseProcess,

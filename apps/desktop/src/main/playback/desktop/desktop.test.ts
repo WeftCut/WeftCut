@@ -7,6 +7,7 @@ import type { DocumentEvent } from '../document'
 import { Script, timeline } from '../document/testing/fixture'
 import { accepted, setup } from '../governor/testing/budgets'
 import { WireError } from '../wire'
+import { version } from '../wire/codec'
 import type { Host } from '../worker'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { capacity, ended, inspection as published, picture, plan, ready, refused, sample } from '../worker/testing/scripted'
@@ -684,7 +685,7 @@ test('a failure after negotiation leaves inspection available for the next edit'
   await flush()
   const { launch, event } = launches[0]
   event({ kind: 'HelloAck', body: {
-    major: 3, minor: 0, features: [], mode: launch.mode, delivery: launch.delivery, limits: launch,
+    ...version, features: [], mode: launch.mode, delivery: launch.delivery, limits: launch,
   } })
   event({ kind: 'Failure', reason: { kind: 'boundary' } })
   expect(events.at(-1)?.kind).toBe('failed')
@@ -1375,7 +1376,7 @@ test('a scoped slowdown requires exactly a live view, revision and slow reason',
 test('the editor can park before a project opens and losing the editor resets that state', async () => {
   const { workers, app, events, project } = await handoverFixture()
   app.workspaceChanging()
-  app.availability('resolution')
+  app.availability('decode')
   app.workspaceOpened()
   const count = events.length
   project.edit(p => { rootComposition(p).width++ })
@@ -1495,7 +1496,7 @@ async function sharedViewer() {
   const [worker] = f.workers
   const { launch } = f.launches[0]
   const delivery = 'shared-iosurface'
-  worker.send({ kind: 'HelloAck', body: { major: 3, minor: 0, features: [], mode: launch.mode, delivery, limits: launch } })
+  worker.send({ kind: 'HelloAck', body: { ...version, features: [], mode: launch.mode, delivery, limits: launch } })
   const planned = () => worker.send({ kind: 'Planned', body: { ...plan, delivery, scope: worker.scope(), requireHardware: true } })
   const serve = () => {
     planned()
@@ -1586,4 +1587,43 @@ test('an early exit after detachment cannot disable the next launch', async () =
   await flush()
   expect(workers).toHaveLength(2)
   app.quit()
+})
+
+test('viewer preferences replace the paused stage on the serving worker without a clear', async () => {
+  let change!: Parameters<NonNullable<Desktop['watchResolution']>>[0]
+  const f = fixture({
+    viewer: { ...device(), send: vi.fn(), texture: vi.fn() },
+    watchResolution(read) { change = read; read('quarter') },
+  })
+  f.app.editorLoaded()
+  await flush()
+  const w = f.workers[0]
+  w.serve()
+  await flush()
+  const first = w.last
+  for (const value of ['half', 'full', 'quarter'] as const) {
+    change(value)
+    await flush()
+    w.serve()
+    await flush()
+  }
+  expect(f.workers).toEqual([w])
+  expect(w.stages).toEqual([4, 2, 1, 4].map((renderDivisor, i) =>
+    ({ ...first, renderDivisor, revision: first.revision + BigInt(i) })))
+  expect(w.observe.mock.calls).toEqual(w.stages.map(() =>
+    [expect.objectContaining({ playing: false, audibleUs: 0n })]))
+  expect(w.park).not.toHaveBeenCalled()
+  expect(w.shutdown).not.toHaveBeenCalled()
+  expect(f.control.mock.calls.map(([m]) => m.kind)).toEqual(w.stages.flatMap(() => ['preparing', 'open']))
+  f.app.quit()
+})
+
+test('inspection never subscribes to viewer resolution and always stages the native size', async () => {
+  const watchResolution = vi.fn((change: (value: 'quarter') => void) => change('quarter'))
+  const f = fixture({ watchResolution })
+  f.app.editorLoaded()
+  await flush()
+  expect(watchResolution).not.toHaveBeenCalled()
+  expect(f.workers[0].last.renderDivisor).toBe(1)
+  f.app.quit()
 })

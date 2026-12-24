@@ -1382,3 +1382,51 @@ fn even_a_connected_inspector_cannot_offer_iosurfaces() {
     config.mode = Mode::Viewer;
     assert_eq!(config.offer().deliveries, [Delivery::SharedIosurface]);
 }
+
+#[test]
+fn render_divisor_sizes_the_quote_and_publication_in_both_modes() {
+    for (mode, divisor, size) in [
+        (Mode::Viewer, 2u16, (161u32, 120u32)),
+        (Mode::Viewer, 4, (81, 60)),
+        (Mode::Inspection, 4, (81, 60)),
+    ] {
+        let mut config = launch(mode.clone());
+        if mode == Mode::Viewer {
+            config.limits.max_payload_bytes = U(u64::from(size.0 * size.1 * 4));
+        }
+        let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
+        let mut s = stage(1, 1);
+        s.render_divisor = divisor.try_into().unwrap();
+        let root = &mut s.project.get_mut("compositions").unwrap()["timeline"];
+        root["width"] = 321.into();
+        root["height"] = 239.into();
+        app.send(s);
+        let Message::Planned(p) = app.next(Kind::Planned).message else {
+            unreachable!()
+        };
+        assert_eq!((p.width, p.height), size);
+        assert_eq!((p.slots[0].width, p.slots[0].height), (192, 144));
+        assert_eq!(p.output_bytes, U(u64::from(size.0 * size.1 * 4)));
+        assert_eq!(p.target_bytes, U(p.output_bytes.0 * 3));
+        app.send(app.grant(&p));
+        app.next(Kind::Ready);
+        app.send(observe(p.scope, 1));
+        if mode == Mode::Viewer {
+            let record = app.next(Kind::Picture);
+            assert_eq!(record.payload.len() as u64, p.output_bytes.0);
+            let Message::Picture(pic) = record.message else {
+                unreachable!()
+            };
+            app.send(release(p.scope, pic.publication));
+        } else {
+            app.next(Kind::Inspection);
+        }
+        app.send(Park {
+            command: U(1),
+            target: ParkTarget::Scope(p.scope),
+        });
+        app.ended(1);
+        app.next(Kind::Parked);
+        done(app, rx);
+    }
+}

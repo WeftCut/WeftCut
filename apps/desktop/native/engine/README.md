@@ -22,6 +22,13 @@ From the native workspace run `cargo run -p weftcut-engine --example analyze`.
 
 ## Scene planning and time
 
+A stage carries the render scale in its snapshot. `Snapshot::new` uses
+the original composition size. `Snapshot::scaled` takes a positive
+`NonZeroU16` divisor. Each axis of the root, Group and transition targets
+is divided by it and rounded up to retain a partial last pixel, including
+on a one-pixel axis. Use the resulting plan dimensions for all output
+storage. Decoder slots and layer coordinates keep their original units.
+
 The askable pictures are the root grid positions in the half-open root
 duration. For inspection, `Snapshot::passes`, `Snapshot::active` and
 `Clip::source_us` select `Grid::nearest` for any in-range integer
@@ -175,7 +182,7 @@ On Windows, shared input and output use keyed RGBA8 surfaces on the producer's D
 
 On macOS choose `AdapterPolicy::RequireHardware` and `OutputFormat::Rgba8`.
 At bind, pass `SharedOutput::bind(target, storage.clone())` a retained
-`objc2_io_surface::IOSurfaceRef` per destination. Use the canvas extent,
+`objc2_io_surface::IOSurfaceRef` per destination. Use the planned picture extent,
 no planes, four bytes per pixel and the `RGBA` fourcc. Keep each surface
 exclusive to one slot. The engine wraps it on the canvas Metal device.
 Call `slot.write(&picture)?` in `Sink::copy`. On return the GPU has

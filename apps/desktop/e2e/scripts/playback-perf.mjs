@@ -18,12 +18,8 @@
 // The hardware route's read completion is verified too: a clip whose frames
 // fell back from the slot fence to the one-pixel proof invalidates the cell.
 //
-// Every cell measures the ORIGINAL at full size, and pins that rather than
-// assuming it: the composition is created at the fixture's own resolution,
-// `playback_resolution` is pinned `full` (½/¼ would shrink both the raster
-// target AND the shipped NV12), `prefer_proxies` is set false explicitly, a
-// per-media proxy override forces Original, and each clip's `builtFromKey` is
-// asserted to carry `:original:` rather than `:proxy:`.
+// Each composition matches its source fixture. A per-media override
+// pins Original and the engine route checks the submitted picture size.
 //
 // Run:
 //   1. npm run napi:build && npm run napi:build:decode   (close the dev app — it locks the .node)
@@ -49,8 +45,8 @@ import { fileURLToPath } from "node:url";
 import { benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
 import {
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode, routeUnsettled,
-  collectEngineWindow, engineOpeningError, enginePinError, enginePlan, engineRoute, startVisibleFrameSampler, windowError,
-  memoryPinError, memoryTarget, pathTimes, pinEngine, settleFailure, threadTargets, workerMetrics, workerReport, workerSample,
+  collectEngineWindow, engineOpeningError, enginePlan, engineRoute, startVisibleFrameSampler, windowError,
+  memoryPinError, memoryTarget, pathTimes, pinViewer, playbackDivisor, settleFailure, threadTargets, workerMetrics, workerReport, workerSample,
 } from "./playback-perf-measure.mjs";
 import { electronBinPath } from "../lib/electron-bin.mjs";
 
@@ -96,11 +92,7 @@ const QUIET_CPU = Number(arg("quiet-cpu", "20"));
 // coverage, then reset counters. Off by default, so the ordinary benchmark
 // shape is unchanged.
 const REPLAY_AFTER_WARMUP = argv.includes("--replay-after-warmup");
-/// The matrix pins `full` — anything else shrinks BOTH the raster target and the
-/// NV12 the native lane ships, so it is not comparable. Exposed only because
-/// sweeping it is the decisive diagnostic for whether a lane's wall is
-/// latency-bound (a smaller frame changes nothing) or throughput-bound.
-const PLAYBACK_RESOLUTION = arg("playback-resolution", "full");
+const PLAYBACK_RESOLUTION = argv.includes("--playback-resolution") ? arg("playback-resolution", "") : "full";
 /// Attribution instruments, both opt-in because both perturb the cell they
 /// measure — a traced or probed cell is a DIAGNOSTIC, never a comparison row.
 ///   --trace       records a Chromium trace (renderer main thread, its IO
@@ -206,8 +198,9 @@ if (REPORT_ONLY) {
 }
 
 // ── Preconditions ───────────────────────────────────────────────────────────
-let memoryMiB, threads;
+let memoryMiB, threads, divisor;
 try {
+  divisor = playbackDivisor(PLAYBACK_RESOLUTION);
   memoryMiB = memoryTarget(argv.includes("--memory-mib") ? arg("memory-mib", "") : undefined);
   threads = await threadTargets(argv, ROUTES.every(isEngine));
 } catch (error) {
@@ -857,8 +850,8 @@ async function runCell(leg, tracks, memory) {
           const journal = await inspect();
           const plan = current && enginePlan(journal.events, screen.submitted, placed.layerIds);
           if (plan) {
-            const pin = pinEngine(journal, plan, threads.requested);
-            if (pin.kind === "invalid") return { ...pin, tracks, routePure: false };
+            const pin = pinViewer(journal, plan, threads.requested, spec, screen.submitted, width, height, divisor);
+            if (pin.kind !== "ok") return { ...pin, tracks, routePure: false };
             settled = pin.routeProof;
             break;
           }
@@ -869,8 +862,6 @@ async function runCell(leg, tracks, memory) {
         }
         await sleep(250);
       }
-      const error = enginePinError(settled, spec);
-      if (error) return { kind: "unavailable", tracks, error, routeProof: settled };
       pre = settled.clips;
     } else {
       for (let unsettled = null; ;) {
@@ -1449,13 +1440,14 @@ function printTables(report) {
   const target = report.config?.memoryMiB;
   if (target !== undefined) console.log(`\nMemory target ${target === null ? "automatic" : "pinned at " + target + " MiB"}`);
   console.log("\n### Track sweep\n");
-  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | delivery | planned lanes | lead | software threads | decoder threads | error |");
-  console.log("|" + "---|".repeat(49));
+  console.log("| leg | tracks | verdict | memory MiB | drop% | presented fps | decode fps/clip | tick p50 | tick p99 | composite p50 | present p50 | present p95 | anchor p50 | barrier p50 | barrier p95 | barrier max | fence forced waits | barrier draw p50 | barrier read p50 | fence wait p50 | fence queue peak | barrier n | barrier thread-s/s | spin thread-s/s | CPU main % machine | CPU rend % machine | CPU gpu % machine | host CPU % of one core | GPU vdec% | GPU 3d% | lanes | missed% | stale% | skipped% | distinct pictures/s/clip | lateness p50 ms | p95 ms | max ms | published | late completion / output / copy | skipped grid | hardware lane | native mode | picture | delivery | planned lanes | lead | software threads | decoder threads | error |");
+  console.log("|" + "---|".repeat(50));
   for (const leg of report.legs) {
     for (const c of leg.cells) {
       const effectiveMiB = c.memory?.effective?.memory_mib ?? "—";
       const proof = c.routeProof;
-      const delivery = `${proof?.delivery ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"} | ` +
+      const picture = proof?.width ? `${proof.width}x${proof.height}` : "—";
+      const delivery = `${picture} | ${proof?.delivery ?? "—"} | ${proof?.clips?.map((p) => p.lane).join(", ") ?? "—"} | ${proof?.leadFrames ?? "—"} | ` +
         `${proof?.softwareThreads ?? "—"} | ${proof?.decoderThreads ?? "—"}`;
       if (c.kind !== "ok") {
         console.log(`| ${leg.label} | ${c.tracks} | ${c.kind} | ${effectiveMiB} |${" |".repeat(39)} ${delivery} | ${(c.error ?? "").replaceAll("|", "¦")} |`);

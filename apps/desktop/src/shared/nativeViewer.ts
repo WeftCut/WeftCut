@@ -39,7 +39,7 @@ export interface PresentationLimits {
 }
 
 export const pageConditions = ['export', 'hidden', 'nested', 'capture', 'transform', 'effect', 'color',
-  'crop', 'path', 'monitor', 'resolution', 'decode'] as const
+  'crop', 'path', 'monitor', 'decode'] as const
 export const slowReasons = ['first', 'stall', 'lag'] as const
 export type PageCondition = typeof pageConditions[number]
 export type SlowReason = typeof slowReasons[number]

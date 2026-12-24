@@ -1739,3 +1739,35 @@ fn standalone_cancellation_is_private_to_the_token_and_its_clones() {
     assert!(!other.is_cancelled());
     assert!(!scope.stopped());
 }
+
+#[test]
+fn render_divisor_quotes_picture_storage_and_keeps_the_source_slot() {
+    let description = weftcut_project::describe(&project_fixture(), |key| Ok(key.into())).unwrap();
+    let quote = |divisor: u16, output| {
+        let mut s = Stage {
+            snapshot: Snapshot::scaled(&description, divisor.try_into().unwrap()).unwrap(),
+            output,
+            ..stage()
+        };
+        plan::quote(&mut s, None, &Factory(false), PlanId::new(1).unwrap(), 0).unwrap()
+    };
+    let full = quote(1, OutputFormat::Rgba8);
+    for (d, w, h) in [(1, 320, 240), (2, 160, 120), (4, 80, 60)] {
+        for (format, target, packed) in [
+            (OutputFormat::Rgba8, 12, 4u32),
+            (OutputFormat::Working, 8, 8),
+        ] {
+            let p = quote(d, format);
+            assert_eq!(p.size, (w, h));
+            assert_eq!(p.target_bytes, u64::from(w * h) * target);
+            assert_eq!(p.output_bytes, u64::from(w * h * packed));
+            assert_eq!(p.readback_bytes, plan::readback((w, h), packed).unwrap());
+            assert_eq!(p.slots, full.slots);
+            assert_eq!(p.coded_pixels, 320 * 240);
+            assert_eq!(
+                p.candidate_peak_bytes,
+                p.target_bytes + p.slots[0].input_bytes
+            );
+        }
+    }
+}

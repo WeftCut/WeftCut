@@ -6,6 +6,10 @@ The returned bigint identifies this view within the session. A new
 attach detaches the previous view. Detach before close or replacement.
 A replacement notification also detaches as a backstop.
 
+`setRenderDivisor` participates in the same revision comparison as an edit.
+The attachment retains the choice across views and parks. Preparation
+sends it separately from the project on Stage, including on decoder retry.
+
 - [contract.ts](contract.ts) defines the host and event stream.
 - [project.ts](project.ts) walks the reachable picture and selects source
   inputs. Snapshots and all nested records must be immutable.

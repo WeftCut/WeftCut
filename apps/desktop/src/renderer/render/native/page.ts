@@ -101,7 +101,7 @@ export function observe(audio: PreviewAudioEngine, visible: () => boolean, compo
         : viewer.waiting(positionUs)
       if (selected) {
         const t = viewer.current()!.tick
-        screen?.present(t, selected, nowMs)
+        screen?.present(t, selected, nowMs, comp)
         if (import.meta.env.VITE_WEFTCUT_E2E === '1') listener?.(t)
       }
       return selected

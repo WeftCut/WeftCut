@@ -779,3 +779,118 @@ fn switching_xy_to_one_node_and_back_keeps_the_picture() {
     }
     run.stop();
 }
+
+#[test]
+fn render_divisor_projects_software_layers_and_integrates_the_output_pixel() {
+    let run = Run::new();
+    let mut scene = description(nv12(), &[(64, 0, PERIOD), (180, 0, PERIOD)]);
+    let root = scene.compositions.get_mut("root").unwrap();
+    root.size = (64, 48);
+    for (index, x, y, width, height, angle) in
+        [(0, 5., 7., 4., 5., 0.), (1, 44.5, 5.25, 5., 4., 37.)]
+    {
+        let LayerInput::VideoClip { transform: t, .. } = &mut root.tracks[index].layers[0].input
+        else {
+            panic!()
+        };
+        t.position = Position::Axes {
+            x: Animated::Constant(x),
+            y: Animated::Constant(y),
+        };
+        t.scale = [Animated::Constant(width), Animated::Constant(height)];
+        t.rotation_degrees = Animated::Constant(angle);
+    }
+    let render = |d: u16| {
+        let _h = run.start(Stage {
+            snapshot: Snapshot::scaled(&scene, d.try_into().unwrap()).unwrap(),
+            ..layers(&[64])
+        });
+        let p = run.picture();
+        assert_eq!(p.selections.len(), 2);
+        p.bytes
+    };
+    let full = render(1);
+    assert_eq!(full[(12 * 64 + 8) * 4 + 3], 255);
+    assert_eq!(full[(16 * 64 + 44) * 4 + 3], 255);
+    for d in [2usize, 4] {
+        let scaled = render(d as u16);
+        assert_eq!(scaled.len(), full.len() / (d * d));
+        for (i, pixel) in scaled.as_chunks::<4>().0.iter().enumerate() {
+            let x = i % (64 / d) * d;
+            let y = i / (64 / d) * d;
+            for (c, &value) in pixel.iter().enumerate() {
+                let mut sum = 0;
+                for row in y..y + d {
+                    for column in x..x + d {
+                        sum += usize::from(full[(row * 64 + column) * 4 + c]);
+                    }
+                }
+                let expected = (sum as f64 / (d * d) as f64).round() as u8;
+                assert!(
+                    value.abs_diff(expected) <= 1,
+                    "1/{d} at {x},{y} channel {c}: {value} vs {expected}"
+                );
+            }
+        }
+    }
+    run.stop();
+}
+
+#[test]
+fn render_divisor_uses_each_rounded_axis_for_coverage_on_an_odd_canvas() {
+    let mut scene = description(nv12(), &[(80, 0, PERIOD)]);
+    let root = scene.compositions.get_mut("root").unwrap();
+    root.size = (17, 11);
+    let LayerInput::VideoClip { transform: t, .. } = &mut root.tracks[0].layers[0].input else {
+        panic!()
+    };
+    t.position = Position::Axes {
+        x: Animated::Constant(1.2),
+        y: Animated::Constant(0.25),
+    };
+    t.scale = [Animated::Constant(3.1), Animated::Constant(2.475)];
+    let run = Run::new();
+    let _h = run.start(Stage {
+        snapshot: Snapshot::scaled(&scene, 4.try_into().unwrap()).unwrap(),
+        ..layers(&[80])
+    });
+    let p = run.picture();
+    let dx = 17. / 5.;
+    let dy = 11. / 3.;
+    for (y, h) in [dy - 0.25, dy, 10.15 - 2. * dy].into_iter().enumerate() {
+        for (x, w) in [dx - 1.2, dx, dx, dx, 0.].into_iter().enumerate() {
+            let alpha = p.bytes[(y * 5 + x) * 4 + 3];
+            let expected: f64 = 255. * w * h / (dx * dy);
+            assert!(
+                (f64::from(alpha) - expected).abs() <= 1.,
+                "{x},{y}: {alpha} vs {expected}"
+            );
+        }
+    }
+    run.stop();
+}
+
+#[test]
+fn render_divisor_keeps_partial_coverage_on_a_one_pixel_axis() {
+    let run = Run::new();
+    for (size, x, y, angle) in [((4, 1), 3.5, 0., 0.), ((1, 4), 1., 3.5, 90.)] {
+        let mut scene = description(nv12(), &[(80, 0, PERIOD)]);
+        let root = scene.compositions.get_mut("root").unwrap();
+        root.size = size;
+        let LayerInput::VideoClip { transform: t, .. } = &mut root.tracks[0].layers[0].input else {
+            panic!()
+        };
+        t.position = Position::Axes {
+            x: Animated::Constant(x),
+            y: Animated::Constant(y),
+        };
+        t.rotation_degrees = Animated::Constant(angle);
+        let _h = run.start(Stage {
+            snapshot: Snapshot::scaled(&scene, 4.try_into().unwrap()).unwrap(),
+            ..layers(&[80])
+        });
+        let alpha = run.picture().bytes[3];
+        assert!(alpha.abs_diff(32) <= 1, "{size:?}: {alpha}");
+    }
+    run.stop();
+}

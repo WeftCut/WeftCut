@@ -5,6 +5,8 @@ import type { Compositor } from '../Compositor'
 import { UnbindingImageSource, unbindingRenderTexture } from '../unbindOnDestroy'
 import { previewRenderFailures } from '../previewPresentation'
 
+export interface CompositionSize { width: number, height: number }
+
 function draw(ctx: OffscreenCanvasRenderingContext2D, bitmap: ImageBitmap, stage?: PageStage) {
   if (stage) stage.drawing = pictureNow()
   ctx.drawImage(bitmap, 0, 0)
@@ -86,7 +88,7 @@ export function createSurface(app: Application, compositor: Compositor, failed: 
     return elapsed
   }
 
-  function show(next: PictureIdentity, bitmap: ImageBitmap, stage?: PageStage) {
+  function show(next: PictureIdentity, bitmap: ImageBitmap, composition: CompositionSize, stage?: PageStage) {
     if (picture?.id !== next.id) {
       if (image && 'update' in image && image.width === bitmap.width && image.height === bitmap.height) image.update(bitmap, stage)
       else {
@@ -94,6 +96,7 @@ export function createSurface(app: Application, compositor: Compositor, failed: 
         discard()
         image = replacement
       }
+      image.sprite.setSize(composition.width, composition.height)
       picture = next
     }
     display(image!.sprite)

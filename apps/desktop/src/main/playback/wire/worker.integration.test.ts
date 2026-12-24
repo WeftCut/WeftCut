@@ -28,7 +28,7 @@ function stage(command: bigint): Message<'Stage'> {
   } }
   return { kind: 'Stage', body: {
     command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
-    delivery: 'bytes', output: 'rgba8', requireHardware: false,
+    delivery: 'bytes', renderDivisor: 1, output: 'rgba8', requireHardware: false,
     policy: {
       leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
       decodeAhead: false, prepareNext: false, gpuTimeoutMs: 10000,

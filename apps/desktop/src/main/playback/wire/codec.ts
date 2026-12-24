@@ -71,9 +71,9 @@ function fields(shape: Record<string, Field>, value: unknown, path: string, writ
 function convert(field: Field, value: unknown, path: string, writing: boolean): unknown {
   switch (field) {
     case 'U': case 'I': return decimal(value, path, field === 'I', writing)
-    case 'u16': case 'u32':
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0
-        || value >= (field === 'u16' ? 2 ** 16 : 2 ** 32)) invalid(path)
+    case 'divisor': case 'u16': case 'u32':
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < (field === 'divisor' ? 1 : 0)
+        || value >= (field === 'u32' ? 2 ** 32 : 2 ** 16)) invalid(path)
       return value
     case 'string': return string(value, path)
     case 'bool': return typeof value === 'boolean' ? value : invalid(path)
@@ -110,7 +110,7 @@ function convert(field: Field, value: unknown, path: string, writing: boolean): 
 }
 
 export const prefixSize = 24
-export const version = { major: 3, minor: 0 } as const
+export const version = { major: 4, minor: 0 } as const
 
 export interface Prefix<K extends Kind = Kind> {
   kind: K

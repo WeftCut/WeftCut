@@ -1,3 +1,4 @@
+import type { PlaybackResolution } from '../../../shared/app-settings'
 import { pageConditions, slowReasons, type Availability, type Control, type ViewRevision } from '../../../shared/nativeViewer'
 import { createDocument, type DocumentEvent, type DocumentHost, type ProjectSource } from '../document'
 import type { Amounts, GovernorOptions, Wake } from '../governor'
@@ -15,6 +16,7 @@ import { createViewer, type ViewerPage } from './viewer'
 export interface Desktop {
   delivery: Exclude<DocumentHost['delivery'], 'shared-iosurface'>
   viewer?: ViewerPage
+  watchResolution?(change: (setting: PlaybackResolution) => void): void
   openSurfaces?(): SurfaceChannel
   project(): ProjectSource | null
   control(message: Control): void
@@ -233,6 +235,8 @@ export function createPlayback(desktop: Desktop) {
       }
     },
   })
+
+  if (page) desktop.watchResolution?.(setting => document.setRenderDivisor({ full: 1, half: 2, quarter: 4 }[setting]))
 
   return {
     editorLoaded() {

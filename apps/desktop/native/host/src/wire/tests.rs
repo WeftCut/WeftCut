@@ -24,6 +24,7 @@ pub(crate) fn offer() -> Hello {
 
 pub(crate) fn stage() -> Stage {
     Stage {
+        render_divisor: std::num::NonZeroU16::MIN,
         command: U(2),
         view: S.view,
         revision: S.revision,
@@ -560,7 +561,7 @@ fn legacy_transport_fields_and_major_are_rejected() {
         assert_eq!(Message::decode(message.kind(), json), Err(Violation::Json));
     }
     let old = Hello {
-        major: 2,
+        major: 3,
         ..offer()
     };
     assert_eq!(negotiate(&old, &offer()), Err(Violation::Version));
@@ -630,4 +631,25 @@ fn planned_requires_an_explicit_nullable_adapter_luid() {
         );
         assert_eq!(Message::decode(Kind::Planned, json), Err(Violation::Json));
     }
+}
+
+#[test]
+fn render_divisor_is_a_required_positive_u16() {
+    let message = Message::from(stage());
+    let mut json = message.encode().unwrap();
+    assert_eq!(json["renderDivisor"], 1);
+    json.as_object_mut().unwrap().remove("renderDivisor");
+    assert_eq!(
+        Message::decode(Kind::Stage, json.clone()),
+        Err(Violation::Json)
+    );
+    for invalid in [0, 65536] {
+        json["renderDivisor"] = invalid.into();
+        assert_eq!(
+            Message::decode(Kind::Stage, json.clone()),
+            Err(Violation::Json)
+        );
+    }
+    json["renderDivisor"] = u16::MAX.into();
+    assert!(Message::decode(Kind::Stage, json).is_ok());
 }

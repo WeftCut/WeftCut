@@ -298,7 +298,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     })
   } finally {
     try {
-      if (original) await settings({ playback_resolution: original.playback_resolution,
+      if (original) await settings({ decode_engine: original.decode_engine,
         build_quick_proxies_on_import: original.build_quick_proxies_on_import,
         performance_policy: { decoder_limit: original.performance_policy?.decoder_limit ?? null,
           buffer_frames: original.performance_policy?.buffer_frames ?? null,
@@ -319,10 +319,10 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
   })
   const distance = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
   const crop = page.locator('[data-quick-action="editCrop"]')
-  for (const entry of ['resolution', 'crop', 'playing'] as const) {
-    // The crop command pauses transport. Change resolution for the moving handover.
+  for (const entry of ['decode', 'crop', 'playing'] as const) {
+    // The crop command pauses transport. Change the decoder preference for the moving handover.
     const playing = entry === 'playing'
-    const reason = entry === 'crop' ? 'crop' : 'resolution'
+    const reason = entry === 'crop' ? 'crop' : 'decode'
     if (entry === 'crop') await page.evaluate(id => window.__weftcutTest!.revealLayer({ layerId: id }), layerId)
     await waitForEngine(page, timeout)
     const before = await screen()
@@ -334,7 +334,7 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
       await page.waitForFunction(() => window.__weftcutTest!.previewResourceProbe()?.playing, undefined, { timeout })
     }
     if (entry === 'crop') await crop.click()
-    else await settings({ playback_resolution: 'half' })
+    else await settings({ decode_engine: 'ffmpeg' })
     await waitForPixi(page, layerId, reason, timeout)
     const pixi = await screen()
     expect(pixi).toMatchObject({ owner: 'pixi', reason, waitingForClear: false })
@@ -369,8 +369,8 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
       }, count, { timeout })
       await page.evaluate(() => window.__weftcutTest!.transportPause())
     } else {
-      await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_v: entry === 'resolution' } })
-      await flip(entry === 'resolution')
+      await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_v: entry === 'decode' } })
+      await flip(entry === 'decode')
       await expect.poll(async () => {
         const rgba = await pixel()
         return rgba?.[3] === 255 && distance(rgba, original) > interiorTolerance
@@ -378,7 +378,7 @@ async function pageParks(app: ElectronApplication, page: Page, layerId: string,
     }
     const reference = (await pixel())!
     if (entry === 'crop') await crop.click()
-    else await settings({ playback_resolution: 'full' })
+    else await settings({ decode_engine: 'auto' })
     await waitForEngine(page, timeout)
     const after = await screen()
     if (!playing) expect((await samples.evaluate(stop => stop())).empty).toBe(false)

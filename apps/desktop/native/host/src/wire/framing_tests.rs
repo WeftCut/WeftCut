@@ -95,7 +95,7 @@ fn segmentation_preserves_binary_records() {
 #[test]
 fn prefix_is_little_endian_and_limits_precede_body() {
     let bytes = frame();
-    assert_eq!(&bytes[..12], b"WCVP\x03\0\0\0\x6c\0\0\0");
+    assert_eq!(&bytes[..12], b"WCVP\x04\0\0\0\x6c\0\0\0");
     let header_len = u32::try_from(serde_json::to_vec(&header()).unwrap().len()).unwrap();
     assert_eq!(&bytes[12..16], &header_len.to_le_bytes());
     assert_eq!(&bytes[16..24], &(BYTES.len() as u64).to_le_bytes());

@@ -8,6 +8,7 @@ struct Layer {
     crop: vec4f,
     tint: vec4f,
     transition: vec4f,
+    pixel: vec2f,
 }
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var linear: sampler;
@@ -41,28 +42,28 @@ fn coverage(centre: vec2f, rotation: mat2x2f) -> f32 {
     let lo = min(a, b);
     let hi = max(a, b);
     let r = abs(layer.rotation);
-    let radius = vec2f((r.x + r.y) * .5);
+    let radius = mat2x2f(r, r.yx) * layer.pixel * .5;
+    let area = layer.pixel.x * layer.pixel.y;
     if all(lo <= -radius) && all(hi >= radius) { return 1.; }
     if any(lo >= radius) || any(hi <= -radius) { return 0.; }
     if r.x == 0. || r.y == 0. {
         let width = min(hi, radius) - max(lo, -radius);
-        return width.x * width.y;
+        return width.x * width.y / area;
     }
 
-    let u = vec2f(-.5, -.5) * rotation;
-    let v = vec2f(.5, -.5) * rotation;
+    let u = (-.5 * layer.pixel) * rotation;
+    let v = (vec2f(.5, -.5) * layer.pixel) * rotation;
     let lower = max(lo, -radius);
     let upper = min(hi, radius);
-    return saturate(strip(u, v, lower, upper) + strip(v, -u, lower, upper)
-                  + strip(-u, -v, lower, upper) + strip(-v, u, lower, upper));
+    return saturate((strip(u, v, lower, upper) + strip(v, -u, lower, upper)
+                  + strip(-u, -v, lower, upper) + strip(-v, u, lower, upper)) / area);
 }
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    // Half the diagonal is the farthest a covered pixel centre can be
-    // outside an edge. Expand in screen pixels, even for a very thin layer.
+    // Expand by the longer pixel axis to cover at least half the diagonal.
     // sign(0) leaves coincident vertices, so collapsed quads have no fragments.
     let uv = vec2f(f32(i & 1u), f32(i >> 1u));
-    let offset = (uv - layer.anchor) * layer.extent + (2. * uv - 1.) * sign(layer.extent);
+    let offset = (uv - layer.anchor) * layer.extent + (2. * uv - 1.) * sign(layer.extent) * max(layer.pixel.x, layer.pixel.y);
     let r = layer.rotation;
     let xy = layer.position + mat2x2f(r, vec2f(-r.y, r.x)) * offset;
     return vec4f(xy / layer.canvas * vec2f(2,-2) + vec2f(-1,1), 0, 1);
@@ -73,7 +74,7 @@ fn coverage(centre: vec2f, rotation: mat2x2f) -> f32 {
     // enough to land an unscaled picture on its own texels.
     let r = layer.rotation;
     let rotation = mat2x2f(r, vec2f(-r.y, r.x));
-    let centre = (p.xy - layer.position) * rotation;
+    let centre = (p.xy * layer.pixel - layer.position) * rotation;
     let uv = centre / layer.extent + layer.anchor;
     var rgba = textureSampleLevel(picture, linear, uv, 0.) * layer.tint * layer.alpha * coverage(centre, rotation);
     let tr = layer.transition;

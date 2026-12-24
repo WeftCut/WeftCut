@@ -296,6 +296,24 @@ export function enginePinError(plan, spec) {
   return null;
 }
 
+export function playbackDivisor(resolution) {
+  const divisor = new Map([["full", 1], ["half", 2], ["quarter", 4]]).get(resolution);
+  if (!divisor) throw Error("--playback-resolution must be full, half or quarter.");
+  return divisor;
+}
+
+// Both fixture axes divide exactly at every setting. Check the submitted
+// picture independently of the setting stored by the app.
+export function pinViewer(journal, plan, threads, spec, picture, width, height, divisor) {
+  const pin = pinEngine(journal, plan, threads);
+  const routeProof = { ...pin.routeProof, width: picture.width, height: picture.height };
+  if (picture.width * divisor !== width || picture.height * divisor !== height)
+    return { kind: "unavailable", routeProof,
+      error: `expected ${width / divisor}x${height / divisor}, submitted ${picture.width}x${picture.height}` };
+  const error = enginePinError(plan, spec);
+  return error ? { kind: "unavailable", error, routeProof } : { ...pin, routeProof };
+}
+
 export function memoryTarget(raw) {
   if (raw === undefined) return null;
   const { min, max } = RESOURCE_MEMORY_RANGE;
