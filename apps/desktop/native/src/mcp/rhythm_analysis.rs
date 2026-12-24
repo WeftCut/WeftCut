@@ -32,7 +32,8 @@ pub(super) struct AnalyzeRhythmArgs {
     src_start_us: Option<i64>,
     /// Source end, exclusive. Default media end.
     src_end_us: Option<i64>,
-    /// Returned beats per bar, 2..32. Default: estimated.
+    /// Returned beats per bar, 2..32. Default: estimated, may pick two bars
+    /// (8 for 4/4); pass it if known.
     beats_per_bar: Option<u32>,
     /// 30..400 BPM: track the metrical level nearest it.
     tempo_hint_bpm: Option<f64>,

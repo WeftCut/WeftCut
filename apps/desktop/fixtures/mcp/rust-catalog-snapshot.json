@@ -43,7 +43,7 @@
       "inputSchema": {
         "properties": {
           "beats_per_bar": {
-            "description": "Returned beats per bar, 2..32. Default: estimated.",
+            "description": "Returned beats per bar, 2..32. Default: estimated, may pick two bars\n(8 for 4/4); pass it if known.",
             "minimum": 0,
             "type": "integer"
           },

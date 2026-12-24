@@ -858,8 +858,8 @@ One line per tool with a near neighbour: why both exist (convention 6).
   `beats_per_bar` where the tracker inserted or dropped a beat. `beats_per_bar` counts the returned beats; with
   `tempo_hint_bpm` it picks the level first. `meter.candidates` keeps the
   other groupings and their scores: a close one twice the size is often the
-  phrase, half the size the half bar. Method, parameters and known
-  failures: ADR 0203.
+  phrase, half the size the half bar; pass `beats_per_bar` when the metre
+  is known. Method, parameters and known failures: ADR 0203.
 - `detect_pauses` — pauses from the peaks of what plays: the baked effect
   sibling's when ready, else the media's (`peaks_source` `fx`/`raw`). A
   VideoClip resolves to its linked Audio member sharing its media
