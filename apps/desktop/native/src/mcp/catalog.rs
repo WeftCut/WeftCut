@@ -139,7 +139,9 @@ macro_rules! tool_table {
 
 tool_table! {
     #[cfg(feature = "jobs")]
-    "analyze_audio" => ("Analyze original source audio from cached waveform peaks; local, read-only, no model. Returns bounded peak/RMS waveform bins, onset candidates and signed energy changes (dB), all in source µs (`src_*`), plus resolution and event counts. Choose music edit/alignment points, including outside a clip's trim. These are amplitude measurements, not beats, bars or melody recognition. At most 60 s per call; max_points affects only the summary. Peaks are cache-limited, not true-peak or LUFS. To land `src_us` at timeline T on a layer: `src_in_us = src_us - (T - t_start_us) * rate` (`rate` from project://tracks, 1 when absent).", super::audio_analysis::AnalyzeAudioArgs, super::audio_analysis::analyze_audio, ToolAnnotations::READ),
+    "analyze_audio" => ("Analyze original source audio from cached waveform peaks; local, read-only, no model. Returns bounded peak/RMS waveform bins, onset candidates and signed energy changes (dB), all in source µs (`src_*`), plus resolution and event counts. Choose music edit/alignment points, including outside a clip's trim. These are amplitude measurements, not melody; for tempo, beats and bars use `analyze_rhythm`. At most 60 s per call; max_points affects only the summary. Peaks are cache-limited, not true-peak or LUFS. To land `src_us` at timeline T on a layer: `src_in_us = src_us - (T - t_start_us) * rate` (`rate` from project://tracks, 1 when absent).", super::audio_analysis::AnalyzeAudioArgs, super::audio_analysis::analyze_audio, ToolAnnotations::READ),
+    #[cfg(feature = "jobs")]
+    "analyze_rhythm" => ("Tempo, beat grid, bar lines and seamless-join candidates of a media item's original audio, for cutting music on bar lines; local DSP, read-only, no model. Whole item by default, at most 20 min per call. Returns `{ rhythm: steady|drifting|free|silent, confidence, notes, tempo: { bpm, period_us, levels }, src_beats_us, meter: { beats_per_bar, downbeat_confidence, candidates }, bars: [{ index, src_us, confidence, rms_dbfs }], joins: [{ from_bar, to_bar, src_out_us, src_in_us, similarity }] }`, source µs. A join cuts from `src_out_us` to `src_in_us`; it ranks harmonic continuity, not taste. Not melody, key or sections. Audition every cut; when free, drifting or low confidence, ask the user.", super::rhythm_analysis::AnalyzeRhythmArgs, super::rhythm_analysis::analyze_rhythm, ToolAnnotations::READ),
     // begin_agent_session routes to the TS actor ('ts' MCP tool) and is supplied
     // by the TS def; mergeMcpCatalog filters it out of the Rust side.
     #[cfg(feature = "jobs")]
@@ -225,6 +227,7 @@ mod tests {
         let cat = catalog();
         for name in [
             "analyze_audio",
+            "analyze_rhythm",
             "detect_pauses",
             "transcribe_clip",
             "describe_clip",

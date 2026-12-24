@@ -749,6 +749,9 @@ One line per tool with a near neighbour: why both exist (convention 6).
 - `detect_pauses` vs `remove_pauses`: the same detection, read-only vs cut.
 - `detect_pauses` vs `analyze_audio`: pauses in what plays (effect bake, link
   member) vs onsets and energy of a media item's source audio.
+- `analyze_audio` vs `analyze_rhythm`: onsets and energy of ≤ 60 s from the
+  waveform cache vs tempo, beats, bars and joins of up to 20 min from the
+  conform.
 - `rename_layer` / `set_layer_flags` vs `update_layer_params`: a layer's
   envelope (label, enabled, locked) vs its kind's params.
 - `set_layer_flags` vs `set_track_flags`: the named layers vs a whole track,
@@ -831,6 +834,32 @@ One line per tool with a near neighbour: why both exist (convention 6).
   onsets (`src_us`) and energy changes from the finest waveform cache, ≤ 60 s
   windows. Envelope estimates, not
   beats or LUFS. To show candidates, tack them; analysis never edits.
+- `analyze_rhythm { media_id, src_start_us?, src_end_us?, beats_per_bar?,
+  tempo_hint_bpm?, max_joins? }` — the same source audio, read from the
+  48 kHz conform (refused `DerivativeNotReady` with `derivative: "conform"`
+  until it exists), the whole item by default and at most 20 min per call.
+  Answers, in source µs: `tempo` (`bpm`, `period_us`, pulse `clarity`, the
+  share of 8 s windows that keep the tempo as `stability`, and metrical
+  `levels` with `per_beat` pulses per tracked beat, so a sixteenth-note
+  figuration shows as `per_beat: 4`); `src_beats_us`, one tracked level;
+  `meter` (`beats_per_bar`, `downbeat_confidence` and the scored
+  `candidates`); `bars` (`index` from 1 at the first downbeat, `src_us`,
+  `confidence`, `rms_dbfs`) and `src_bars_end_us`; `joins` ranked best
+  first, each cutting from `src_out_us` (the end of `from_bar`) to
+  `src_in_us` (the start of `to_bar`), with `jump_bars` (negative repeats),
+  `similarity`, `level_diff_db` and `score`; `join_count` before the
+  `max_joins` cut. `rhythm` is `steady`, `drifting` (rubato or a tempo
+  change: the grid follows, check by ear), `free` (no reliable pulse: the
+  beats are guesses, no bars or joins are given; ask the user or cut on
+  onsets) or `silent`; `notes` says the same in words. `beat_agreement` is
+  the F-measure (±70 ms) between beats tracked on two independent onset
+  features. A bar's `confidence` is local: how far its bar line stands out
+  from the beats inside it. A bar may hold one beat more or fewer than
+  `beats_per_bar` where the tracker inserted or dropped a beat. `beats_per_bar` counts the returned beats; with
+  `tempo_hint_bpm` it picks the level first. `meter.candidates` keeps the
+  other groupings and their scores: a close one twice the size is often the
+  phrase, half the size the half bar; pass `beats_per_bar` when the metre
+  is known. Method, parameters and known failures: ADR 0203.
 - `detect_pauses` — pauses from the peaks of what plays: the baked effect
   sibling's when ready, else the media's (`peaks_source` `fx`/`raw`). A
   VideoClip resolves to its linked Audio member sharing its media
@@ -1604,7 +1633,7 @@ sentence is a standing cost.
   doc), or the moment-of-failure explanation (the error message).
 - **Gates**: `mcp.description-budget.test.ts` caps descriptions at 700 chars
   (≤ 17 allowlisted complex tools at 1100), nested property descriptions at
-  260, and the compact tools array at 158,000 UTF-8 bytes; it also refuses
+  260, and the compact tools array at 160,300 UTF-8 bytes; it also refuses
   `$schema`, `title`, `format` and `default: null` in schemas.
   `mcp.schema-semantics` pins enums and variants to the parsers and refuses
   a root-level branch or an arm that drops a sibling field.

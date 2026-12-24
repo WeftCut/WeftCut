@@ -132,6 +132,9 @@ Which tool for a job — the descriptions carry the rest:
 - Placing clips, titles, music, stills: one `add_layers` call for the batch.
 - Music alignment: `analyze_audio` onsets, then slip the clip. Onsets are not
   beats: audition.
+- Cutting music to length: `analyze_rhythm` for bars and ranked joins; cut
+  where a join says, audition each join, and ask the user when the rhythm is
+  not steady.
 - A title, a lower third, a credit: a text layer with its `graphic_role`.
 
 ## Where the user is looking
