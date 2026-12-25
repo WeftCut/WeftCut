@@ -16,6 +16,7 @@ import { toolRecord } from '../state/mcp-results.js'
 import { isWorkspaceFailure, type WorkspaceError } from '../../shared/workspaceErrors.js'
 import { PACK_EXTENSION, PROJECT_FILE } from '../../shared/projectFile.js'
 import { toolErrorResult } from './toolResult.js'
+import { installFolderRefusal } from '../installFolder.js'
 
 export const PROJECT_TOOLS: ReadonlySet<string> = new Set(['open_project', 'create_project'])
 
@@ -74,6 +75,7 @@ const WORKSPACE_REFUSAL_CODE: Record<WorkspaceError['error'], McpErrorCode> = {
   ProjectFolderMissing: 'invalid_params',
   NotProjectFolder: 'invalid_params',
   ProjectFolderExists: 'invalid_params',
+  ProjectInInstallFolder: 'invalid_params',
   ProjectNameRequired: 'invalid_params',
   InvalidCanvasPreset: 'invalid_params',
   ProjectSchemaUnreadable: 'invalid_request',
@@ -96,6 +98,7 @@ export function workspaceProblem(err: WorkspaceError, dir: string): string {
     case 'ProjectFileUnreadable': return `${dir}'s project file could not be read: ${err.detail}`
     case 'ProjectInvalid': return `${dir}'s project file loaded but failed validation: ${err.detail}`
     case 'ProjectFolderExists': return `${dir} already exists and is never overwritten. Pick another name, or open_project it if it is a WeftCut project.`
+    case 'ProjectInInstallFolder': return installFolderRefusal(dir, err.install_folder)
     case 'ProjectNameRequired': return 'name is required.'
     case 'InvalidCanvasPreset': return 'width, height, fps num and fps den must each be a whole number above zero (29.97 fps is 30000/1001).'
   }

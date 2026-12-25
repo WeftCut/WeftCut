@@ -26,6 +26,7 @@ import { mediaAtFolder } from './projectFile'
 import { copyLateFiles, copyProjectContent, ensureGitignore, placeFilePlans, sameFolder, type MissingFile, type ProjectContentFs } from './projectContent'
 import type { PathPlatform } from './projectPathNative'
 import { posix, win32 } from 'node:path'
+import { insideInstallFolder } from '../installFolder'
 
 /** The Rust-native workspace bookkeeping, exposed over napi (Backend methods
  *  commit_workspace / push_recent / set_last_new_project_parent). */
@@ -106,6 +107,9 @@ export interface OrchestratorDeps {
   /** Whose path rules an open places the media in its folder by. The
    *  host's by default. */
   platform?: PathPlatform
+  /** `installFolder()`: New project and Save As refuse a folder inside it.
+   *  The pickers refuse it first; this also covers MCP's `create_project`. */
+  installFolder?: string | null
   actor: Pick<ActorHandle, 'replaceState' | 'snapshot' | 'dispatch'>
   napi: WorkspaceNapi
   fs: OrchestratorFs
@@ -370,6 +374,7 @@ export async function saveProjectAs(deps: OrchestratorDeps, dir: string, from?: 
   // user's files, and a save into it would mix this project's files into it.
   // The open folder itself is refused by it too: Save writes there.
   if (fs.exists(dir)) throw new WorkspaceFailure({ error: 'ProjectFolderExists' })
+  refuseInstallFolder(deps, dir)
   const snap = actor.snapshot()
   fs.mkdirp(dir)                                              // save_to_dir's create_dir_all
   const moves = !!from && !(deps.contentFs && await sameFolder(deps.contentFs, from, dir, deps.platform ?? process.platform))
@@ -395,6 +400,12 @@ export async function saveProjectAs(deps: OrchestratorDeps, dir: string, from?: 
   }
   await napi.pushRecent(dir, snap.metadata.name)
   deps.enqueueDerivatives?.(actor.snapshot())
+}
+
+function refuseInstallFolder(deps: OrchestratorDeps, dir: string): void {
+  if (deps.installFolder && insideInstallFolder(deps.installFolder, dir)) {
+    throw new WorkspaceFailure({ error: 'ProjectInInstallFolder', install_folder: deps.installFolder })
+  }
 }
 
 export interface NewWorkspaceArgs {
@@ -450,6 +461,7 @@ export async function newWorkspace(deps: OrchestratorDeps, args: NewWorkspaceArg
   // user's files. The path is not on the wire — the dialog composed it and is
   // already previewing it under the name field.
   if (fs.exists(target)) throw new WorkspaceFailure({ error: 'ProjectFolderExists' })
+  refuseInstallFolder(deps, target)
 
   const project = blankProject(idGen, trimmed)
   const root = rootComposition(project)

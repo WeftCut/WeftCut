@@ -459,6 +459,7 @@ const zhCN: Resources = {
     cancel: "取消",
     folder_exists: "该位置已存在同名文件夹。请换一个名称，或换一个位置。",
     invalid_preset: "所选画幅或帧率无效，请另选一个。",
+    in_install_folder: "该位置在 WeftCut 的安装目录（{{folder}}）内，每次更新和卸载都会删除其中的所有内容。请选择安装目录以外的位置。",
     create_failed: "无法新建项目：{{detail}}",
     collects_hint: "用到的媒体、Motif 和字体都会复制进这个文件夹，带到哪台电脑都能打开。",
   },

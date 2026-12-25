@@ -560,6 +560,7 @@ export function NewProjectForm({
       title: t("new_project.pick_parent_title"),
       directory: true,
       multiple: false,
+      projectLocation: true,
       ...(parentFolder ? { defaultPath: parentFolder } : {}),
     });
     if (typeof picked === "string") {

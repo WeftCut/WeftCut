@@ -50,6 +50,9 @@ export type WorkspaceError =
   /** Something already occupies the create target. Never overwritten: the
    *  occupant may be an unrelated folder full of the user's files. */
   | { error: 'ProjectFolderExists' }
+  /** The target sits inside the app's install folder, which every update and
+   *  uninstall deletes whole (main/installFolder.ts). Shared with Save As. */
+  | { error: 'ProjectInInstallFolder'; install_folder: string }
   | { error: 'ProjectNameRequired' }
   | { error: 'InvalidCanvasPreset' }
 
@@ -66,6 +69,7 @@ export const WORKSPACE_ERROR_CODES: Readonly<Record<WorkspaceError['error'], tru
   ProjectFileUnreadable: true,
   ProjectInvalid: true,
   ProjectFolderExists: true,
+  ProjectInInstallFolder: true,
   ProjectNameRequired: true,
   InvalidCanvasPreset: true,
 }

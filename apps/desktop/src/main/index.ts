@@ -93,6 +93,8 @@ import { watchProjectFonts } from './fonts/watcher.js'
 import { setMotifFontSource } from './motif/fontProps.js'
 import { collectMetrics } from './metrics.js'
 import { isAllowed } from './fsGuard.js'
+import { pickOutsideInstallFolder, pickOutsideInstallFolderSync } from './installFolder.js'
+import { appInstallFolder, refuseInstallFolder } from './installFolderDialog.js'
 import { applyDerivativesEvent, applyWorkspacePathsEvent } from './state/jobs-writeback.js'
 import { createImportCopies } from './state/importCopies.js'
 import { ComputeCancelledError, ComputeJobs } from './compute/jobs.js'
@@ -769,11 +771,13 @@ void app.whenReady().then(async () => {
     },
     pickDirectory: () => {
       const zh = app.getLocale().toLowerCase().startsWith('zh')
-      const picked = dialog.showOpenDialogSync({
-        title: zh ? '选择数据文件夹' : 'Choose a data folder',
-        properties: ['openDirectory', 'createDirectory'],
-      })
-      return picked && picked.length > 0 ? picked[0] : null
+      return pickOutsideInstallFolderSync(appInstallFolder, () => {
+        const picked = dialog.showOpenDialogSync({
+          title: zh ? '选择数据文件夹' : 'Choose a data folder',
+          properties: ['openDirectory', 'createDirectory'],
+        })
+        return picked && picked.length > 0 ? picked[0] : null
+      }, () => refuseInstallFolder(null))
     },
     exit: () => app.exit(0),
   })
@@ -1212,6 +1216,7 @@ void app.whenReady().then(async () => {
     fs: atomicFs,
     path: path.join(app.getPath('userData'), 'recents.json'),
     dir: app.getPath('userData'),
+    installFolder: appInstallFolder,
   })
   // Machine capability cache (ADR 0030; docs/preview.md §Decode engine) —
   // persists <userData>/decode_capability.json. Keyed by (lane, format class),
@@ -1284,6 +1289,7 @@ void app.whenReady().then(async () => {
   let inspection: ReturnType<typeof videoInspection> | undefined
   tsHost = createTsActorHost({
     exportJobs,
+    installFolder: appInstallFolder,
     trash: (target) => shell.trashItem(target),
     readEditorPlayhead: () => playheadReader.read(),
     editorUi: { read: () => editorUi.read(), walkthrough: (client, steps) => editorUi.walkthrough(client, steps) },
@@ -2516,18 +2522,26 @@ void app.whenReady().then(async () => {
       directory?: boolean
       filters?: { name: string; extensions: string[] }[]
       defaultPath?: string
+      projectLocation?: boolean
     }
     const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> = o.directory
       ? ['openDirectory']
       : ['openFile']
     if (o.multiple) properties.push('multiSelections')
-    const res = await dialog.showOpenDialog(mainWindow!, {
+    const show = () => dialog.showOpenDialog(mainWindow!, {
       title: o.title,
       defaultPath: o.defaultPath,
       // Filters are meaningless for a directory picker.
       filters: o.directory ? undefined : o.filters,
       properties,
     })
+    if (o.projectLocation && !o.multiple) {
+      return pickOutsideInstallFolder(appInstallFolder, async () => {
+        const res = await show()
+        return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0]
+      }, async () => refuseInstallFolder(mainWindow))
+    }
+    const res = await show()
     if (res.canceled || res.filePaths.length === 0) return null
     return o.multiple ? res.filePaths : res.filePaths[0]
   })
@@ -2536,13 +2550,17 @@ void app.whenReady().then(async () => {
       title?: string
       defaultPath?: string
       filters?: { name: string; extensions: string[] }[]
+      projectLocation?: boolean
     }
-    const res = await dialog.showSaveDialog(mainWindow!, {
-      title: o.title,
-      defaultPath: o.defaultPath,
-      filters: o.filters,
-    })
-    return res.canceled || !res.filePath ? null : res.filePath
+    const pick = async () => {
+      const res = await dialog.showSaveDialog(mainWindow!, {
+        title: o.title,
+        defaultPath: o.defaultPath,
+        filters: o.filters,
+      })
+      return res.canceled || !res.filePath ? null : res.filePath
+    }
+    return o.projectLocation ? pickOutsideInstallFolder(appInstallFolder, pick, async () => refuseInstallFolder(mainWindow)) : pick()
   })
 
   // dataRoot:* — user-managed data location. The migration COPY runs
@@ -2584,14 +2602,17 @@ void app.whenReady().then(async () => {
   // On failure: roll back the new root and return the error (data_root unchanged).
   ipcMain.handle('dataRoot:pickAndMigrate', async (): Promise<DataRootMigrateResult> => {
     const zh = app.getLocale().toLowerCase().startsWith('zh')
-    const picked = dialog.showOpenDialogSync(mainWindow!, {
-      title: zh ? '选择新的数据文件夹' : 'Choose a new data folder',
-      properties: ['openDirectory', 'createDirectory'],
-    })
-    if (!picked || picked.length === 0) return { ok: false, cancelled: true }
+    const picked = pickOutsideInstallFolderSync(appInstallFolder, () => {
+      const chosen = dialog.showOpenDialogSync(mainWindow!, {
+        title: zh ? '选择新的数据文件夹' : 'Choose a new data folder',
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      return chosen && chosen.length > 0 ? chosen[0] : null
+    }, () => refuseInstallFolder(mainWindow))
+    if (picked === null) return { ok: false, cancelled: true }
 
     const oldRoot = dataRoot.dataRoot
-    const newRoot = path.resolve(picked[0])
+    const newRoot = path.resolve(picked)
     const emit = (p: DataRootProgress): void => { emitToRenderer('dataRoot:progress', p) }
 
     try {

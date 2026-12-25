@@ -21,5 +21,5 @@ export async function saveAsDialogOptions({ t, name, openDir, join }: SaveAsDial
   const title = t("dialogs.save_title");
   const folder = name ? portableFileName(t("dialogs.save_as_default_name", { name }), () => false) : null;
   const parts = [...(openDir ? [openDir, ".."] : []), ...(folder ? [folder] : [])];
-  return parts.length > 0 ? { title, defaultPath: await join(...parts) } : { title };
+  return parts.length > 0 ? { title, defaultPath: await join(...parts), projectLocation: true } : { title, projectLocation: true };
 }

@@ -1,6 +1,7 @@
 // Unit tests for the TS recents store — load/save, dedup, cap and order edge
 // cases. All tests use an in-memory filesystem (no real disk I/O).
 
+import path from 'node:path'
 import { describe, it, expect, afterEach } from 'vitest'
 import { createRecentsStore } from './recents'
 import type { RecentsFs } from './recents'
@@ -121,6 +122,24 @@ describe('recents store — last_new_project_parent round-trips', () => {
     // Overwrite — UI re-records on every new project.
     store.setLastNewProjectParent('/other/area')
     expect(store.lastNewProjectParent()).toBe('/other/area')
+  })
+})
+
+describe('recents store — the install folder is never offered as a parent', () => {
+  const install = path.resolve('/apps/WeftCut')
+  const store = (fs: RecentsFs) => createRecentsStore({ fs, path: '/cfg/recents.json', dir: '/cfg', installFolder: install })
+
+  it('answers no parent for one recorded inside the install folder', () => {
+    const fs = makeFs()
+    store(fs).setLastNewProjectParent(path.join(install, 'Saves'))
+    expect(store(fs).lastNewProjectParent()).toBeNull()
+  })
+
+  it('still answers a parent beside the install folder', () => {
+    const fs = makeFs()
+    const beside = path.resolve('/apps/WeftCut Saves')
+    store(fs).setLastNewProjectParent(beside)
+    expect(store(fs).lastNewProjectParent()).toBe(beside)
   })
 })
 

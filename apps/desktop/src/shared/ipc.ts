@@ -19,12 +19,17 @@ export type DialogOpenOpts = {
   directory?: boolean
   filters?: { name: string; extensions: string[] }[]
   defaultPath?: string
+  /** The pick is where a project folder goes: main refuses one inside the
+   *  install folder and asks again (main/installFolder.ts). */
+  projectLocation?: boolean
 }
 
 export type DialogSaveOpts = {
   title?: string
   defaultPath?: string
   filters?: { name: string; extensions: string[] }[]
+  /** As DialogOpenOpts.projectLocation. */
+  projectLocation?: boolean
 }
 
 export type DirEntry = { name: string; isDirectory: boolean; isFile: boolean; isSymlink: boolean }
