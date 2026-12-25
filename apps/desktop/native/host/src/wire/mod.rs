@@ -80,7 +80,7 @@ macro_rules! endpoint {
 
 macro_rules! kinds {
     ($($number:literal $from:ident $kind:ident $doc:literal $fields:tt;)*) => {
-        /// Protocol 7.0 message table. Numbers 2 and 102 are unassigned.
+        /// Protocol 9.0 message table. Numbers 2 and 102 are unassigned.
         /// Either permits Main (application) or Worker. PictureAnswer and Picture can carry bytes.
         /// Header members are required, including nullable (?) members. U and I
         /// denote unsigned and signed 64-bit decimal strings. S means Scope.
@@ -230,7 +230,7 @@ impl Serial {
 
 /// Choose the first main preference supported by the worker. Main's
 /// features are mandatory, the worker lists all supported names. For
-/// unextended 7.0 both lists are empty. Version and limits use minima.
+/// unextended 9.0 both lists are empty. Version and limits use minima.
 pub fn negotiate(main: &Hello, worker: &Hello) -> Result<HelloAck, Violation> {
     if main.major != worker.major || main.major != Version::CURRENT.major {
         return Err(Violation::Version);

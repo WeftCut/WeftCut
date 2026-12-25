@@ -44,7 +44,7 @@ impl Store {
                 directory: self.0.to_str().unwrap().into(),
                 width: 8,
                 height: 8,
-                frames: 1000,
+                frames: 1,
                 grid: Rate { num: 10, den: 1 },
                 start_us: Offset {
                     num: I(0),
@@ -86,6 +86,10 @@ fn sequence_reads_the_requested_scale_and_places_it_over_the_logical_rectangle()
     for div in [1u16, 2, 4] {
         let mut s = store.stage();
         let seq = s.sequences[0].sequence.as_mut().unwrap();
+        seq.frames = 1000;
+        s.project["compositions"]["timeline"]["tracks"][0]["layers"][0]["t_end_us"] =
+            json!(200_000);
+        store.write(1, [0; 4]);
         seq.grid = Rate { num: 20, den: 1 };
         seq.rate = Speed {
             num: U(4),
@@ -127,9 +131,18 @@ fn sequence_absence_names_the_exact_layer_and_frame_on_seek_and_play() {
             let store = Store::new();
             store.write(0, [255, 0, 0, 255]);
             let bad = store.frame(1);
+            store.write(1, [1; 4]);
+            let mut s = store.stage();
+            s.render_divisor = 4.try_into().unwrap();
+            s.sequences[0].sequence.as_mut().unwrap().frames = 2;
+            let (mut app, rx) = real(Mode::Viewer);
+            let scope = app.ready(s);
             match case {
-                "missing" => {}
-                "unreadable" => fs::create_dir(bad).unwrap(),
+                "missing" => fs::remove_file(bad).unwrap(),
+                "unreadable" => {
+                    fs::remove_file(&bad).unwrap();
+                    fs::create_dir(bad).unwrap();
+                }
                 "truncated" => fs::write(bad, b"WCMFRM03").unwrap(),
                 "size" => fs::write(bad, encode((7, 8), &[0; 7 * 8 * 4]).unwrap()).unwrap(),
                 _ => {
@@ -138,11 +151,7 @@ fn sequence_absence_names_the_exact_layer_and_frame_on_seek_and_play() {
                     fs::write(bad, file).unwrap();
                 }
             }
-            let mut s = store.stage();
-            s.render_divisor = 4.try_into().unwrap();
-            s.sequences[0].sequence.as_mut().unwrap().frames = 2;
-            let (mut app, rx) = real(Mode::Viewer);
-            let scope = app.ready(s);
+
             app.send(observe(scope, 1));
             assert_eq!(pixels(&mut app, scope), [255, 0, 0, 255].repeat(4));
             app.send(Observe {
@@ -153,11 +162,16 @@ fn sequence_absence_names_the_exact_layer_and_frame_on_seek_and_play() {
             if playing {
                 assert_eq!(pixels(&mut app, scope), [255, 0, 0, 255].repeat(4));
             }
-            let expected = Reason::Refused(Refusal::Picture(PictureFailure {
-                key: U(73),
-                reason: "absent layer layer0 frame 1".into(),
-            }));
+            let expected = Reason::Refused(absent(&[(1, 2)]));
             assert_eq!(app.ended(1).reason, expected, "{case}, playing {playing}");
+            if case == "missing" {
+                app.send(revision_with_frames(&store, 2, 2));
+                let Message::Refused(r) = app.next(Kind::Refused).message else {
+                    panic!()
+                };
+                assert_eq!(r.scope.session, U(0));
+                assert_eq!(r.reason, expected);
+            }
             done(app, rx);
         }
     }
@@ -166,11 +180,11 @@ fn sequence_absence_names_the_exact_layer_and_frame_on_seek_and_play() {
 #[test]
 fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting() {
     let store = Store::new();
-    let mut s = store.stage();
+    let mut s = revision_with_frames(&store, 1, 20);
     s.policy.picture_lead = 6;
     s.policy.picture_behind = 2;
-    for i in 990..=999 {
-        store.write(i, [0, (i - 900) as u8, 0, 255]);
+    for i in 0..=19 {
+        store.write(i, [0, i as u8, 0, 255]);
     }
     let mut config = launch(Mode::Viewer);
     config.store_bytes = 8 * 8 * 4;
@@ -190,17 +204,17 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
     app.send(observe(scope, 1));
     gate.wait();
     app.send(Observe {
-        audible_us: I(99_000_000),
+        audible_us: I(1_000_000),
         ..observe(scope, 2)
     });
-    while events.recv_timeout(WATCH).unwrap() != Point::Queued(996) {}
+    while events.recv_timeout(WATCH).unwrap() != Point::Queued(16) {}
     gate.open();
-    assert_eq!(pixels(&mut app, scope), [0, 90, 0, 255].repeat(64));
+    assert_eq!(pixels(&mut app, scope), [0, 10, 0, 255].repeat(64));
     app.send(Observe {
-        audible_us: I(99_100_000),
+        audible_us: I(1_100_000),
         ..observe(scope, 3)
     });
-    assert_eq!(pixels(&mut app, scope), [0, 91, 0, 255].repeat(64));
+    assert_eq!(pixels(&mut app, scope), [0, 11, 0, 255].repeat(64));
     let mut reads = vec![];
     let mut sizes = vec![];
     while sizes.len() < 8 {
@@ -210,7 +224,7 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
             _ => {}
         }
     }
-    assert_eq!(reads, (990..=997).collect::<Vec<_>>());
+    assert_eq!(reads, (10..=17).collect::<Vec<_>>());
     assert_eq!(sizes, [limit; 8]);
     supplied::park(&mut app, scope);
     done(app, rx);
@@ -221,7 +235,7 @@ fn sequence_and_title_share_the_cache_budget_but_never_a_texture() {
     let store = Store::new();
     store.write(0, [255, 0, 0, 255]);
     store.write(1, [0, 0, 255, 255]);
-    let mut s = store.stage();
+    let mut s = revision_with_frames(&store, 1, 2);
     let mut title = title(1, 0);
     let mut layer = title.project["compositions"]["timeline"]["tracks"][0]["layers"][0].take();
     layer["id"] = json!("cue");
@@ -323,6 +337,9 @@ fn sequence_limits_fail_before_a_plan_with_the_layer_identified() {
     }
     let mut valid = store.stage();
     valid.command = U(25);
+    valid.project["compositions"]["timeline"]["tracks"][0]["layers"][0]["t_end_us"] =
+        json!(100_000);
+    fs::write(store.frame(0), []).unwrap();
     let seq = valid.sequences[0].sequence.as_mut().unwrap();
     seq.width = max;
     seq.height = max;
@@ -434,9 +451,11 @@ fn sequence_replacement_preserves_resident_textures_and_drops_a_changed_key_or_s
     let b = Store::new();
     a.write(0, [10, 20, 30, 255]);
     a.write(1, [20, 30, 40, 255]);
+    b.write(0, [0; 4]);
     b.write(1, [80, 90, 100, 255]);
     let (mut app, rx, reads) = reader(0);
     let mut first = revision(&a, 1, 71, 1);
+    first.sequences[0].sequence.as_mut().unwrap().frames = 2;
     first.policy.picture_behind = 1;
     let live = app.ready(first);
     for epoch in 1..=2 {
@@ -453,6 +472,7 @@ fn sequence_replacement_preserves_resident_textures_and_drops_a_changed_key_or_s
         (4, &b, 72, 2, [80, 90, 100, 255]),
     ] {
         let mut s = revision(store, command, key, div);
+        s.sequences[0].sequence.as_mut().unwrap().frames = 2;
         s.policy.picture_behind = 1;
         app.send(s);
         let old = app.ended(command - 1);
@@ -562,10 +582,10 @@ fn sequence_key_sharing_requires_the_same_directory_and_logical_extent() {
 #[test]
 fn sequence_backward_seek_reads_the_draw_before_still_useful_prefetches() {
     let store = Store::new();
-    for frame in 3..=12 {
+    for frame in 0..=12 {
         store.write(frame, [frame as u8, 20, 30, 255]);
     }
-    let mut s = store.stage();
+    let mut s = revision_with_frames(&store, 1, 13);
     s.policy.picture_lead = 6;
     s.policy.picture_behind = 2;
     let (gate, block) = Gate::at(Point::Reading(6));
@@ -641,17 +661,19 @@ fn sequence_withdrawal_leaves_unread_bytes_in_an_open_frame() {
     use std::io::{Read, Write};
 
     let store = Store::new();
+    store.write(0, [0; 4]);
+    store.write(1, [40, 50, 60, 255]);
     let path = store.frame(0);
+    let (queued, probe) = Gate::at(Point::Queued(1));
+    let (mut app, rx) = controlled(launch(Mode::Viewer), vec![probe]);
+    let live = app.ready(revision_with_frames(&store, 1, 2));
+    fs::remove_file(&path).unwrap();
     assert!(std::process::Command::new("mkfifo")
         .arg(&path)
         .status()
         .unwrap()
         .success());
     let encoded = encode((8, 8), &[10, 20, 30, 255].repeat(64)).unwrap();
-    store.write(1, [40, 50, 60, 255]);
-    let (queued, probe) = Gate::at(Point::Queued(1));
-    let (mut app, rx) = controlled(launch(Mode::Viewer), vec![probe]);
-    let live = app.ready(store.stage());
     app.send(observe(live, 1));
 
     // The writer opens only once the worker has opened the frame. Keep a
@@ -678,5 +700,234 @@ fn sequence_withdrawal_leaves_unread_bytes_in_an_open_frame() {
     assert!(!unread.is_empty());
     assert!(encoded.ends_with(&unread));
     supplied::park(&mut app, live);
+    done(app, rx);
+}
+
+fn absent(ranges: &[(u32, u32)]) -> Refusal {
+    Refusal::Absent(AbsentFrames {
+        key: U(73),
+        layer: "layer0".into(),
+        ranges: ranges
+            .iter()
+            .map(|&(start, end)| FrameRange { start, end })
+            .collect(),
+    })
+}
+
+fn revision_with_frames(store: &Store, command: u64, frames: u32) -> Stage {
+    let mut s = revision(store, command, 73, 1);
+    s.sequences[0].sequence.as_mut().unwrap().frames = frames;
+    s
+}
+
+#[test]
+fn sequence_stage_checks_only_drawn_frames_after_trims_rate_and_hold() {
+    for group in [false, true] {
+        let store = Store::new();
+        let (mut app, rx) = real(Mode::Viewer);
+        let mut s = revision_with_frames(&store, 1, 1000);
+        let seq = s.sequences[0].sequence.as_mut().unwrap();
+        seq.rate.num = U(2);
+        let comps = &mut s.project["compositions"];
+        if group {
+            comps["child"] = comps["timeline"].clone();
+            comps["child"]["id"] = json!("child");
+            let g = &mut comps["timeline"]["tracks"][0]["layers"][0];
+            g["id"] = json!("group");
+            g["params"]["kind"] = json!("CompositionRef");
+            g["params"]["composition"] = json!("child");
+            g["params"]["src_in_us"] = json!(300_000);
+            g["params"]["src_out_us"] = json!(600_000);
+        } else {
+            seq.start_us.num = I(600_000);
+        }
+        comps["timeline"]["tracks"][0]["layers"][0]["t_end_us"] = json!(300_000);
+        for frame in [6, 8, 10] {
+            store.write(frame, [frame as u8, 0, 0, 255]);
+        }
+        let live = app.ready(s);
+        app.send(Observe {
+            audible_us: I(200_000),
+            ..observe(live, 1)
+        });
+        assert_eq!(pixels(&mut app, live)[0], 10);
+        supplied::park(&mut app, live);
+        let mut held = revision_with_frames(&store, 2, 11);
+        held.sequences[0].sequence.as_mut().unwrap().start_us.num = I(1_000_000);
+        let live = app.ready(held);
+        app.send(Observe {
+            audible_us: I(90_000_000),
+            ..observe(live, 1)
+        });
+        assert_eq!(pixels(&mut app, live)[0], 10);
+        supplied::park(&mut app, live);
+        done(app, rx);
+    }
+}
+
+#[test]
+fn sequence_stage_refuses_a_missing_draw_on_the_second_key() {
+    let first = Store::new();
+    let second = Store::new();
+    first.write(0, [0; 4]);
+    second.write(0, [0; 4]);
+    let mut stage = first.stage();
+    let mut later = revision_with_frames(&second, 1, 2).sequences.remove(0);
+    later.layer_id = "later".into();
+    later.sequence.as_mut().unwrap().key = U(74);
+    stage.sequences.push(later);
+    let layers = stage.project["compositions"]["timeline"]["tracks"][0]["layers"]
+        .as_array_mut()
+        .unwrap();
+    let mut layer = layers[0].clone();
+    layers[0]["t_end_us"] = json!(100_000);
+    layer["id"] = json!("later");
+    layer["t_start_us"] = json!(100_000);
+    layers.push(layer);
+
+    let (mut app, rx) = real(Mode::Viewer);
+    app.send(stage);
+    let Message::Refused(r) = app.next(Kind::Refused).message else {
+        panic!()
+    };
+    assert_eq!(r.scope.session, U(0));
+    assert_eq!(
+        r.reason,
+        Reason::Refused(Refusal::Absent(AbsentFrames {
+            key: U(74),
+            layer: "later".into(),
+            ranges: vec![FrameRange { start: 1, end: 2 }],
+        }))
+    );
+    done(app, rx);
+}
+
+#[test]
+fn sequence_stage_reports_all_holes_preserves_the_scene_and_probes_only_new_frames() {
+    let store = Store::new();
+    let (tx, checked) = mpsc::channel();
+    let (mut app, rx) = controlled(
+        launch(Mode::Viewer),
+        vec![Arc::new(move |p| {
+            if let Point::Checking(frame) = p {
+                tx.send(frame).unwrap()
+            }
+        })],
+    );
+    store.write(0, [55, 0, 0, 255]);
+    store.write(2, [22, 0, 0, 255]);
+    fs::create_dir(store.frame(1)).unwrap();
+    let live = app.ready(store.stage());
+    assert_eq!(checked.try_iter().collect::<Vec<_>>(), [0]);
+    for (command, missing, probes, arriving) in [
+        (2, vec![(1, 2), (3, 4)], vec![1, 2, 3], 1),
+        (3, vec![(3, 4)], vec![1, 3], 3),
+    ] {
+        app.send(revision_with_frames(&store, command, 4));
+        let Message::Refused(r) = app.next(Kind::Refused).message else {
+            panic!()
+        };
+        assert_eq!(r.scope.session, U(0));
+        assert!(r.previous_scene_usable);
+        assert_eq!(r.reason, Reason::Refused(absent(&missing)));
+        assert_eq!(checked.try_iter().collect::<Vec<_>>(), probes);
+        app.send(observe(live, command));
+        assert_eq!(pixels(&mut app, live)[0], 55);
+        if arriving == 1 {
+            fs::remove_dir(store.frame(1)).unwrap();
+        }
+        store.write(arriving, [1; 4]);
+    }
+    supplied::park(&mut app, live);
+    let live = app.ready(revision_with_frames(&store, 4, 4));
+    assert_eq!(checked.try_iter().collect::<Vec<_>>(), [3]);
+    supplied::park(&mut app, live);
+    for frame in 0..4 {
+        fs::remove_file(store.frame(frame)).unwrap();
+    }
+    let mut edit = revision_with_frames(&store, 5, 4);
+    edit.project["compositions"]["timeline"]["duration_us"] = json!(101_000_000);
+    let live = app.ready(edit);
+    assert!(checked.try_recv().is_err());
+    supplied::park(&mut app, live);
+    done(app, rx);
+}
+
+#[test]
+fn sequence_lists_once_for_many_unknown_frames_then_probes_only_remaining_holes() {
+    let limit = worker::pictures::PROBE_LIMIT as u32;
+    let store = Store::new();
+    let (tx, checked) = mpsc::channel();
+    let (mut app, rx) = controlled(
+        launch(Mode::Viewer),
+        vec![Arc::new(move |p| {
+            if matches!(p, Point::Checking(_) | Point::Listing) {
+                tx.send(p).unwrap();
+            }
+        })],
+    );
+    let checks = || checked.try_iter().collect::<Vec<_>>();
+    let refused = |app: &mut App, command, n, missing: &[(u32, u32)]| {
+        app.send(revision_with_frames(&store, command, n));
+        let Message::Refused(r) = app.next(Kind::Refused).message else {
+            panic!()
+        };
+        assert_eq!(r.reason, Reason::Refused(absent(missing)));
+    };
+    fs::remove_dir(&store.0).unwrap();
+    app.send(revision_with_frames(&store, 1, limit + 1));
+    let Message::Refused(first) = app.next(Kind::Refused).message else {
+        panic!()
+    };
+    fs::create_dir(&store.0).unwrap();
+    assert_eq!(first.reason, Reason::Refused(absent(&[(0, limit + 1)])));
+    assert_eq!(checks(), [Point::Listing]);
+    store.write(0, [0; 4]);
+    store.write(4, [0; 4]);
+    fs::create_dir(store.frame(2)).unwrap();
+    fs::write(store.0.join("03.wfrm"), []).unwrap();
+    fs::write(store.0.join("5.wfrm.tmp"), []).unwrap();
+    store.write(limit + 1, [0; 4]);
+    refused(&mut app, 2, limit + 1, &[(1, 4), (5, limit + 1)]);
+    assert_eq!(checks(), [Point::Listing]);
+
+    fs::remove_dir(store.frame(2)).unwrap();
+    for i in 1..=limit {
+        store.write(i, [0; 4]);
+    }
+    fs::remove_file(store.frame(limit + 1)).unwrap();
+    refused(&mut app, 3, limit + 2, &[(limit + 1, limit + 2)]);
+    assert_eq!(
+        checks(),
+        (1..limit + 2)
+            .filter(|&i| i != 4)
+            .map(Point::Checking)
+            .collect::<Vec<_>>()
+    );
+    store.write(limit + 1, [0; 4]);
+    let live = app.ready(revision_with_frames(&store, 4, limit + 2));
+    assert_eq!(checks(), [Point::Checking(limit + 1)]);
+    supplied::park(&mut app, live);
+    let live = app.ready(revision_with_frames(&store, 5, limit + 2));
+    assert!(checks().is_empty());
+    supplied::park(&mut app, live);
+    done(app, rx);
+}
+
+#[test]
+fn sequence_presence_never_transfers_to_a_changed_binding_after_park() {
+    let store = Store::new();
+    let other = Store::new();
+    let (mut app, rx, reads) = reader(0);
+    store.write(0, [0; 4]);
+    let live = app.ready(store.stage());
+    supplied::park(&mut app, live);
+    assert!(reads.try_recv().is_err());
+    app.send(revision(&other, 2, 73, 1));
+    named_conflict(&mut app, &["layer0"]);
+    let mut resized = revision(&store, 3, 73, 1);
+    resized.sequences[0].sequence.as_mut().unwrap().width = 4;
+    app.send(resized);
+    named_conflict(&mut app, &["layer0"]);
     done(app, rx);
 }

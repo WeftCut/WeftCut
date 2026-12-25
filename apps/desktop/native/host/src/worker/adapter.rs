@@ -297,6 +297,10 @@ impl Desk {
                 }
             }
         }
+        self.check_sequences(&stage.snapshot, &dictionary.sources)
+            .map_err(|missing| {
+                Rejection::Refused(w::Reason::Refused(w::Refusal::Absent(missing)))
+            })?;
         let mut b = self.lock();
         let handle = match self.control.stage(stage) {
             Ok(handle) => handle,

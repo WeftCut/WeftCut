@@ -18,7 +18,7 @@ import { json } from './log'
 import { openSurfaces } from './iosurface'
 import { inspection, installation, preferredDelivery, viewer } from './policy'
 
-type Inputs = Pick<Desktop, 'files' | 'project' | 'watchResolution'> & { read?(): Promise<unknown> } & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
+type Inputs = Pick<Desktop, 'files' | 'project' | 'watchResolution' | 'motifStore'> & { read?(): Promise<unknown> } & Pick<Desktop['process'], 'guard' | 'release'> & Hardware & Device
 
 // resourcesWaitForChange needs a revision the prebuilt addon's snapshot
 // omits. Replace this sampler with the wait once the snapshot includes it.

@@ -788,6 +788,17 @@ fn diagnoses(rows: &mut Records, p: &Planned) {
             key: MAX,
             reason: "timeout".into(),
         }),
+        Refusal::Absent(AbsentFrames {
+            key: MAX,
+            layer: "dial".into(),
+            ranges: vec![
+                FrameRange { start: 0, end: 21 },
+                FrameRange {
+                    start: u32::MAX - 1,
+                    end: u32::MAX,
+                },
+            ],
+        }),
         Refusal::PictureExtent(MAX),
         Refusal::Other("unsupported".into()),
     ] {

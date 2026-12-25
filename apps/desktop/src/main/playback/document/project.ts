@@ -1,3 +1,6 @@
+import type { MotifInput } from '../../../shared/nativeViewer'
+import { motifEntry } from '../../../shared/motifs/projectMotifs'
+import { layerParamsView, type MotifView } from '../../state/summary'
 import { previewSource, proxyPreference } from '../../../shared/decode-route'
 import type { Composition, LayerParams, MediaItem, MediaMetadata, Project, ProjectSettings } from '../../state/model'
 import { isAnimatedImage, mediaExtent } from '../../state/mutations/media'
@@ -36,7 +39,7 @@ function visualParams({ graphic_role: _role, preserve_pitch: _pitch, ...visual }
   return visual
 }
 
-function picture(c: Composition, pending: Set<string>, media: Set<string>) {
+function picture(c: Composition, pending: Set<string>, media: Set<string>, p: Project, motifs: MotifInput[]) {
   const visible = new Set<string>()
   const tracks = []
   for (const track of c.tracks) {
@@ -47,6 +50,12 @@ function picture(c: Composition, pending: Set<string>, media: Set<string>) {
       visible.add(id)
       if (params.kind === 'CompositionRef') pending.add(params.composition)
       if (params.kind === 'VideoClip' || params.kind === 'ImageOverlay') media.add(params.media)
+      if (params.kind === 'Motif') {
+        const { motif_id, props, src_in_us, media_keys, time_map, content_window, source_phase } =
+          layerParamsView(params, p.media_pool) as MotifView
+        motifs.push({ layerId: id, listed: !!motifEntry(p.motifs, motif_id), durationUs: t_end_us - t_start_us,
+          grid: p.compositions[p.root_id].fps, view: { motif_id, props, src_in_us, media_keys, time_map, content_window, source_phase } })
+      }
       layers.push({ id, enabled, t_start_us, t_end_us, params: visualParams(params), effects })
     }
     if (layers.length) tracks.push({ enabled: track.enabled, layers })
@@ -60,17 +69,18 @@ function picture(c: Composition, pending: Set<string>, media: Set<string>) {
 export function projectPicture(p: Project, renderDivisor: number) {
   const pending = new Set([p.root_id])
   const media = new Set<string>()
+  const motifs: MotifInput[] = []
   const compositions: Record<string, ReturnType<typeof picture>> = {}
   for (const id of pending) {
     const c = p.compositions[id]
-    if (c) compositions[id] = picture(c, pending, media)
+    if (c) compositions[id] = picture(c, pending, media, p, motifs)
   }
   const sources: Record<string, ReturnType<typeof source>> = {}
   for (const id of media) {
     const item = p.media_pool[id]
     if (item) sources[id] = source(item, p.settings)
   }
-  return { renderDivisor, schema_version: p.schema_version, root_id: p.root_id, compositions, sources }
+  return { motifs, renderDivisor, schema_version: p.schema_version, root_id: p.root_id, compositions, sources }
 }
 
 export type Projection = ReturnType<typeof projectPicture>

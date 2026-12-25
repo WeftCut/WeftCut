@@ -142,8 +142,8 @@ Cubic ease-out runs from each edge towards the interior. Nonpositive spans
 do nothing. During overlap the opacity factors multiply and offsets add.
 
 `Snapshot::pictures` lists distinct keys in ascending order after
-projection through the Group clocks and ancestor trims. `PicturePlan::draws(frame)`
-lists half-open root frame ranges for that content frame. Planning allows
+projection through the Group clocks and ancestor trims. `PicturePlan::drawn_frames()`
+yields the content index of each sampled run. `PicturePlan::draws(frame)` lists half-open root frame ranges for that content frame. Planning allows
 up to `MAX_PICTURE_RUNS` (1,048,576) runs across placements before merging.
 Repeated samples of one frame occupy a single run. A nonempty projected interval can have no grid sample.
 Its key stays in the list with no draw for that placement. Transition

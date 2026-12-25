@@ -1,7 +1,9 @@
 import { CanvasTextGenerator, CanvasTextMetrics } from 'pixi.js'
 import type { FontIndex } from '../../../shared/fonts/types'
 import type { RasterText } from '../../../shared/rasterText'
-import type { TextAnswer, TextCommand, TextDescription } from '../../../shared/nativeViewer'
+import type { PictureAnswer, PictureCommand, TextDescription } from '../../../shared/nativeViewer'
+import { subscribeMotifCatalog } from '../motifs/catalog'
+import { describeMotif } from './motif'
 import { getFontIndex, subscribeFontIndex } from '../fonts/fontIndexStore'
 import { hasFaces, hasFailedFace, observeRegistrations } from '../fonts/loadFontsIntoFaceSet'
 import { bundledFaces } from '../fonts/registry'
@@ -50,9 +52,9 @@ export function rasterText({ text, style, picture }: Layout) {
   }
 }
 
-export function serveText(send: (answer: TextAnswer) => void) {
+export function servePictures(send: (answer: PictureAnswer) => void) {
   const layouts = new Map<string, Layout>()
-  type Request = Extract<TextCommand, { kind: 'describe' }>
+  type Request = Extract<PictureCommand, { kind: 'describe' }>
   let pending: Request | undefined
   const registered = (text: RasterText, fonts: FontIndex) =>
     hasFaces(document.fonts, resolvedFaces(text, fonts))
@@ -95,12 +97,27 @@ export function serveText(send: (answer: TextAnswer) => void) {
     if (ids.length) send({ kind: 'fonts', ids })
     if (pending) void describe(pending)
   }
+  let motifs: { request: Extract<PictureCommand, { kind: 'motifs' }>, signature: string } | undefined
+  function refreshMotifs() {
+    if (!motifs) return
+    const { request, signature } = motifs
+    if (JSON.stringify(request.layers.map(describeMotif)) === signature) return
+    motifs = undefined
+    send({ kind: 'motifsChanged', id: request.id })
+  }
+  subscribeMotifCatalog(refreshMotifs)
+  subscribeFontIndex(refreshMotifs)
   subscribeFontIndex(refresh)
   observeRegistrations(document.fonts, refresh)
-  return (command: TextCommand) => {
-    if (command.kind === 'forget') {
+  return (command: PictureCommand) => {
+    if (command.kind === 'motifs') {
+      const decisions = command.layers.map(describeMotif)
+      motifs = { request: command, signature: JSON.stringify(decisions) }
+      send({ kind: 'sequences', id: command.id, decisions })
+    } else if (command.kind === 'forget') {
       for (const id of command.ids) {
         layouts.delete(id)
+        if (motifs?.request.id === id) motifs = undefined
         if (pending?.id === id) pending = undefined
       }
     } else if (command.kind === 'describe') {

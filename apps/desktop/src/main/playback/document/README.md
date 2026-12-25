@@ -66,8 +66,10 @@ The optional `holdPictures` callback pins the descriptions when Stage is
 sent. Its release follows that command through rejection, Ended or worker
 loss. A preparation PictureRefusal or page loss parks the worker. An engine
 picture refusal reports its key and reason and the first matching layer ID
-when known. Invalidate affected descriptions before
-calling `fontsChanged()`. This prepares the current revision again, keeping
+when known. For reachable Motifs, the viewer's `sequences` provider
+supplies bindings. Its `miss` handler reconciles a structured Stage or
+read refusal with the store and waits for the named ranges. Page invalidation
+and restored coverage call `picturesChanged()`. This prepares the current revision again, keeping
 the last submitted frame visible until the next opening delivers.
 
 ## Delivery

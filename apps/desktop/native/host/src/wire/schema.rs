@@ -167,6 +167,7 @@ vocabulary!(
     Still(StillFailure),
     MissingPictures(Vec<String>),
     Picture(PictureFailure),
+    Absent(AbsentFrames),
     PictureExtent(U),
     Adapter,
     Other(String)
@@ -378,6 +379,8 @@ object!(Counters,"Engine Counters fields. Published counts successful sink hando
     output_starved_us:U,publication_wait_total_us:U,overflow:bool
 },Default);
 
+object!(FrameRange,"Half-open range of content indices.",{start:u32,end:u32});
+object!(AbsentFrames,"Sorted, disjoint missing runs for one key.",{key:U,layer:String,ranges:Vec<FrameRange>});
 object!(PictureFailure,"Engine picture refusal with the original provider detail.",{key:U,reason:String});
 object!(LayerSequence, "Stored frames by layer ID. Null skips the layer.", {layer_id:String,sequence:Option<Sequence>});
 object!(Sequence, "Original frame size, count, grid and resolved layer clock.", {

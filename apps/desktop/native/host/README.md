@@ -87,7 +87,7 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 7.0 with the launched mode and limits, no features
+The worker offer is version 9.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
@@ -120,9 +120,25 @@ The directory contains immutable `<frame>.wfrm` files numbered from zero.
 A matching key, frame and divisor permit both texture and row reuse.
 The worker uses [the stored frame reader](../motif-frame/README.md) at
 divisors 2 and 4 and reads full size for every other render divisor.
-A missing, unreadable, corrupt or mismatched frame ends the attempt with
-`refused.picture` and reason `absent layer <id> frame <index>`, including
-when a live prefetch fails. No sequence rows travel on the wire.
+The worker checks the exact [drawn runs](../video/README.md#supplied-pictures)
+before submitting a Stage. A host needs no inventory. Missing files refuse
+the Stage at session zero and leave the previous scene usable. The
+`refused.absent` value carries `key`, `layer` and `ranges` for the first
+incomplete key. Each range has an inclusive `start` and exclusive `end`
+in content frames. Ranges are sorted, disjoint and adjacent holes merge.
+The worker names the layer from the attempt's binding. Shared keys use
+the binding's combined layer label. The plan excludes hidden ends and indices
+skipped by a fast clock. Holds require the held index only once.
+
+Presence is remembered per key and frame across Stages and read divisors.
+The [presence check](src/worker/pictures.rs) probes a bounded number of
+unknown indices individually. Larger sets use one directory listing,
+matching regular files by exact name. A fully remembered plan makes no
+filesystem calls for presence. Decoding and extent validation happen on read.
+A lost, unreadable, corrupt or mismatched frame, including a failed
+prefetch, invalidates that index and ends the attempt with the same
+`refused.absent` shape and a single-frame range.
+No sequence rows travel on the wire.
 
 Stage policy sets `pictureLead` and `pictureBehind` in root frames.
 The engine requests the draw first and then frames in order of use.

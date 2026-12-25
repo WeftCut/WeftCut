@@ -2,7 +2,7 @@ import { classKeyOf, parseClassKey } from '../../decode-capability'
 import type { MediaVideoMetadata } from '../../state/model'
 import type { Body } from '../wire'
 import type { Degradation, Spec } from '../worker'
-import type { DocumentHost, FileFacts } from './contract'
+import type { DocumentHost, FileFacts, SequencePlan } from './contract'
 import { metadata, version, type Projection } from './project'
 
 type Clip = Body<'Planned'>['clips'][number]
@@ -62,7 +62,7 @@ export class Preparation {
     return { lane }
   }
 
-  async prepare({ sources, renderDivisor, ...document }: Projection, signal: AbortSignal) {
+  async prepare({ sources, motifs, renderDivisor, ...document }: Projection, signal: AbortSignal) {
     const probes = new Map<string, Promise<FileFacts>>()
     const selected = new Map<string, Promise<DecodePath>>()
     const entries = await wait(signal, () => Promise.all(Object.entries(sources).map(async ([id, source]) => {
@@ -87,6 +87,8 @@ export class Preparation {
     })))
     signal.throwIfAborted()
     const pictures = await this.host.pictures?.(document.compositions, signal)
+    signal.throwIfAborted()
+    const sequences = motifs.length ? await this.host.sequences?.(motifs, signal) : undefined
     signal.throwIfAborted()
     const assemble = (degrade?: Degradation): Prepared => {
       const dropped = new Set(degrade?.layerIds)
@@ -121,7 +123,7 @@ export class Preparation {
         params.media = alias
       }
       return {
-        pictures, renderDivisor, project: { ...document, compositions, media_pool: pool } as unknown as Spec['project'], paths,
+        pictures, sequences, renderDivisor, project: { ...document, compositions, media_pool: pool } as unknown as Spec['project'], paths,
         degrade,
         reduce: decision => {
           const moved = decision.layerIds.filter(id => active.get(id)?.decodePath.lane === 'd3d11va')
@@ -142,7 +144,7 @@ export class Preparation {
 
 export type Prepared = {
   pictures?: Spec['pictures']
-  sequences?: Spec['sequences']
+  sequences?: SequencePlan
   renderDivisor: number
   project: Spec['project']
   paths: Record<string, string>

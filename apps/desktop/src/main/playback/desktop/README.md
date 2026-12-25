@@ -7,8 +7,8 @@ Pixi presents the preview in every mode.
 | Value | Worker | Editor preload |
 | --- | --- | --- |
 | `1` | Inspection, shared on Windows with a hardware adapter, bytes otherwise | Clock only |
-| `viewer` | Viewer, shared on capable Windows and macOS hosts, bytes otherwise | Clock, bitmap conversion and text |
-| `copy` | Viewer, always bytes | Clock, bitmap conversion and text |
+| `viewer` | Viewer, shared on capable Windows and macOS hosts, bytes otherwise | Clock, bitmap conversion and picture service |
+| `copy` | Viewer, always bytes | Clock, bitmap conversion and picture service |
 
 [createPlayback](index.ts) owns one [document attachment](../document/README.md).
 For each launch it pairs a [worker](../worker/README.md) with a fresh
@@ -63,6 +63,22 @@ A failed catalog face refuses with `TextFaceUnavailable` so Pixi can
 draw the fallback without caching it under the requested face.
 Separate IPC turns allow input between layers. A withdrawal cancels the
 corresponding pull. Timeout and page loss refuse with `TextTimeout` and `TextPageGone`.
+
+## Stored Motif pictures
+
+The same editor service handles a batch of reachable Motifs. It calls
+[`motifFrameDescriptor`](../../../renderer/render/motifs/motifFrameDescriptor.ts)
+on committed props and returns a cache key, extent, frame count, grid and
+exact clock for each layer. A change to those answers on a catalog or font
+update invalidates the batch. An unavailable package refuses by layer ID.
+
+[Main](motif.ts) hashes the cache key and derives the directory from the
+active frame store. Directory identities use the title counter and live
+until detach. The worker checks the plan's drawn indices before submission
+and reads files directly. A Stage or read refusal keeps Pixi presenting.
+Main reports any stale inventory entries to the injected workspace store.
+The first bake publication covering every range named by the refusal wakes
+the same revision. Playback makes no bake requests.
 
 ## View and lifetime
 

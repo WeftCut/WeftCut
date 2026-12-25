@@ -1,5 +1,6 @@
 //! The producer and reader share pending replies and immutable raster allocations.
 use super::*;
+use std::collections::BTreeSet;
 use weftcut_video::{description::AnchorFrame, validate_picture};
 
 type Extent = (u32, u32);
@@ -16,11 +17,55 @@ pub(super) struct Stored {
     pub directory: std::path::PathBuf,
 }
 
+// Small edits can uncover just a few frames in a large directory. Bound
+// those probes before switching to a single directory enumeration.
+pub(super) const PROBE_LIMIT: usize = 32;
+
+fn frame_name(frame: u32) -> String {
+    format!("{frame}.wfrm")
+}
+
+impl Stored {
+    fn file(&self, frame: u32) -> std::path::PathBuf {
+        self.directory.join(frame_name(frame))
+    }
+}
+
+impl Source {
+    // Callers supply increasing indices below the u32 content count.
+    pub(super) fn absent(
+        &self,
+        key: u64,
+        frames: impl IntoIterator<Item = u32>,
+    ) -> w::AbsentFrames {
+        let mut ranges: Vec<w::FrameRange> = Vec::new();
+        for frame in frames {
+            if let Some(last) = ranges.last_mut().filter(|r| r.end == frame) {
+                last.end += 1;
+            } else {
+                ranges.push(w::FrameRange {
+                    start: frame,
+                    end: frame + 1,
+                });
+            }
+        }
+        w::AbsentFrames {
+            key: U(key),
+            layer: self.layer.clone(),
+            ranges,
+        }
+    }
+}
+
+struct Presence {
+    source: Arc<Stored>,
+    frames: BTreeSet<u32>,
+}
+
 pub(super) type Sources = BTreeMap<u64, Source>;
 
 #[derive(Clone)]
 struct ReadFrame {
-    layer: String,
     source: Arc<Stored>,
     demand: e::PictureDemand,
 }
@@ -28,7 +73,7 @@ struct ReadFrame {
 impl ReadFrame {
     fn read(&self, cancelled: impl Fn() -> bool) -> io::Result<Vec<u8>> {
         let id = self.demand.id;
-        let file = std::fs::File::open(self.source.directory.join(format!("{}.wfrm", id.frame)))?;
+        let file = std::fs::File::open(self.source.file(id.frame))?;
         weftcut_motif_frame::read_scaled(file, self.demand.logical, id.divisor.into(), cancelled)
     }
 }
@@ -62,18 +107,24 @@ fn read_frames(
             let Some((_, reply)) = store.reads.remove(&request) else {
                 continue;
             };
-            let answer = result
-                .map_err(|_| format!("absent layer {} frame {}", read.layer, id.frame))
-                .and_then(|data| {
-                    store.insert(
-                        id,
-                        read.demand.extent,
-                        request,
-                        data,
-                        limit,
-                        Some(read.source),
-                    )
-                });
+            let Ok(data) = result else {
+                store
+                    .present
+                    .get_mut(&id.key)
+                    .unwrap()
+                    .frames
+                    .remove(&id.frame);
+                let _ = reply.absent();
+                continue;
+            };
+            let answer = store.insert(
+                id,
+                read.demand.extent,
+                request,
+                data,
+                limit,
+                Some(read.source),
+            );
             #[cfg(test)]
             probe(Point::Stored(store.bytes));
             let _ = reply.answer(answer);
@@ -98,6 +149,7 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Store {
+    present: BTreeMap<u64, Presence>,
     held: BTreeMap<e::PictureId, Raster>,
     reads: BTreeMap<U, (ReadFrame, e::PictureReply)>,
     wake: Option<Wake>,
@@ -109,10 +161,14 @@ pub(super) struct Store {
 
 impl Store {
     pub(super) fn conflicts(&self, key: u64, source: &Source) -> bool {
-        self.held
-            .range(e::PictureId::from(key)..)
-            .next()
-            .is_some_and(|(id, rows)| id.key == key && rows.stored != source.stored)
+        self.present
+            .get(&key)
+            .is_some_and(|seen| source.stored.as_ref() != Some(&seen.source))
+            || self
+                .held
+                .range(e::PictureId::from(key)..)
+                .next()
+                .is_some_and(|(id, rows)| id.key == key && rows.stored != source.stored)
     }
 
     fn get(
@@ -167,6 +223,81 @@ impl Store {
 }
 
 impl Desk {
+    fn check_files(
+        &self,
+        stored: &Stored,
+        mut unknown: BTreeSet<u32>,
+    ) -> (Vec<u32>, BTreeSet<u32>) {
+        if unknown.len() <= PROBE_LIMIT {
+            let mut hits = Vec::new();
+            unknown.retain(|&frame| {
+                #[cfg(test)]
+                (self.probe)(Point::Checking(frame));
+                let present = stored
+                    .file(frame)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file());
+                if present {
+                    hits.push(frame);
+                }
+                !present
+            });
+            return (hits, unknown);
+        }
+        #[cfg(test)]
+        (self.probe)(Point::Listing);
+        let mut hits = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&stored.directory) {
+            let wanted: std::collections::HashMap<std::ffi::OsString, u32> =
+                unknown.iter().map(|&n| (frame_name(n).into(), n)).collect();
+            for entry in entries.flatten() {
+                if let Some(&frame) = wanted.get(&entry.file_name()) {
+                    if entry.file_type().is_ok_and(|t| t.is_file()) {
+                        unknown.remove(&frame);
+                        hits.push(frame);
+                    }
+                }
+            }
+        }
+        (hits, unknown)
+    }
+
+    pub(super) fn check_sequences(
+        &self,
+        snapshot: &e::Snapshot,
+        sources: &Sources,
+    ) -> Result<(), w::AbsentFrames> {
+        for (&key, plan) in snapshot.pictures() {
+            let source = &sources[&key];
+            let Some(stored) = &source.stored else {
+                continue;
+            };
+            let unknown = {
+                let mut store = recover(self.pictures.lock());
+                let seen = store.present.entry(key).or_insert_with(|| Presence {
+                    source: stored.clone(),
+                    frames: BTreeSet::new(),
+                });
+                plan.drawn_frames()
+                    .filter(|frame| !seen.frames.contains(frame))
+                    .collect::<BTreeSet<_>>()
+            };
+            // Do not hold the reader's lock across filesystem calls. Publish only
+            // new hits so a concurrent read failure stays forgotten.
+            let (hits, frames) = self.check_files(stored, unknown);
+            recover(self.pictures.lock())
+                .present
+                .get_mut(&key)
+                .unwrap()
+                .frames
+                .extend(hits);
+            if !frames.is_empty() {
+                return Err(source.absent(key, frames));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn request_picture(&self, demand: e::PictureDemand, reply: e::PictureReply) {
         // submit holds the book lock from stage through candidate installation.
         // On this producer, ready moves the attempt to active and ended removes
@@ -220,17 +351,9 @@ impl Desk {
                 }
                 store.wake = Some(tx);
             }
-            store.reads.insert(
-                request,
-                (
-                    ReadFrame {
-                        layer,
-                        source,
-                        demand,
-                    },
-                    reply,
-                ),
-            );
+            store
+                .reads
+                .insert(request, (ReadFrame { source, demand }, reply));
             #[cfg(test)]
             (self.probe)(Point::Queued(demand.id.frame));
             let _ = store.wake.as_ref().unwrap().try_send(());

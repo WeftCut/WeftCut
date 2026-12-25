@@ -151,7 +151,9 @@ of tightly packed top-down straight sRGB RGBA8, or
 `reply.answer(Err(detail))` with a diagnostic. The producer validates the
 length, uploads and converts the rows on its device and releases its CPU
 reference after upload. A failure or invalid length ends the attempt with
-`EndReason::Refused(Refusal::Picture { key, reason })`.
+`EndReason::Refused(Refusal::Picture { key, reason })`. A sequence reader
+can report a missing picture with `reply.absent()`. The engine returns
+`Refusal::Absent(PictureId)` so the host can identify the binding.
 
 Only draws requiring an unanswered frame wait. Other frames proceed while the
 producer collects replies, including during idle polls. A reply wakes the

@@ -109,7 +109,7 @@ fn denials_round_trip_and_keep_their_category() {
     ] {
         assert_eq!(denial(&wire), engine);
         assert_eq!(
-            reason(&e::EndReason::AdmissionDenied(engine)),
+            reason(&e::EndReason::AdmissionDenied(engine), &Sources::new()),
             Ok(w::Reason::AdmissionDenied(wire))
         );
     }
@@ -149,6 +149,7 @@ fn final_report_keeps_the_first_cause_and_frozen_evidence() {
         secondary: vec![
             e::EndReason::Output(e::SinkError::Failed("delivery".into())),
             e::EndReason::Shutdown,
+            e::EndReason::Refused(e::Refusal::Absent(e::PictureId::from(74))),
         ],
         terminal_us: 62,
         ended_us: 70,
@@ -166,10 +167,18 @@ fn final_report_keeps_the_first_cause_and_frozen_evidence() {
     report.counters.decoder.frames_decoded = 43;
     report.counters.credits_transferred = 9;
     assert_eq!(
-        ended(&report, S, U(2), None, None).unwrap_err(),
+        ended(&report, &Sources::new(), S, U(2), None, None).unwrap_err(),
         Violation::Graph
     );
-    let end = ended(&report, S, U(2), Some(echo.clone()), None).unwrap();
+    let end = ended(
+        &report,
+        &picture_sources(),
+        S,
+        U(2),
+        Some(echo.clone()),
+        None,
+    )
+    .unwrap();
     assert_eq!(end.origin, w::Origin::Decoder);
     assert_eq!(
         end.reason,
@@ -188,7 +197,12 @@ fn final_report_keeps_the_first_cause_and_frozen_evidence() {
         end.secondary,
         [
             w::Reason::Output(w::SinkError::Failed("delivery".into())),
-            w::Reason::Shutdown
+            w::Reason::Shutdown,
+            w::Reason::Refused(w::Refusal::Absent(w::AbsentFrames {
+                key: U(74),
+                layer: "banner".into(),
+                ranges: vec![w::FrameRange { start: 0, end: 1 }],
+            })),
         ]
     );
     assert_eq!((end.terminal_us, end.ended_us), (U(62), U(70)));
@@ -385,6 +399,19 @@ fn cases() -> Vec<(e::EndReason, w::Reason, w::Origin)> {
         (e::Refusal::Descriptor, w::Refusal::Descriptor, O::Admission),
         (e::Refusal::Adapter, w::Refusal::Adapter, O::Renderer),
         (
+            e::Refusal::Absent(e::PictureId {
+                key: 74,
+                frame: 12,
+                divisor: 4,
+            }),
+            w::Refusal::Absent(w::AbsentFrames {
+                key: U(74),
+                layer: "banner".into(),
+                ranges: vec![w::FrameRange { start: 12, end: 13 }],
+            }),
+            O::Renderer,
+        ),
+        (
             e::Refusal::Picture {
                 key: 97,
                 reason: "lost".into(),
@@ -433,11 +460,29 @@ fn cases() -> Vec<(e::EndReason, w::Reason, w::Origin)> {
     rows
 }
 
+fn picture_sources() -> Sources {
+    let source = |layer: &str| super::super::pictures::Source {
+        layer: layer.into(),
+        stored: None,
+    };
+    Sources::from([(1, source("caption")), (74, source("banner"))])
+}
+
 #[test]
 fn every_end_reason_preserves_its_category_and_detail() {
+    let sources = picture_sources();
     for (cause, expected, _) in cases() {
-        assert_eq!(reason(&cause), Ok(expected), "{cause:?}");
+        assert_eq!(reason(&cause, &sources), Ok(expected), "{cause:?}");
     }
+}
+
+#[test]
+fn an_absence_requires_the_requested_key_in_the_attempt() {
+    let id = e::PictureId::from(75);
+    assert_eq!(
+        refusal(&e::Refusal::Absent(id), &picture_sources()),
+        Err(Violation::Graph)
+    );
 }
 
 #[test]
@@ -491,7 +536,7 @@ fn every_still_error_keeps_the_path_and_typed_diagnosis() {
         (StillError::Precision, W::Precision),
     ] {
         assert_eq!(
-            refusal(&still(error)),
+            refusal(&still(error), &Sources::new()),
             Ok(w::Refusal::Still(w::StillFailure {
                 path: "still".into(),
                 reason: expected

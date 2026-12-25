@@ -1,4 +1,4 @@
-// Protocol 7.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 9.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
@@ -52,7 +52,7 @@ const still = object({
   path: 'string', reason: variants({ io: 'string' }, 'decode', 'format', 'extent', 'colour', 'precision'),
 })
 const reason = variants({
-  refused: variants({ still, other: 'string', picture: object({ key: 'U', reason: 'string' }), pictureExtent: 'U', missingPictures: list('string') }, 'transport', 'descriptor', 'adapter'),
+  refused: variants({ still, other: 'string', picture: object({ key: 'U', reason: 'string' }), absent: object({ key: 'U', layer: 'string', ranges: list(object({ start: 'u32', end: 'u32' })) }), pictureExtent: 'U', missingPictures: list('string') }, 'transport', 'descriptor', 'adapter'),
   invalidStage: stageError, source, admissionDenied: denial, deviceLost: 'string', render: 'string',
   output: variants({ failed: 'string', deviceLost: 'string' }, 'cancelled'),
   host: 'string', protocol: 'string', decoderOwnerLost: 'U', internal: choice('panic', 'state', 'wait'),

@@ -1,5 +1,6 @@
 //! Typed projections between engine callbacks and the private record schema.
 
+use super::pictures::Sources;
 use crate::wire::{self as w, Violation, I, U};
 use std::{collections::BTreeMap, path::Path};
 use weftcut_engine as e;
@@ -185,7 +186,7 @@ pub(super) fn slots(demands: &[e::SlotDemand]) -> Vec<w::Slot> {
 }
 
 pub(super) struct Dictionary {
-    pub sources: super::pictures::Sources,
+    pub sources: Sources,
     pub media: BTreeMap<String, String>,
     pub require_hardware: bool,
     pub delivery: w::Delivery,
@@ -291,7 +292,7 @@ fn request(r: e::RequestInfo) -> w::Request {
     }
 }
 
-fn refusal(r: &e::Refusal) -> Result<w::Refusal, Violation> {
+fn refusal(r: &e::Refusal, sources: &Sources) -> Result<w::Refusal, Violation> {
     Ok(match r {
         e::Refusal::Transport => w::Refusal::Transport,
         e::Refusal::Descriptor => w::Refusal::Descriptor,
@@ -301,6 +302,12 @@ fn refusal(r: &e::Refusal) -> Result<w::Refusal, Violation> {
             key: U(*key),
             reason: reason.clone(),
         }),
+        e::Refusal::Absent(id) => w::Refusal::Absent(
+            sources
+                .get(&id.key)
+                .ok_or(Violation::Graph)?
+                .absent(id.key, [id.frame]),
+        ),
         e::Refusal::Still(f) => w::Refusal::Still(w::StillFailure {
             path: path(&f.path)?,
             reason: match f.reason {
@@ -326,7 +333,7 @@ pub(super) fn source_failure(f: &e::SourceFailure) -> Result<w::SourceFailure, V
     })
 }
 
-pub(super) fn reason(r: &e::EndReason) -> Result<w::Reason, Violation> {
+pub(super) fn reason(r: &e::EndReason, sources: &Sources) -> Result<w::Reason, Violation> {
     use e::EndReason as E;
     use w::Reason as W;
     Ok(match r {
@@ -334,7 +341,7 @@ pub(super) fn reason(r: &e::EndReason) -> Result<w::Reason, Violation> {
         E::Replaced => W::Replaced,
         E::Shutdown => W::Shutdown,
         E::HostGone => W::HostGone,
-        E::Refused(f) => W::Refused(refusal(f)?),
+        E::Refused(f) => W::Refused(refusal(f, sources)?),
         E::InvalidStage(s) => W::InvalidStage(stage_error(*s)),
         E::Source(f) => W::Source(source_failure(f)?),
         E::AdmissionDenied(d) => W::AdmissionDenied(denied(*d)),
@@ -358,7 +365,12 @@ fn origin(r: &e::EndReason, host: Option<w::Origin>) -> w::Origin {
     use w::Origin as O;
     match r {
         E::Source(_) | E::DecoderOwnerLost(_) => O::Decoder,
-        E::Refused(e::Refusal::Still(_) | e::Refusal::Picture { .. } | e::Refusal::Adapter)
+        E::Refused(
+            e::Refusal::Still(_)
+            | e::Refusal::Picture { .. }
+            | e::Refusal::Absent(_)
+            | e::Refusal::Adapter,
+        )
         | E::Render(_)
         | E::DeviceLost(_) => O::Renderer,
         E::Refused(_) | E::AdmissionDenied(_) | E::InvalidStage(e::StageError::Grant) => {
@@ -377,6 +389,7 @@ fn origin(r: &e::EndReason, host: Option<w::Origin>) -> w::Origin {
 
 pub(super) fn ended(
     r: &e::FinalReport,
+    sources: &Sources,
     scope: w::Scope,
     command: U,
     last_observation: Option<w::Sample>,
@@ -394,8 +407,12 @@ pub(super) fn ended(
         scope,
         command,
         origin: origin(&r.reason, host),
-        reason: reason(&r.reason)?,
-        secondary: r.secondary.iter().map(reason).collect::<Result<_, _>>()?,
+        reason: reason(&r.reason, sources)?,
+        secondary: r
+            .secondary
+            .iter()
+            .map(|r| reason(r, sources))
+            .collect::<Result<_, _>>()?,
         terminal_us: U(r.terminal_us),
         ended_us: U(r.ended_us),
         final_counters: counters(&r.counters),

@@ -135,10 +135,14 @@ test('the page wires its live panel to selections, seek epochs, edit preparation
   expect(snapshot()).toBeNull()
 })
 
-test('only a live viewer preload sends page edges, including both edges in one turn', async () => {
-  const { installViewer } = await vi.importActual<{
+function preload() {
+  return vi.importActual<{
     installViewer(args: string[], ipc: object, bridge: object, slots: () => void): void
   }>('../../../preload/nativeViewer')
+}
+
+test('only a live viewer preload sends page edges, including both edges in one turn', async () => {
+  const { installViewer } = await preload()
   for (const arg of [viewerIpc.clockArgument, viewerIpc.argument]) {
     const send = vi.fn()
     const addEventListener = vi.fn()
@@ -162,4 +166,21 @@ test('only a live viewer preload sends page edges, including both edges in one t
     bridge.yielded!(scope)
     expect(send.mock.calls).toEqual(['hidden', 'available', slow].map(value => [viewerIpc.availability, value]))
   }
+})
+
+test('preload routes Motif requests by kind even when a control also carries an id', async () => {
+  const { installViewer } = await preload()
+  const on = vi.fn()
+  const exposeInMainWorld = vi.fn()
+  vi.stubGlobal('window', { addEventListener: vi.fn() })
+  installViewer([viewerIpc.argument], { on, send: vi.fn(), invoke: vi.fn() }, { exposeInMainWorld }, vi.fn())
+  const bridge: ClockBridge = exposeInMainWorld.mock.calls[0]![1]
+  const deliver = on.mock.calls[0]![1]
+  const request = { kind: 'motifs', id: '1', layers: [] }
+  deliver({}, request)
+  deliver({}, { kind: 'clear', id: '2' })
+  const receive = vi.fn()
+  bridge.text!(receive)
+  deliver({}, { kind: 'preparing', id: '3' })
+  expect(receive).toHaveBeenCalledExactlyOnceWith(request)
 })

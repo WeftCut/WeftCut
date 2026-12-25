@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { classKeyOf, type HwLaneResolution } from '../../decode-capability'
 import { rootComposition as root, type MediaItem, type Project } from '../../state/model'
+import { motifLayerParams } from '../../state/mutations/motif'
 import { setup as budgets } from '../governor/testing/budgets'
 import type { Body } from '../wire'
 import type { Spec } from '../worker'
@@ -1385,7 +1386,7 @@ test('picture refusal cancels the current preparation and has no target while pa
   expect(events.at(-1)).toMatchObject({ kind: 'refused' })
   doc.availability('monitor')
   doc.pictureRefused('TextPageGone')
-  doc.fontsChanged()
+  doc.picturesChanged()
   expect(events.at(-1)).toMatchObject({ kind: 'parked' })
 })
 
@@ -1403,7 +1404,7 @@ test('a font notification consumes a queued edit once and never retries the supe
   worker.serve()
   const prior = worker.last.revision
   script.edit(p => { root(p).width += 2 })
-  doc.fontsChanged()
+  doc.picturesChanged()
   expect(events.at(-1)).toMatchObject({ kind: 'preparing', revision: prior + 1n })
   await flush()
   expect(events.filter(e => e.kind === 'preparing')).toHaveLength(2)
@@ -1421,9 +1422,9 @@ test('font invalidation during preparation keeps the serving worker until a succ
     pending.push(signal)
     return new Promise(resolve => signal.addEventListener('abort', () => resolve(undefined)))
   }
-  doc.fontsChanged()
+  doc.picturesChanged()
   await flush()
-  doc.fontsChanged()
+  doc.picturesChanged()
   await flush()
   expect(pending.map(s => s.aborted)).toEqual([true, false])
   expect(worker.park).not.toHaveBeenCalled()
@@ -1453,13 +1454,13 @@ test('picture holds follow sent commands through rejection, same-revision restag
   await flush()
   const worker = workers[0]
   worker.serve()
-  doc.fontsChanged()
+  doc.picturesChanged()
   await flush()
   const calls = () => release.map(f => f.mock.calls.length)
   expect(calls()).toEqual([0, 0, 0])
   worker.send({ kind: 'Refused', body: { ...refused, command: 2n, scope: { ...worker.scope(), session: 0n } } })
   expect(calls()).toEqual([0, 1, 0])
-  doc.fontsChanged()
+  doc.picturesChanged()
   await flush()
   worker.send({ kind: 'Ended', body: { ...ended, command: 1n, scope: worker.scope(worker.stages[0]), reason: 'replaced' } })
   expect(calls()).toEqual([1, 1, 0])
@@ -1496,4 +1497,17 @@ test('a Stage that overflows the control queue cannot acquire a hold after failu
   expect(events.at(-1)).toMatchObject({ kind: 'failed', cause: { kind: 'Failure', reason: { kind: 'queue' } } })
   expect(holdPictures).not.toHaveBeenCalled()
   child.exit(5)
+})
+
+test('cancellation while describing a Motif rejects the obsolete preparation', async () => {
+  const controller = new AbortController()
+  const { host, p } = setup({ sequences: async () => {
+    controller.abort()
+    return { bindings: {}, miss: vi.fn() }
+  } })
+  root(p).tracks[0].layers[0].params = motifLayerParams('sun', {})
+  const projection = projectPicture(p, 1)
+  expect(projection.motifs[0].listed).toBe(false)
+  await expect(new Preparation(host, new Set()).prepare(projection, controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError' })
 })

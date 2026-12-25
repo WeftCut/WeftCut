@@ -3,13 +3,13 @@ import { CanvasTextGenerator, CanvasTextMetrics } from 'pixi.js'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { FontIndex } from '../../../shared/fonts/types'
 import type { RasterText } from '../../../shared/rasterText'
-import type { TextAnswer } from '../../../shared/nativeViewer'
+import type { PictureAnswer } from '../../../shared/nativeViewer'
 import * as registry from '../fonts/registry'
 import { whenFontIndex } from '../fonts/fontIndexStore'
 import { installCjkLineBreaking } from '../fonts/lineBreak'
 import { loadFontsIntoFaceSet, syncFaces } from '../fonts/loadFontsIntoFaceSet'
 import { TextSprite } from '../sprite/TextSprite'
-import { describeText, rasterText, serveText } from './text'
+import { describeText, rasterText, servePictures } from './text'
 
 const index: FontIndex = { revision: 0, complete: true, faces: [] }
 const text: RasterText = {
@@ -153,8 +153,8 @@ test('a suspended page waits for registration, watches only its faces, and forge
   const initial = new Promise<FontIndex>(resolve => { first = resolve })
   const font = { index: () => initial, onIndex(cb: typeof publish) { publish = cb } }
   Object.defineProperty(window, 'api', { configurable: true, value: { font } })
-  const answers: TextAnswer[] = []
-  const receive = serveText(answer => answers.push(answer))
+  const answers: PictureAnswer[] = []
+  const receive = servePictures(answer => answers.push(answer))
   const request = { kind: 'describe', id: '1', text: { ...text, font_family: 'Fog' } } as const
   const settle = () => new Promise<void>(resolve => queueMicrotask(resolve))
   receive({ ...request, text, id: 'bundled' })
@@ -243,8 +243,8 @@ test('a description waiting only for the bundled faces is released by the last o
   vi.stubGlobal('FontFace', class { async load() { return this } })
   Object.defineProperty(window, 'api', { configurable: true, value: { font: { index: async () => index, onIndex() {} } } })
   await whenFontIndex()
-  const answers: TextAnswer[] = []
-  const receive = serveText(answer => answers.push(answer))
+  const answers: PictureAnswer[] = []
+  const receive = servePictures(answer => answers.push(answer))
   const flush = () => new Promise<void>(resolve => setTimeout(resolve))
   receive({ kind: 'describe', id: '1', text })
   await flush()
@@ -260,8 +260,8 @@ test('a description waiting only for the bundled faces is released by the last o
 
 test('only a pending description reports a bundled registration failure', async () => {
   Object.defineProperty(document, 'fonts', { configurable: true, value: new Set<FontFace>() })
-  const answers: TextAnswer[] = []
-  const receive = serveText(answer => answers.push(answer))
+  const answers: PictureAnswer[] = []
+  const receive = servePictures(answer => answers.push(answer))
   const request = { kind: 'describe', text } as const
   const settle = () => new Promise<void>(resolve => queueMicrotask(resolve))
   const registration = vi.spyOn(registry, 'bundledFaces')

@@ -99,6 +99,13 @@ export function playbackLog(sink: Log) {
     if ('view' in event) {
       cancel()
       const report = event.kind === 'serving' ? { ...event, ...ready.get(event.scope) } : event
+      if (event.kind === 'refused' && typeof event.reason === 'object' && 'refused' in event.reason
+        && typeof event.reason.refused === 'object' && 'absent' in event.reason.refused) {
+        const { layer, ranges } = event.reason.refused.absent
+        const detail = ranges.map(({ start, end }) => `[${start}, ${end})`).join(', ')
+        line(json({ ...event, detail: `absent layer ${layer} frames ${detail}` }), true)
+        return
+      }
       line(json(report), event.kind === 'failed' || event.kind === 'denied' || event.kind === 'refused')
     } else if (event.kind === 'Inspection') {
       // Keep the last paused seek even if no further picture arrives.

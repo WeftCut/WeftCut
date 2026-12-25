@@ -1,15 +1,16 @@
 import type { RasterText } from '../../../shared/rasterText'
-import type { TextAnswer, TextCommand, TextDescription } from '../../../shared/nativeViewer'
+import type { PictureAnswer, PictureCommand, TextDescription } from '../../../shared/nativeViewer'
 import type { TextParams } from '../../state/model'
 import { PictureRefusal } from '../document'
 import type { Projection } from '../document/project'
 import { maxSupplyBytes } from '../wire/codec'
 import type { Host, Spec, SuppliedPicture } from '../worker'
+import { createSequences, type MotifStore } from './motif'
 import { viewer } from './policy'
 
 type Entry = { id: string, picture: TextDescription | null, identity?: Identity }
 type Identity = Pick<SuppliedPicture, 'key' | 'width' | 'height'>
-type Request = Exclude<TextCommand, { kind: 'forget' }>
+type Request = Exclude<PictureCommand, { kind: 'forget' }>
 export const maxPictureSide = 8192
 
 function rasterInput(p: Omit<TextParams, 'graphic_role'>): RasterText {
@@ -32,17 +33,19 @@ function description(value: unknown): TextDescription | null {
   return { key, width, height, frame: { x: frame.x, y: frame.y, width: frame.width, height: frame.height } }
 }
 
-export function createTextPictures(send: (command: TextCommand) => void, changed: () => void,
-  refused: (reason: string) => void) {
+export function createPictures(send: (command: PictureCommand) => void, changed: () => void,
+  refused: (reason: string) => void, store?: MotifStore) {
   let serial = 0n
   let nextKey = 0n
+  const motifs = createSequences(() => ++nextKey, changed, store)
+  let motifRequest: { id: string, layer: string } | undefined
   const keys = new Map<string, Identity>()
   const groups = new WeakMap<NonNullable<Spec['pictures']>, Entry[]>()
   const held = new Set<Entry[]>()
   const known = new Set<Entry>()
   const cache = new Map<string, Entry>()
   const sources = new Map<bigint, string>()
-  const pending = new Map<string, (answer: TextAnswer | Error) => void>()
+  const pending = new Map<string, (answer: PictureAnswer | Error) => void>()
 
   function forget(ids: string[]) {
     if (!ids.length) return
@@ -77,9 +80,9 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
   }
 
   function ask(command: Request, signal: AbortSignal) {
-    return new Promise<TextAnswer>((resolve, reject) => {
+    return new Promise<PictureAnswer>((resolve, reject) => {
       const { id } = command
-      function finish(answer: TextAnswer | Error) {
+      function finish(answer: PictureAnswer | Error) {
         pending.delete(id)
         clearTimeout(timer)
         signal.removeEventListener('abort', abort)
@@ -87,14 +90,30 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
         else resolve(answer)
       }
       const abort = () => finish(signal.reason)
-      const timer = setTimeout(() => finish(new PictureRefusal('TextTimeout')), viewer.textDeadlineMs)
+      const failure = (cause: string) => new PictureRefusal(command.kind === 'motifs'
+        ? `Motif layer ${command.layers[0].layerId} ${cause}` : 'Text' + cause)
+      const timer = setTimeout(() => finish(failure('Timeout')), viewer.textDeadlineMs)
       pending.set(id, finish)
       signal.addEventListener('abort', abort, { once: true })
-      try { send(command) } catch { finish(new PictureRefusal('TextUnavailable')) }
+      try { send(command) } catch { finish(failure('Unavailable')) }
     })
   }
 
+  function forgetMotifs() {
+    motifs.cancel()
+    if (motifRequest) forget([motifRequest.id])
+    motifRequest = undefined
+  }
+
+  async function sequences(layers: Projection['motifs'], signal: AbortSignal) {
+    const id = String(++serial)
+    motifRequest = { id, layer: layers[0].layerId }
+    const answer = await ask({ kind: 'motifs', id, layers }, signal)
+    return motifs.plan(layers, answer)
+  }
+
   async function prepare(compositions: Projection['compositions'], signal: AbortSignal) {
+    forgetMotifs()
     const wanted = new Map<string, { text: RasterText, layers: string[] }>()
     for (const c of Object.values(compositions)) for (const track of c.tracks) for (const { params, id } of track.layers) {
       if (params.kind !== 'Text') continue
@@ -160,11 +179,13 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
   }
 
   return {
-    prepare, pullPicture, hold,
+    prepare, sequences, pullPicture, hold,
     receive(value: unknown) {
       if (!value || typeof value !== 'object') return
-      const answer = value as TextAnswer
-      if (answer.kind === 'fonts') {
+      const answer = value as PictureAnswer
+      if (answer.kind === 'motifsChanged') {
+        if (motifRequest && answer.id === motifRequest.id) changed()
+      } else if (answer.kind === 'fonts') {
         if (!Array.isArray(answer.ids)) return
         const ids = new Set(answer.ids)
         let dirty = false
@@ -175,8 +196,13 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
         if (dirty) changed()
       } else pending.get(answer.id)?.(answer)
     },
-    gone() { if (pending.size) refused('TextPageGone') },
+    gone() {
+      if (motifRequest && pending.has(motifRequest.id)) refused(`Motif layer ${motifRequest.layer} PageGone`)
+      else if (pending.size) refused('TextPageGone')
+    },
     clear() {
+      forgetMotifs()
+      motifs.clear()
       cache.clear()
       held.clear()
       collect()

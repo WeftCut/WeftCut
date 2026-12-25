@@ -31,7 +31,13 @@ export type DocumentEvent =
   ))
   | Extract<Event, { kind: 'Picture' | 'Inspection' | 'Settled' }>
 
+export interface SequencePlan {
+  bindings: NonNullable<Spec['sequences']>
+  miss(absence: Extract<Refusal, { absent: unknown }>['absent']): void
+}
+
 export interface DocumentHost {
+  sequences?(layers: import('./project').Projection['motifs'], signal: AbortSignal): Promise<SequencePlan>
   holdPictures?(pictures: NonNullable<Spec['pictures']>): () => void
   pictures?(compositions: import('./project').Projection['compositions'], signal: AbortSignal): Promise<Spec['pictures']>
   mode: Launch['mode']
@@ -60,7 +66,7 @@ export interface DocumentAttachment {
   reset(): void
   setRenderDivisor(divisor: number): void
   availability(value: Availability): void
-  fontsChanged(): void
+  picturesChanged(): void
   pictureRefused(reason: string): void
   capacityChanged(onRetry?: () => void): void
   observe(sample: Parameters<Worker['observe']>[0]): boolean

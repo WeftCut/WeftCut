@@ -243,11 +243,12 @@ impl e::Reports for Reports<'_> {
                         a.command,
                         a.scope,
                         b.usable(),
+                        convert::reason(&r.reason, &a.sources),
                         a.grant.as_ref().and_then(|g| g.invalid.clone()),
                     )
                 })
         };
-        let Some((command, scope, previous_scene_usable, invalid)) = address else {
+        let Some((command, scope, previous_scene_usable, reason, invalid)) = address else {
             return self.broken();
         };
         let _ = match &r.reason {
@@ -259,7 +260,7 @@ impl e::Reports for Reports<'_> {
                     .map(w::Invalidity::Host)
                     .unwrap_or_else(|| w::Invalidity::Engine(convert::stage_error(*err))),
             }),
-            other => match convert::reason(other) {
+            _ => match reason {
                 Ok(reason) => self.desk.send(w::Refused {
                     command,
                     scope,
@@ -290,7 +291,7 @@ impl e::Reports for Reports<'_> {
                 fixed_reservations: vec![g.fixed],
             });
         }
-        match convert::ended(r, a.scope, a.command, a.latest, a.origin) {
+        match convert::ended(r, &a.sources, a.scope, a.command, a.latest, a.origin) {
             Ok(end) => {
                 let _ = self.desk.send(end);
             }

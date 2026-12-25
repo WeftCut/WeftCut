@@ -57,8 +57,13 @@ pub struct PictureDemand {
 /// Tightly packed straight sRGB RGBA8 rows, or a host diagnostic.
 pub type PictureAnswer = Result<Arc<Vec<u8>>, String>;
 
+pub(crate) enum PictureResponse {
+    Answer(PictureAnswer),
+    Absent,
+}
+
 /// Move to any thread. Dropping a live reply signals host loss.
-pub struct PictureReply(pub(crate) Reply<PictureAnswer>);
+pub struct PictureReply(pub(crate) Reply<PictureResponse>);
 impl PictureReply {
     /// Address used in [Governor::withdrawn].
     pub fn id(&self) -> AdmissionId {
@@ -67,7 +72,14 @@ impl PictureReply {
 
     /// Consume the answer even if the request has already been withdrawn.
     pub fn answer(self, answer: PictureAnswer) -> Result<(), Closed> {
-        self.0.answer(answer).map_err(|_| Closed)
+        self.0
+            .answer(PictureResponse::Answer(answer))
+            .map_err(|_| Closed)
+    }
+
+    /// The provider has no picture for the requested identity.
+    pub fn absent(self) -> Result<(), Closed> {
+        self.0.answer(PictureResponse::Absent).map_err(|_| Closed)
     }
 }
 

@@ -3,7 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 enum Input {
-    Waiting(Cell<PictureAnswer>),
+    Waiting(Cell<PictureResponse>),
     // A candidate can validate its opening frame before it has a device target.
     Received(Arc<Vec<u8>>),
 }
@@ -48,7 +48,10 @@ impl Pictures {
                     reason,
                 })
             };
-            let pixels = answer?.map_err(failure)?;
+            let pixels = match answer? {
+                PictureResponse::Answer(result) => result.map_err(failure)?,
+                PictureResponse::Absent => return Err(EndReason::Refused(Refusal::Absent(key))),
+            };
             snapshot.pictures()[&key.key]
                 .validate(pixels.len())
                 .map_err(|e| failure(format!("{e:?}")))?;

@@ -151,7 +151,8 @@ class View {
     const { view } = this
     const { revision } = attempt
     const accepted = process.worker!.stage({
-      view, revision, project, paths, pictures: prepared.pictures, sequences: prepared.sequences, renderDivisor,
+      view, revision, project, paths, pictures: prepared.pictures, sequences: prepared.sequences?.bindings,
+      renderDivisor,
       policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
     }, command => {
       // Queue overflow can fail this process during the send, before this callback.
@@ -261,8 +262,10 @@ class View {
           attempt.denied = true
           this.host.event({ kind: 'denied', view, revision, reason: denial, planDenial: e.planDenial })
         } else if (e.kind === 'Refused' || (typeof reason === 'object' && 'refused' in reason)) {
-          if (typeof reason === 'object' && 'refused' in reason && typeof reason.refused === 'object' && 'picture' in reason.refused) {
-            const failure = reason.refused.picture
+          const refusal = typeof reason === 'object' && 'refused' in reason ? reason.refused : undefined
+          if (typeof refusal === 'object' && 'absent' in refusal) prepared.sequences?.miss(refusal.absent)
+          if (typeof refusal === 'object' && 'picture' in refusal) {
+            const failure = refusal.picture
             const layerId = Object.entries(prepared.pictures ?? {}).find(([, p]) => p?.key === failure.key)?.[0]
             if (layerId !== undefined) {
               return this.host.event({ kind: 'refused', view, revision,
@@ -312,7 +315,7 @@ class View {
     this.host.event({ kind: 'refused', view: this.view, revision: attempt.revision, reason: { refused: { other: reason } } })
   }
 
-  fontsChanged() {
+  picturesChanged() {
     const attempt = this.desired
     this.reconcile()
     if (!attempt || this.desired !== attempt) return
@@ -364,7 +367,7 @@ export function createDocument(host: DocumentHost): DocumentAttachment {
       }
       active?.park(value)
     },
-    fontsChanged() { active?.fontsChanged() },
+    picturesChanged() { active?.picturesChanged() },
     pictureRefused(reason) { active?.pictureRefused(reason) },
     capacityChanged(onRetry) { active?.capacityChanged(onRetry) },
     observe(sample) { return active?.observe(sample) ?? false },

@@ -37,7 +37,7 @@ vocabulary!(FAILURES, SourceFailureKind: Io, Decode, Negotiation, Surface, Descr
 vocabulary!(STAGE_ERRORS, StageError: Overflow, Extent, Allocation, Grant);
 vocabulary!(Invalidity: Project, Host, Engine);
 vocabulary!(StillError: Io, Decode, Format, Extent, Colour, Precision);
-vocabulary!(Refusal: Transport, Descriptor, Still, MissingPictures, Picture, PictureExtent, Adapter, Other);
+vocabulary!(Refusal: Transport, Descriptor, Still, MissingPictures, Picture, Absent, PictureExtent, Adapter, Other);
 vocabulary!(SinkError: Cancelled, Failed, DeviceLost);
 vocabulary!(INTERNAL, InternalFailure: Panic, State, Wait);
 vocabulary!(Reason: Parked, Replaced, Shutdown, HostGone, Refused, InvalidStage, Source,

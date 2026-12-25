@@ -116,6 +116,8 @@ pub enum Refusal {
         /// Host or validation diagnostic.
         reason: String,
     },
+    /// The provider reported the requested picture absent.
+    Absent(PictureId),
     /// A still file could not be read, decoded or accepted.
     Still(weftcut_video::compositor::StillFailure),
     /// No suitable adapter.

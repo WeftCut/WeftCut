@@ -12,12 +12,13 @@ import { json, playbackLog, type Log } from './log'
 import { pageClock } from './playhead'
 import { inspection, viewer } from './policy'
 import type { SurfaceChannel } from './iosurface'
-import { createTextPictures } from './text'
+import { createPictures } from './text'
 import { createViewer, type ViewerPage } from './viewer'
 
 export interface Desktop {
   delivery: Exclude<DocumentHost['delivery'], 'shared-iosurface'>
   viewer?: ViewerPage
+  motifStore?: import('./motif').MotifStore
   watchResolution?(change: (setting: PlaybackResolution) => void): void
   openSurfaces?(): SurfaceChannel
   project(): ProjectSource | null
@@ -68,8 +69,8 @@ export function createPlayback(desktop: Desktop) {
   let disabled = false
   let quitting = false
   let attached: ProjectSource | undefined
-  const text = desktop.viewer && createTextPictures(message => desktop.viewer!.send(message),
-    () => document.fontsChanged(), reason => document.pictureRefused(reason))
+  const pictures = desktop.viewer && createPictures(message => desktop.viewer!.send(message),
+    () => document.picturesChanged(), reason => document.pictureRefused(reason), desktop.motifStore)
   const clock = pageClock(message => {
     try { desktop.control(message) }
     catch { log.line('Editor document unavailable', true) }
@@ -98,7 +99,7 @@ export function createPlayback(desktop: Desktop) {
     retryBytes = false
     attached = undefined
     document.detach()
-    text?.clear()
+    pictures?.clear()
   }
 
   function attach() {
@@ -122,7 +123,7 @@ export function createPlayback(desktop: Desktop) {
   }
 
   const document = createDocument({
-    pictures: text?.prepare, holdPictures: text?.hold,
+    pictures: pictures?.prepare, sequences: pictures?.sequences, holdPictures: pictures?.hold,
     mode: page ? 'viewer' : inspection.mode,
     get delivery() { return delivery },
     requireHardware: inspection.requireHardware,
@@ -156,7 +157,7 @@ export function createPlayback(desktop: Desktop) {
       let binding: bigint | undefined
       let replaced = false
       return (desktop.start ?? startWorker)({
-        ...desktop.process, rendezvous: channel, pullPicture: text?.pullPicture,
+        ...desktop.process, rendezvous: channel, pullPicture: pictures?.pullPicture,
         launch: { ...(page ? viewer.launch(delivery) : inspection.launch), ...options, delivery, worker },
         sampleOnBackpressure: true,
         deadlines: inspection.deadlines, queue: page ? viewer.queue : inspection.queue, tailBytes: inspection.tailBytes,
@@ -250,10 +251,10 @@ export function createPlayback(desktop: Desktop) {
       watching = true
       attach()
     },
-    textAnswer: text?.receive,
+    textAnswer: pictures?.receive,
     editorGone() {
       watching = false
-      text?.gone()
+      pictures?.gone()
       detach()
       document.availability('available')
       page?.gone()

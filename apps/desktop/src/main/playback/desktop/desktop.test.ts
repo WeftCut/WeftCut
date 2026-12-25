@@ -1,10 +1,15 @@
 import { getEventListeners } from 'node:events'
+import { dirname } from 'node:path'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { hashCacheKey } from '../../../shared/motifs/cacheKey'
+import { motifFrameStem } from '../../motif/frameAddress'
+import { motifLayerParams } from '../../state/mutations/motif'
+import { bakeStore } from './testing/motif'
 import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from '../../../shared/keyframe'
 import { MIB } from '../../../shared/performance-settings'
 import { previewDecoderMiB } from '../../previewGpuBudget'
 import { textParamsDefault } from '../../state/mutations/add'
-import { createTextPictures, maxPictureSide } from './text'
+import { createPictures, maxPictureSide } from './text'
 import { projectPicture } from '../document/project'
 import { rootComposition, type TextParams } from '../../state/model'
 import * as attachment from '../document'
@@ -19,7 +24,7 @@ import { capacity, ended, inspection as published, picture, plan, ready, refused
 import { createPlayback, type Desktop } from '.'
 import { installation, inspection, viewer } from './policy'
 import { proxyFiles } from './files'
-import type { Control, Open, TextCommand } from '../../../shared/nativeViewer'
+import type { Control, MotifDecision, MotifInput, Open, PictureCommand } from '../../../shared/nativeViewer'
 import { device } from './testing/device'
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -1782,8 +1787,8 @@ test.each(['bytes', 'resource'] as const)('a degraded %s denial stays quiet and 
   expect(lanes()).toEqual(['d3d11va', 'd3d11va'])
 })
 
-function titles(send?: (message: TextCommand) => void) {
-  const requests: TextCommand[] = []
+function titles(send?: (message: PictureCommand) => void) {
+  const requests: PictureCommand[] = []
   const f = fixture({ viewer: { gpu: null, luid: null, send(message) {
     if (message.kind === 'describe' || message.kind === 'raster' || message.kind === 'forget') {
       requests.push(message)
@@ -2208,7 +2213,7 @@ function preparedTitle() {
   root.tracks[0].layers[0].params = textParamsDefault('Beacon', root)
   const forgotten: string[] = []
   let id: string
-  const text = createTextPictures(command => {
+  const text = createPictures(command => {
     if (command.kind === 'describe') {
       id = command.id
       text.receive({ kind: 'description', id, picture: tile })
@@ -2239,4 +2244,173 @@ test('a restaged preparation keeps its description until both commands release i
   expect(forgotten).toEqual([])
   second()
   expect(forgotten).toEqual([id])
+})
+
+const dial = { width: 4, height: 3, frames: 3, startUs: { num: 5, den: 3 }, rate: { num: 2, den: 7 } }
+const dialKey = '../dial'
+const plateKey = 'plate'
+function withMotifs() {
+  const bake = bakeStore(dialKey, plateKey)
+  const requests: Extract<PictureCommand, { kind: 'motifs' }>[] = []
+  let describe = ({ view, grid }: MotifInput): MotifDecision =>
+    ({ ...dial, cacheKey: String(view.props.content), grid })
+  const f = fixture({ motifStore: bake.motifStore, viewer: { gpu: null, luid: null, texture: vi.fn(), send(message) {
+    if (message.kind === 'motifs') {
+      requests.push(message)
+      f.app.textAnswer!({ kind: 'sequences', id: message.id, decisions: message.layers.map(describe) })
+    } else if (message.kind === 'describe') f.app.textAnswer!({ kind: 'description', id: message.id, picture: tile })
+  } } })
+  const p = f.project.project
+  p.motifs.dial = { uid: 'dial', revision: null, from: null }
+  const root = rootComposition(p)
+  const base = root.tracks[0].layers[0]
+  const media = Object.keys(p.media_pool)[0]
+  p.media_pool[media].file_hash_blake3 = 'sea'
+  const make = (id: string, content = dialKey) => ({ ...base, id, params: motifLayerParams('dial', { content, media }) })
+  root.tracks[0].layers = [make('one'), { ...make('off'), enabled: false },
+    { ...base, id: 'title', params: textParamsDefault('Tide', root) }]
+  root.tracks[1].layers = [make('hidden')]
+  root.transitions = []
+  const group = Object.values(p.compositions).find(c => c !== root)!
+  group.fps = { num: 25, den: 1 }
+  group.tracks[0].layers = [make('inside'), make('other', plateKey)]
+  return { ...f, bake, root, media, requests, setDescribe(value: typeof describe) { describe = value } }
+}
+
+test('Motif Stage and read refusals wait for exactly the named frames on the same revision', async () => {
+  const { app, events, workers, requests, root, control, project, media, bake, log } = withMotifs()
+  const { store, write, discover, workspace, capture, root: dir } = bake
+  for (const n of [0, 2, 3, 7]) await write(dialKey, n)
+  await discover()
+  const inventory = vi.spyOn(store, 'inventory')
+  const has = vi.spyOn(store, 'has')
+  app.editorLoaded()
+  await flush()
+  expect(requests[0].layers.map(l => l.layerId)).toEqual(['one', 'inside', 'other'])
+  expect(requests[0].layers[1]).toMatchObject({ grid: root.fps, listed: true, view: { media_keys: { media: 'sea' } } })
+  const worker = workers[0]
+  const staged = worker.last
+  const one = staged.sequences!.one!
+  expect(staged.project).not.toHaveProperty('motifs')
+  expect(one).toEqual({ ...dial, key: expect.any(BigInt), directory: dirname(motifFrameStem(dir, hashCacheKey(dialKey), 0)),
+    grid: root.fps, startUs: { num: 5n, den: 3n }, rate: { num: 2n, den: 7n } })
+  expect(staged.sequences!.inside).toEqual(one)
+  expect(new Set([one.key, staged.sequences!.other!.key, staged.pictures!.title!.key]).size).toBe(3)
+  expect(inventory).not.toHaveBeenCalled()
+  expect(has).not.toHaveBeenCalled()
+  const missing = { key: staged.sequences!.other!.key, layer: 'other', ranges: [{ start: 0, end: 1 }, { start: 2, end: 3 }] }
+  const reason = { refused: { absent: missing } }
+  worker.send({ kind: 'Refused', body: { ...refused, scope: { ...worker.scope(), session: 0n }, reason } })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason })
+  expect(log.failure).toHaveBeenCalledWith(expect.stringContaining('absent layer other frames [0, 1), [2, 3)'))
+  expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'refused' })
+  await write(dialKey, 1)
+  await write(plateKey, 2)
+  await discover()
+  await flush()
+  expect(requests).toHaveLength(1)
+  await write(plateKey, 0)
+  await discover()
+  await flush()
+  expect(workspace.snapshot().coverage[plateKey]).toEqual([0, 2])
+  expect(worker.stages.map(s => s.revision)).toEqual([staged.revision, staged.revision])
+  worker.serve()
+  const lost = { refused: { absent: { key: one.key, layer: 'one', ranges: [{ start: 2, end: 3 }] } } }
+  const report = vi.spyOn(store, 'reportMiss')
+  worker.send({ kind: 'Ended', body: { ...ended, scope: worker.scope(), reason: lost } })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: lost })
+  expect(log.failure).toHaveBeenCalledWith(expect.stringContaining('absent layer one frames [2, 3)'))
+  expect(workspace.snapshot().coverage[dialKey]).toEqual([0, 1, 3, 7])
+  await write(dialKey, 4)
+  await discover()
+  await flush()
+  expect(report).toHaveBeenCalledExactlyOnceWith(hashCacheKey(dialKey), 2)
+  expect(worker.stages).toHaveLength(2)
+  await write(dialKey, 2)
+  await discover()
+  await flush()
+  expect(worker.stages.map(s => s.revision)).toEqual([staged.revision, staged.revision, staged.revision])
+  expect(worker.last.sequences).toEqual(staged.sequences)
+  project.edit(p => { p.media_pool[media].file_hash_blake3 = 'new' })
+  await flush()
+  expect(requests.at(-1)!.layers[0].view.media_keys).toEqual({ media: 'new' })
+  expect(capture.persist).not.toHaveBeenCalled()
+  app.quit()
+})
+
+test('a Stage with no Motif drops the coverage wait but keeps directory keys for later edits', async () => {
+  const { app, project, requests, workers, bake } = withMotifs()
+  await bake.discover()
+  app.editorLoaded()
+  await flush()
+  const worker = workers[0]
+  const original = worker.last.sequences!
+  const absent = { key: original.one!.key, layer: 'one', ranges: [{ start: 0, end: 1 }] }
+  worker.send({ kind: 'Refused', body: { ...refused, scope: { ...worker.scope(), session: 0n }, reason: { refused: { absent } } } })
+  project.edit(p => {
+    for (const c of Object.values(p.compositions)) for (const t of c.tracks)
+      for (const l of t.layers) if (l.params.kind === 'Motif') l.enabled = false
+  })
+  await flush()
+  expect(requests).toHaveLength(1)
+  expect(worker.last.sequences).toBeUndefined()
+  const staged = worker.stages.length
+  await bake.write(dialKey, 0)
+  await bake.discover()
+  await flush()
+  expect(worker.stages).toHaveLength(staged)
+  project.edit(p => {
+    for (const c of Object.values(p.compositions)) for (const t of c.tracks)
+      for (const l of t.layers) if (l.params.kind === 'Motif' && l.id !== 'off') {
+        l.enabled = true
+        if (l.id === 'one') l.params.props.content = 'new'
+      }
+  })
+  await flush()
+  expect(worker.last.sequences!.one!.key).not.toBe(original.one!.key)
+  expect(worker.last.sequences!.one!.directory).not.toBe(original.one!.directory)
+  expect(worker.last.sequences!.inside).toEqual(original.inside)
+  expect(worker.last.sequences!.other).toEqual(original.other)
+  app.quit()
+})
+
+test('a new editor view assigns a fresh key to the same Motif directory', async () => {
+  const { app, workers } = withMotifs()
+  app.editorLoaded()
+  await flush()
+  const first = workers[0].last.sequences!.one!
+  app.editorGone()
+  app.editorLoaded()
+  await flush()
+  const next = workers[1].last.sequences!.one!
+  expect(next.directory).toBe(first.directory)
+  expect(next.key).not.toBe(first.key)
+  app.quit()
+})
+
+test('a catalog change retries only the matching Motif refusal and a replaced project drops its coverage wait', async () => {
+  const { app, requests, events, setDescribe, workers, project, bake: { write, discover } } = withMotifs()
+  await discover()
+  setDescribe(() => ({ reason: 'untrusted' }))
+  app.editorLoaded()
+  await flush()
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'Motif layer one untrusted' } } })
+  setDescribe(({ grid }) => ({ ...dial, cacheKey: dialKey, grid }))
+  const notice = { kind: 'motifsChanged', id: requests[0].id }
+  app.textAnswer!(notice)
+  await flush()
+  const worker = workers[0]
+  const absent = { key: worker.last.sequences!.one!.key, layer: 'one', ranges: [{ start: 0, end: 1 }] }
+  worker.send({ kind: 'Refused', body: { ...refused, scope: worker.scope(), reason: { refused: { absent } } } })
+  app.textAnswer!(notice)
+  await flush()
+  expect(requests).toHaveLength(2)
+  app.workspaceChanging()
+  project.project = timeline().p
+  app.workspaceOpened()
+  await flush()
+  for (let i = 0; i < dial.frames; i++) await write(dialKey, i)
+  await flush()
+  expect(workers[1].stages).toHaveLength(1)
+  app.quit()
 })

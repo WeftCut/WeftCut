@@ -305,7 +305,12 @@ impl Desk {
             (b.shutdown.clone(), b.ending)
         };
         if let (None, Some(s)) = (end, shutdown) {
-            match exit.fatal.as_ref().map(convert::reason).transpose() {
+            match exit
+                .fatal
+                .as_ref()
+                .map(|r| convert::reason(r, &pictures::Sources::new()))
+                .transpose()
+            {
                 Ok(fatal) => {
                     let _ = self.send(w::Bye {
                         command: s.command,

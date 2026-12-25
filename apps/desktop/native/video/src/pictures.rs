@@ -208,6 +208,11 @@ impl PicturePlan {
         self.extent == extent && PictureId { frame: 0, ..id } == self.first
     }
 
+    /// One content index per sampled run. Repeated placements can share an index.
+    pub fn drawn_frames(&self) -> impl Iterator<Item = u32> + '_ {
+        self.runs.iter().map(|r| r.frame)
+    }
+
     /// Disjoint root ranges for the named content frame.
     pub fn draws(&self, frame: u32) -> impl Iterator<Item = &Range<u64>> {
         self.runs

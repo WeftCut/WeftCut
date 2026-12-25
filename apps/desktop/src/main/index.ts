@@ -2300,6 +2300,7 @@ void app.whenReady().then(async () => {
   const resolveHardware = hardwareResolver(decodeCapability)
   const load = loadInspection(app.isPackaged, process.env.WEFTCUT_NATIVE_VIDEO)
   if (load) inspection = (await load).startInspection({
+    motifStore: () => motifBakes?.playbackStore(),
     gpu: motifGpuNative, luid: performanceGpu?.luid ?? null,
     watchResolution(change) {
       playbackResolutionChanged = () => change(appSettings.get().playback_resolution)

@@ -1,5 +1,6 @@
-import type { TimingFields } from '../../../shared/timeMapping';
-import { contentAtUs } from '../../layerTiming';
+import type { ExactTime, TimingFields } from '../../../shared/timeMapping';
+import { contentAtUs, sourceIn, layerRate } from '../../layerTiming';
+import { UNIT_RATE } from '../../timeMapping';
 import type { MotifView } from "../../ipc";
 import { canonicalizePropsLenient, resolveMotifContentDurationUs, type Motif } from "./catalog";
 import { overlayMotifProps } from "./previewOverlay";
@@ -69,6 +70,7 @@ export function motifFrameDescriptor(
   fpsDen: number,
   motif: Motif,
   layerId?: string,
+  clock?: (startUs: ExactTime, rate: ExactTime) => void,
 ): MotifFrameDescriptor | null {
   // Single choke point for props: the overlay merge happens here, immediately
   // ahead of the canonicalize that feeds both the frame inputs and the cache
@@ -95,6 +97,8 @@ export function motifFrameDescriptor(
   // in-animation, then a clamped/held tail).
   const windowed = motif.manifest.content_duration_s == null && cap != null;
   const srcInUs = fillsLayer ? 0 : view.content_window ? contentAtUs({ ...view, kind: "Motif" }, 0) : windowed ? view.src_in_us : 0;
+  clock?.(!fillsLayer && view.content_window ? sourceIn(view) : { num: srcInUs, den: 1 },
+    fillsLayer ? UNIT_RATE : layerRate(view));
   const { frame, contentDurationFrames } = motifContentFrame(
     !fillsLayer && view.time_map ? tInLayerUs * view.time_map.rate.num / view.time_map.rate.den : tInLayerUs, srcInUs, contentDurationUs, fpsNum, fpsDen,
   );

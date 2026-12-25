@@ -23,6 +23,7 @@ export interface BakeWorkspaceDeps {
  * lifetime owns these jobs. Retention is registered before inventory/admission. */
 export class MotifBakeWorkspace {
   private current: { generation: number; root: string; store: MotifFrameStore } | null = null;
+  private readonly listeners = new Set<(snapshot: MotifBakeSnapshot) => void>();
   private sizes = new Map<string, Map<number, number>>();
   private inventoryChanges = new Map<string, Map<number, number | null>>();
   private live = new Set<string>();
@@ -76,7 +77,10 @@ export class MotifBakeWorkspace {
       // smaller one from using the remaining space. The coordinator backs off
       // individual disk waits without exhausting its finite failure budget.
       pause: () => this.deps.pause(),
-      publish: snapshot => this.deps.publish(snapshot),
+      publish: snapshot => {
+        this.deps.publish(snapshot);
+        for (const listener of this.listeners) listener(snapshot);
+      },
       collect: async live => {
         const session = this.requireSession();
         const revision = this.revision;
@@ -153,6 +157,20 @@ export class MotifBakeWorkspace {
     this.live.clear(); this.writing.clear(); this.sizes.clear(); this.inventoryChanges.clear();
     this.jobs.reset(-1);
     this.retain();
+  }
+  playbackStore() {
+    this.sync();
+    const session = this.current;
+    if (!session) return;
+    return {
+      root: session.root,
+      snapshot: () => this.jobs.snapshot(),
+      reportMiss: (hash: string, frame: number) => session.store.reportMiss(hash, frame),
+      subscribe: (listener: (snapshot: MotifBakeSnapshot) => void) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+      },
+    };
   }
   store(): MotifFrameStore { return this.requireSession().store; }
   async reconcile(plan: MotifBakePlan): Promise<MotifBakeSnapshot> {

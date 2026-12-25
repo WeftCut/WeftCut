@@ -1,3 +1,4 @@
+import type { ExactTime, TimingFields } from './timeMapping'
 import type { RasterText } from './rasterText'
 
 export const viewerIpc = {
@@ -89,7 +90,33 @@ export interface TextDescription {
   frame: { x: number, y: number, width: number, height: number }
 }
 
-export type TextCommand =
+export interface MotifInput {
+  layerId: string
+  listed: boolean
+  durationUs: number
+  grid: ExactTime
+  view: TimingFields & {
+    motif_id: string
+    props: Record<string, unknown>
+    src_in_us: number
+    media_keys?: Record<string, string>
+  }
+}
+
+export interface MotifDescription {
+  cacheKey: string
+  width: number
+  height: number
+  frames: number
+  grid: ExactTime
+  startUs: ExactTime
+  rate: ExactTime
+}
+
+export type MotifDecision = MotifDescription | { reason: string }
+
+export type PictureCommand =
+  | { kind: 'motifs', id: string, layers: MotifInput[] }
   | { kind: 'describe', id: string, text: RasterText }
   | { kind: 'raster', id: string, description: string }
   | { kind: 'forget', ids: string[] }
@@ -100,7 +127,11 @@ export type TextAnswer =
   | { kind: 'unavailable' | 'faceUnavailable', id: string }
   | { kind: 'fonts', ids: string[] }
 
-export type ViewerMessage = Control | TextCommand | { kind: 'picture', picture: PictureIdentity, bytes: Uint8Array }
+export type PictureAnswer = TextAnswer
+  | { kind: 'sequences', id: string, decisions: MotifDecision[] }
+  | { kind: 'motifsChanged', id: string }
+
+export type ViewerMessage = Control | PictureCommand | { kind: 'picture', picture: PictureIdentity, bytes: Uint8Array }
 export type TextureTag = { type: typeof viewerIpc.texture, picture: PictureIdentity }
 export type ViewerRelease = PictureIdentity['id']
 
@@ -122,8 +153,8 @@ declare global {
 export interface ClockBridge {
   connect(control: (message: Control) => void): void
   observe(sample: Observation): void
-  text?(receive: (command: TextCommand) => void): void
-  answerText?(answer: TextAnswer): void
+  text?(receive: (command: PictureCommand) => void): void
+  answerText?(answer: PictureAnswer): void
   availability?(value: Availability): void
   yielded?(scope: ViewRevision): void
   preloadStages?(): StageSnapshot<PreloadStage>

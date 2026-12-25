@@ -2,7 +2,7 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 7.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 9.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
@@ -16,9 +16,17 @@ Supply a stable U `key` from the title key space, the trusted frame
 `frames` count, `grid` in frames per second, exact `startUs` and positive
 `rate`. Each ratio uses `num` and `den`. The grid uses u32 numbers.
 Start and rate use decimal U strings except for the signed I numerator
-of `startUs`. Main sends an empty list
-until the document supplies decisions. Planned supplies the resulting picture dimensions and
+of `startUs`. Planned supplies the resulting picture dimensions and
 storage quote for every delivery.
+
+A host needs no frame inventory. The worker checks the plan before
+submission. A missing drawn file produces session-zero Refused with
+`reason.refused.absent` containing `key` (U), `layer` (string) and `ranges`.
+Each range is a half-open interval of content frames with u32 fields
+`start` and `end`. The worker sends sorted, disjoint ranges and merges
+adjacent intervals. A later failed read reports a single-frame range.
+See [viewer recovery](../desktop/README.md#stored-motif-pictures).
+A change to the closed record shape requires a new major version on both peers.
 
 Stage policy sets the input window in root frames with `pictureLead` and
 `pictureBehind`. On PictureRequest the supervisor checks the granted scope

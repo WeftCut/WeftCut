@@ -586,6 +586,8 @@ fn application_loss_interrupts_each_phase() {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Point {
     PackedBytes(u64),
+    Checking(u32),
+    Listing,
     Reading(u32),
     Queued(u32),
     Stored(u64),

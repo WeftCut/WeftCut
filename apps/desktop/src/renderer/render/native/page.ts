@@ -26,8 +26,8 @@ async function connect(bridge: ClockBridge) {
     viewer = createViewer(bridge.summary, stages)
     receivePictures(viewer.arrive)
     if (bridge.text) {
-      const { serveText } = await import('./text')
-      bridge.text(serveText(bridge.answerText!))
+      const { servePictures } = await import('./text')
+      bridge.text(servePictures(bridge.answerText!))
     }
   }
   bridge.connect(message => {
