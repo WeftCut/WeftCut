@@ -12,6 +12,7 @@ fn scene(s: &Source) -> Snapshot {
     let one = Animated::Constant(1.);
     let size = (s.width, s.height);
     let layer = Layer {
+        effects: vec![],
         id: "clip".into(),
         interval: 0..END,
         input: LayerInput::VideoClip {

@@ -1,7 +1,7 @@
 use crate::{description::*, scene::Input, Snapshot};
 
 #[test]
-fn placements_share_the_authored_path_table() {
+fn placements_share_the_authored_path_and_effects() {
     let zero = Animated::Constant(0.);
     let t = Transform {
         position: Position::Path {
@@ -32,6 +32,7 @@ fn placements_share_the_authored_path_table() {
         transitions: vec![],
     };
     let place = |id: &str| Layer {
+        effects: vec![],
         id: id.into(),
         interval: 0..1,
         input: LayerInput::NestedComposition {
@@ -45,6 +46,10 @@ fn placements_share_the_authored_path_table() {
         },
     };
     let child = Layer {
+        effects: vec![Effect {
+            kind: EffectKind::Highlights,
+            amount: Animated::Constant(-50.),
+        }],
         id: "image".into(),
         interval: 0..1,
         input: LayerInput::StillImage {
@@ -73,10 +78,17 @@ fn placements_share_the_authored_path_table() {
         let Input::Group(_, scene) = &p.scene.layers[i].input else {
             panic!()
         };
-        scene.layers[0].transform.as_deref().unwrap()
+        assert!(p.scene.layers[i].effects.is_none());
+        &scene.layers[0]
     };
+    let path = |i| authored(i).transform.as_deref().unwrap();
+    let chain = |i| authored(i).effects.as_deref().unwrap();
     assert!(
-        std::ptr::eq(authored(0), authored(1)),
+        std::ptr::eq(chain(0), chain(1)),
+        "distinct copies of the compiled effects"
+    );
+    assert!(
+        std::ptr::eq(path(0), path(1)),
         "distinct copies of the compiled path"
     );
 }

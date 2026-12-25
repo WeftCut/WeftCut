@@ -1,6 +1,7 @@
 //! A compiled scene produces ordered passes independent of decode and presentation.
 use super::{
     animation::{Track, Transform},
+    description::EffectKind,
     timing::Clock,
 };
 use std::{ops::Range, path::PathBuf, sync::Arc};
@@ -32,7 +33,9 @@ pub(crate) struct Scene {
     pub layers: Vec<Layer>,
     pub transitions: Vec<Transition>,
 }
+pub(crate) type Chain = Arc<[(EffectKind, Track<f64>)]>;
 pub(crate) struct Layer {
+    pub effects: Option<Chain>,
     pub interval: Range<i64>,
     pub clock: Clock,
     pub span: i64,
@@ -73,6 +76,20 @@ pub struct Draw {
     pub second: Option<usize>,
     /// Evaluated geometry, tint and transition values.
     pub params: DrawParams,
+    effects: Option<(Chain, f64)>,
+}
+
+impl Draw {
+    /// Adjustments on the transformed, faded sample, in order before crop.
+    pub fn effects(&self) -> impl ExactSizeIterator<Item = (EffectKind, f32)> + '_ {
+        let (chain, local) = self
+            .effects
+            .as_ref()
+            .map_or((&[][..], 0.), |(c, t)| (c.as_ref(), *t));
+        chain
+            .iter()
+            .map(move |(kind, amount)| (*kind, amount.at(local) as f32))
+    }
 }
 
 /// Draws into a cleared target, ordered after their input passes.
@@ -235,6 +252,7 @@ impl Scene {
         Draw {
             source,
             second: None,
+            effects: layer.effects.clone().map(|chain| (chain, local)),
             params,
         }
     }
@@ -281,6 +299,7 @@ impl Scene {
                 Draw {
                     source: TextureSource::Resource(tr.surfaces[0]),
                     second: Some(tr.surfaces[1]),
+                    effects: None,
                     params,
                 }
             } else {
@@ -308,6 +327,7 @@ mod tests {
     #[test]
     fn reused_passes_match_fresh_passes_without_growing_storage() {
         let solid = |id: &str, interval| Layer {
+            effects: vec![],
             id: id.into(),
             interval,
             input: LayerInput::SolidColor {
@@ -330,6 +350,7 @@ mod tests {
         let child = composition(vec![solid("inside", 0..1_000_000)]);
         let zero = Animated::Constant(0.);
         let group = Layer {
+            effects: vec![],
             id: "group".into(),
             interval: 0..1_000_000,
             input: LayerInput::NestedComposition {

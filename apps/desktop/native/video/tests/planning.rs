@@ -29,6 +29,7 @@ fn clip(l: &mut Layer) -> (&mut ContentTime, &mut Transform) {
 
 fn group(id: &str, child: &str, transform: Transform) -> Layer {
     Layer {
+        effects: vec![],
         id: id.into(),
         interval: 0..1_000_000,
         input: LayerInput::NestedComposition {
@@ -345,6 +346,7 @@ fn impossible_draw_parameters_are_rejected_before_staging() {
 
 fn solid(id: &str, interval: std::ops::Range<i64>) -> Layer {
     Layer {
+        effects: vec![],
         id: id.into(),
         interval,
         input: LayerInput::SolidColor {
@@ -842,6 +844,7 @@ fn picture_inputs_fail_in_planning_by_key_and_cause() {
     s.compositions.get_mut("timeline").unwrap().tracks[0]
         .layers
         .push(Layer {
+            effects: vec![],
             id: "other".into(),
             interval: 0..100_000,
             input: input((2, 1), None),
@@ -992,6 +995,7 @@ fn picture_snap_ignores_motion_outside_the_layer_and_rounds_negative_ties_up() {
 
 fn cue(id: usize, key: u64, width: u32, interval: std::ops::Range<i64>) -> Layer {
     Layer {
+        effects: vec![],
         id: format!("cue-{id}"),
         interval,
         input: LayerInput::Picture {
@@ -1136,4 +1140,127 @@ fn picture_requote_checks_canvas_overflow_without_changing_the_previous_demand()
     assert_eq!(s.demand().texture_bytes, before);
     assert_eq!(s.demand().scene_bytes, cost);
     assert_eq!(s.demand().picture_bytes, cost);
+}
+
+fn adjustment(amount: Animated<f64>) -> Effect {
+    Effect {
+        kind: EffectKind::Contrast,
+        amount,
+    }
+}
+
+#[test]
+fn effects_validate_tracks_and_their_drawing_envelope() {
+    let mut scene = video();
+    for amount in [
+        Animated::Keyframed(vec![], Default::default()),
+        Animated::Constant(f64::NAN),
+    ] {
+        layer(&mut scene, "timeline").effects = vec![adjustment(amount)];
+        assert!(matches!(scene.validate(), Err(PlanError::Invalid(_))));
+    }
+    layer(&mut scene, "timeline").effects = vec![adjustment(Animated::Constant(f64::MAX))];
+    assert!(matches!(
+        scene.validate(),
+        Err(PlanError::Representation(_))
+    ));
+}
+
+#[test]
+fn effects_sample_the_transform_clock_inside_a_trimmed_fast_group() {
+    let mut scene = nested();
+    let time = parent(&mut scene);
+    time.source_in = exact(100_001, 2);
+    time.rate = exact(2, 1);
+    time.source_out = exact(3_000_000, 1);
+    let child = layer(&mut scene, "child");
+    child.interval.start = 100_000;
+    let amount = Animated::Keyframed(
+        vec![key(0., 0.), key(400_000., 400_000.)],
+        Default::default(),
+    );
+    child.effects.push(adjustment(amount.clone()));
+    let (source, transform) = clip(child);
+    source.rate = exact(1, 2);
+    transform.rotation_degrees = amount;
+    let p = Snapshot::new(&scene).unwrap();
+    for (root, local) in [(100_000, 150_000.5_f32), (200_000, 350_000.5)] {
+        let passes = p.passes(root);
+        let draw = &passes[0].draws[0];
+        assert_eq!(
+            draw.effects().collect::<Vec<_>>(),
+            [(EffectKind::Contrast, local)]
+        );
+        assert_eq!(
+            draw.params.rotation[0],
+            f64::from(local).to_radians().cos() as f32
+        );
+        assert_eq!(passes[1].draws[0].effects().len(), 0);
+    }
+}
+
+#[test]
+fn effects_are_on_the_capture_and_the_group_draw_only() {
+    let mut scene = nested();
+    let grade = adjustment(Animated::Constant(40.));
+    layer(&mut scene, "timeline").effects = vec![grade.clone()];
+    let root = scene.compositions.get_mut("timeline").unwrap();
+    root.tracks[0].layers.push(solid("next", 0..500_000));
+    root.transitions.push(crossfade("group", "next", 500_000));
+    let p = Snapshot::new(&scene).unwrap();
+    let passes = p.passes(100_000);
+    assert_eq!(passes.len(), 4);
+    let draws: Vec<_> = passes.iter().map(|p| &p.draws[0]).collect();
+    assert_eq!(
+        draws.iter().map(|d| d.effects().len()).collect::<Vec<_>>(),
+        [0, 1, 0, 0]
+    );
+    assert!(
+        matches!(draws[1].source, weftcut_video::TextureSource::Resource(i) if Some(i)==passes[0].target)
+    );
+    assert!(
+        matches!(draws[3].source, weftcut_video::TextureSource::Resource(i) if Some(i)==passes[1].target)
+    );
+    assert_eq!(draws[3].second, passes[2].target);
+}
+
+#[test]
+fn effects_quote_the_peak_on_the_root_grid_including_nested_draws() {
+    use weftcut_video::EFFECT_BYTES;
+    let mut scene = nested();
+    let plain = Snapshot::new(&scene).unwrap();
+    assert_eq!(plain.demand().effect_bytes, 0);
+    let grade = adjustment(Animated::Constant(-60.));
+    layer(&mut scene, "child").effects = vec![grade.clone(); 2];
+    let root = scene.compositions.get_mut("timeline").unwrap();
+    let mut late = solid("late", 500_000..1_000_000);
+    late.effects = vec![grade.clone(); 2];
+    let mut between = solid("between", 1..2);
+    between.effects = vec![grade.clone(); 9];
+    root.tracks[0].layers.extend([late, between]);
+    let at_cut = Snapshot::new(&scene).unwrap();
+    assert_eq!(at_cut.demand().effect_bytes, 2 * EFFECT_BYTES);
+    layer(&mut scene, "timeline").effects.push(grade);
+    let p = Snapshot::new(&scene).unwrap();
+    let peak = 3 * EFFECT_BYTES;
+    assert_eq!(p.demand().effect_bytes, peak);
+    let extra = weftcut_video::WORKING_BYTES + 2 * peak;
+    assert_eq!(p.demand().scene_bytes, plain.demand().scene_bytes + extra);
+    assert_eq!(
+        p.demand().texture_bytes,
+        plain.demand().texture_bytes + extra
+    );
+    assert_eq!(p.resources().len(), at_cut.resources().len());
+    for (t, count) in [(0, 3), (500_000, 3), (1_000_000, 0)] {
+        let passes = p.passes(t);
+        assert_eq!(
+            passes
+                .iter()
+                .flat_map(|p| &p.draws)
+                .map(|d| d.effects().len())
+                .sum::<usize>(),
+            count
+        );
+        assert_eq!(passes.len(), plain.passes(t).len());
+    }
 }

@@ -86,8 +86,8 @@ scene on this device and save the compiled pipeline for its output format.
 The root and its reachable Groups use BT.709. Supported inputs are 8-bit
 SDR video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
 Groups. Disabled tracks and audio do not enter the picture. Empty intervals
-clear to transparent. Unsupplied Text, Motif, effects, animated images, HDR and unsupported
-time maps require fallback. Still images open only after admission and must
+clear to transparent. Unsupplied Text, Motif, neighbourhood effects, animated images, HDR
+and unsupported time maps require fallback. Still images open only after admission and must
 match their declared dimensions.
 
 ## Supplied pictures
@@ -178,8 +178,24 @@ share a texture and a single charge in the scene quote.
 ## Layer evaluation
 
 Layer-local tracks use the shared evaluator for keyframes, tangents,
-extrapolation, XY motion and distance along a path. Transform, flip, crop,
-opacity and fades apply before composition. Snapshots with a non-Normal `blend_mode` fail compilation, so
+extrapolation, XY motion and distance along a path. Every picture layer can
+carry an ordered `Layer::effects` list. Each `Effect::amount` samples the
+same fractional local time as the transform. The layer shader samples the
+transformed picture and applies tint, opacity, fades and quad coverage.
+It runs brightness, contrast, saturation and highlights in list order,
+then cuts the result to the crop before blending or transition capture.
+A Group applies its chain when drawing the completed child canvas.
+
+These single-pixel operations add no passes or image targets. For a
+nonempty chain the last two words of the layer immediates select a range
+in one read-only storage buffer. The planner sweeps the visible root frame
+ranges of all placements, including nested instances. Each simultaneous
+effect costs `EFFECT_BYTES` in the buffer and the same in the upload.
+`Demand::effect_bytes` reports the peak buffer alone. Both costs are
+included in `scene_bytes` and `texture_bytes`. The device must support a
+fragment storage binding of that size. Empty chains use the plain pipeline.
+
+Snapshots with a non-Normal `blend_mode` fail compilation, so
 the desktop editor continues to render them with Pixi.
 
 Each Group instance has a separate placement path. Rational source phases
@@ -208,6 +224,13 @@ R'G'B'. Chroma is the nearest sample. The shared animation evaluator produces
 authored RGBA bytes for a solid colour, including interpolated keys. Once a
 source enters composition, Groups, transitions, opacity and fades retain
 working precision. Only RGBA8 delivery quantizes the composite to bytes.
+
+The [editor's colour matrices](../../src/renderer/render/effects/filters/colorMatrices.ts)
+act on straight RGB. In premultiplied form only the contrast offset needs
+an explicit alpha factor. [Highlights](../../src/renderer/render/effects/filters/highlightsSources.ts)
+uses clamped straight RGB and limits gain by the peak channel. Each
+intermediate clamps premultiplied channels independently to the unit
+interval, so an RGB channel can exceed alpha.
 
 Coverage is the area of the unit pixel inside the transformed crop.
 The shader intersects aligned intervals directly. At a rotated boundary it

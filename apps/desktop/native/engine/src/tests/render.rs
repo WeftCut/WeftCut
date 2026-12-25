@@ -90,6 +90,7 @@ fn description(d: FrameDesc, clips: &[(u8, i64, i64)]) -> SceneDescription {
         );
         tracks.push(Track {
             layers: vec![Layer {
+                effects: vec![],
                 id: format!("layer-{index}"),
                 interval: start..end,
                 input: LayerInput::VideoClip {

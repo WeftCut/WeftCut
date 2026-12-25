@@ -56,7 +56,7 @@ fn unknown_visual_layer_kind_is_a_refusal() {
 }
 
 #[test]
-fn effects_are_a_refusal() {
+fn malformed_effect_records_still_refuse_the_packet() {
     let mut p = project();
     p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] = json!([{}]);
     refused(&p, "effects present");
@@ -861,3 +861,86 @@ fn explicit_decode_paths_apply_only_to_used_video() {
 
 #[path = "picture_tests.rs"]
 mod pictures;
+
+#[test]
+fn effects_drop_disabled_and_unknown_entries_and_sample_in_list_order() {
+    use weftcut_video::{description::EffectKind::*, Snapshot};
+    let mut p = project();
+    let mut keys = animation();
+    let mut end = keys["value"][0].clone();
+    keys["value"][0]["t_us"] = json!(0);
+    keys["value"][0]["value"] = json!(-80);
+    end["id"] = json!("end");
+    end["value"] = json!(40);
+    end["t_us"] = json!(200_000);
+    keys["value"].as_array_mut().unwrap().push(end);
+    keys["extrapolate"]["after"] = json!("Offset");
+    let mut empty = animation();
+    empty["value"] = json!([]);
+    p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] = json!([
+        {"enabled":true,"kind":"highlights","params":{"amount":keys}},
+        {"enabled":false,"kind":"blur"},
+        {"enabled":false,"kind":"chromakey"},
+        {"enabled":false,"kind":"sharpen"},
+        {"enabled":false,"kind":"contrast","params":{"amount":"ignored"}},
+        {"enabled":true,"kind":"future","params":"ignored"},
+        {"enabled":true,"kind":"saturation","params":{"amount":{"mode":"Static","value":-150}}},
+        {"enabled":true,"kind":"brightness","params":{"another":5}},
+        {"enabled":true,"kind":"contrast","params":{"amount":empty}},
+        {"enabled":true,"kind":"brightness"},
+        {"enabled":true,"kind":"highlights","params":{"amount":null}},
+    ]);
+    let scene = describe(&p, &Default::default(), |_| Ok("clip".into())).unwrap();
+    let snapshot = Snapshot::new(&scene).unwrap();
+    for (time, amount) in [(100_000, -20.), (300_000, 100.)] {
+        assert_eq!(
+            snapshot.passes(time)[0].draws[0]
+                .effects()
+                .collect::<Vec<_>>(),
+            [
+                (Highlights, amount),
+                (Saturation, -150.),
+                (Brightness, 0.),
+                (Contrast, 0.),
+                (Brightness, 0.),
+                (Highlights, 0.)
+            ]
+        );
+    }
+}
+
+#[test]
+fn neighbourhood_effects_refuse_by_kind_and_layer_before_resolution() {
+    for kind in ["blur", "sharpen", "chromakey"] {
+        let mut p = project();
+        p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] =
+            json!([{"kind":kind,"enabled":true,"params":{}}]);
+        let result = describe(&p, &Default::default(), |_| panic!("opened media"));
+        assert!(matches!(result, Err(Error::Refused(message))
+            if message.contains(kind) && message.contains("base")));
+    }
+}
+
+#[test]
+fn ignored_effects_leave_no_draw_or_storage_changes() {
+    let plan = |p: &Value| {
+        let scene = describe(p, &Default::default(), |_| Ok("clip".into())).unwrap();
+        weftcut_video::Snapshot::new(&scene).unwrap()
+    };
+    let mut p = project();
+    let plain = plan(&p);
+    p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] =
+        json!([{"kind":"brightness","enabled":false},{"kind":"future","enabled":true}]);
+    let ignored = plan(&p);
+    assert_eq!(ignored.demand().effect_bytes, 0);
+    assert_eq!(ignored.demand().scene_bytes, plain.demand().scene_bytes);
+    assert_eq!(ignored.demand().texture_bytes, plain.demand().texture_bytes);
+    let passes = ignored.passes(0);
+    assert_eq!(passes.len(), 1);
+    assert_eq!(passes[0].draws.len(), 1);
+    assert_eq!(
+        passes[0].draws[0].params,
+        plain.passes(0)[0].draws[0].params
+    );
+    assert_eq!(passes[0].draws[0].effects().len(), 0);
+}

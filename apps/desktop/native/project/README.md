@@ -5,6 +5,15 @@ resolver to `describe`. Use `describe_with_explicit_paths` when the host
 must choose a decode path for each video. Both return a scene description
 or a typed error before any source file opens.
 
+## Layer effects
+
+The adapter keeps enabled brightness, contrast, saturation and highlights
+in list order. Their `amount` tracks use the transform animation reader.
+An unset or empty track gives zero, the neutral value in the
+[parameter catalog](../../src/shared/effects/params.ts). Slider ranges
+guide editing. Disabled and unknown effects are skipped. Enabled `blur`,
+`sharpen` and `chromakey` refuse the scene with the kind and layer ID.
+
 ## Text decisions
 
 For each enabled Text layer on an enabled track reachable from the root,
@@ -22,7 +31,7 @@ the walk take priority so the host can avoid rasterising a document that
 already needs fallback. The missing list precedes final scene validation
 and path resolution.
 
-Unsupported blends, effects, a Typewriter entrance, an unknown preset or
+Unsupported blends or effects, a Typewriter entrance, an unknown preset or
 a change between adjacent RGBA key values refuse even an explicit skip.
 Static values, single keys and equal key values are constant. The ordinary
 transform and opacity readers place the picture. The preview worker sets

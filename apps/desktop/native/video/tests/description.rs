@@ -16,6 +16,7 @@ fn scene(color: Animated<Rgba8>) -> SceneDescription {
                 duration_us: 1_000_000,
                 tracks: vec![Track {
                     layers: vec![Layer {
+                        effects: vec![],
                         id: "background".into(),
                         interval: 0..1_000_000,
                         input: LayerInput::SolidColor {

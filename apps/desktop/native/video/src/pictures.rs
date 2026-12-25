@@ -90,15 +90,7 @@ impl Snapshot {
                 end = span.end;
             }
         }
-        // At a common boundary the departing textures leave first.
-        events.sort_unstable();
-        let mut held = 0;
-        let mut peak = 0;
-        for (_, delta) in events {
-            held += delta;
-            peak = peak.max(held);
-        }
-        let peak = peak as u64;
+        let peak = crate::schedule::peak(events);
         let d = &mut self.demand;
         let update = |bytes: u64| {
             (bytes - d.picture_bytes)

@@ -65,6 +65,18 @@ pub(super) fn grouped<T: Eq, K: Eq>(
     })
 }
 
+// Negative changes sort first so a cut releases storage before acquiring it.
+pub(super) fn peak(mut events: Vec<(u64, i64)>) -> u64 {
+    events.sort_unstable();
+    let mut held = 0;
+    let mut peak = 0;
+    for (_, delta) in events {
+        held += delta;
+        peak = peak.max(held);
+    }
+    peak as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

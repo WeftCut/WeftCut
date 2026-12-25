@@ -217,7 +217,7 @@ fn changing_rasters_win_over_missing_even_with_an_empty_decision() {
 fn picture_refusals_precede_missing_and_empty_decisions() {
     for (field, value, feature) in [
         ("blend_mode", json!("Multiply"), "blend_mode"),
-        ("effects", json!([{}]), "effects"),
+        ("effects", json!([{"kind":"blur","enabled":true}]), "blur"),
         ("intro", json!("Spin"), "Spin"),
         ("outro", json!("Blink"), "Blink"),
         ("intro", json!(""), "intro"),

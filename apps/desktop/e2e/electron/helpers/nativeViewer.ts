@@ -15,6 +15,8 @@ export function expectedDelivery(mode: string | undefined) {
 export const textCanvasSwitches = ['--disable-accelerated-2d-canvas']
 
 export const interiorTolerance = 3
+/** An effect the engine refuses that leaves the picture as it is at its default. */
+export const refusedEffect = 'sharpen'
 
 export async function waitForProject(page: Page, projectId: string, timeout: number) {
   await page.waitForFunction(id => {

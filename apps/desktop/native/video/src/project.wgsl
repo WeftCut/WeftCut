@@ -9,6 +9,7 @@ struct Layer {
     tint: vec4f,
     transition: vec4f,
     pixel: vec2f,
+    effects: vec2u,
 }
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var linear: sampler;
@@ -36,9 +37,9 @@ fn strip(a: vec2f, b: vec2f, lo: vec2f, hi: vec2f) -> f32 {
     return dx * ((rectangle + trapezoid) / (high - low));
 }
 
-fn coverage(centre: vec2f, rotation: mat2x2f) -> f32 {
-    let a = (layer.crop.xy - layer.anchor) * layer.extent - centre;
-    let b = (layer.crop.zw - layer.anchor) * layer.extent - centre;
+fn coverage(centre: vec2f, rotation: mat2x2f, crop: vec4f) -> f32 {
+    let a = (crop.xy - layer.anchor) * layer.extent - centre;
+    let b = (crop.zw - layer.anchor) * layer.extent - centre;
     let lo = min(a, b);
     let hi = max(a, b);
     let r = abs(layer.rotation);
@@ -69,14 +70,28 @@ fn coverage(centre: vec2f, rotation: mat2x2f) -> f32 {
     return vec4f(xy / layer.canvas * vec2f(2,-2) + vec2f(-1,1), 0, 1);
 }
 
-@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+struct Sample {
+    rotation: mat2x2f,
+    centre: vec2f,
+    uv: vec2f,
+    rgba: vec4f,
+}
+
+fn project(p: vec4f) -> Sample {
     // From the pixel centre: interpolating across the larger quad is not exact
     // enough to land an unscaled picture on its own texels.
     let r = layer.rotation;
     let rotation = mat2x2f(r, vec2f(-r.y, r.x));
     let centre = (p.xy * layer.pixel - layer.position) * rotation;
     let uv = centre / layer.extent + layer.anchor;
-    var rgba = textureSampleLevel(picture, linear, uv, 0.) * layer.tint * layer.alpha * coverage(centre, rotation);
+    let rgba = textureSampleLevel(picture, linear, uv, 0.) * layer.tint * layer.alpha;
+    return Sample(rotation, centre, uv, rgba);
+}
+
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let sample = project(p);
+    let uv = sample.uv;
+    var rgba = sample.rgba * coverage(sample.centre, sample.rotation, layer.crop);
     let tr = layer.transition;
     if tr.x > 0. {
         let moving = tr.x == 3.;

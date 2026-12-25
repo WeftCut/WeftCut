@@ -95,6 +95,38 @@ fn timing(p: Record<'_>, still: bool) -> Result<ContentTime> {
     })
 }
 
+fn effects(layer: Record<'_>, id: &str) -> Result<Vec<Effect>> {
+    let mut chain = Vec::new();
+    for value in layer.optional("effects", array)?.unwrap_or_default() {
+        let e = record(value)?;
+        let enabled = e
+            .enabled()
+            .map_err(|_| refused(format!("invalid effects on {id}")))?;
+        if !enabled {
+            continue;
+        }
+        let kind = match e.text("kind")? {
+            "brightness" => EffectKind::Brightness,
+            "contrast" => EffectKind::Contrast,
+            "saturation" => EffectKind::Saturation,
+            "highlights" => EffectKind::Highlights,
+            name @ ("blur" | "sharpen" | "chromakey") => {
+                return Err(refused(format!("unsupported effect {name} on {id}")))
+            }
+            _ => continue,
+        };
+        let amount = match e.optional("params", record)? {
+            Some(params) => params.nullable("amount", |v| animated(record(v)?, number))?,
+            None => None,
+        };
+        let amount = amount
+            .filter(|track| !matches!(track, Animated::Keyframed(keys, _) if keys.is_empty()))
+            .unwrap_or(Animated::Constant(0.));
+        chain.push(Effect { kind, amount });
+    }
+    Ok(chain)
+}
+
 fn transition(r: Record<'_>) -> Result<Transition> {
     let spec = r.object("kind")?;
     let direction = || match spec.text("direction")? {
@@ -241,7 +273,6 @@ impl<'a> Builder<'a> {
                     continue;
                 }
                 let interval = l.time("t_start_us")?..l.time("t_end_us")?;
-                let effects = l.optional("effects", array)?;
                 let input = match kind {
                     "Text" => None,
                     _ => Some(self.input(params, id)?),
@@ -257,9 +288,7 @@ impl<'a> Builder<'a> {
                         refused(format!("{feature} on {id}"))
                     });
                 }
-                if effects.is_some_and(|v| !v.is_empty()) {
-                    return Err(refused(format!("unsupported effects on {id}")));
-                }
+                let effects = effects(l, id)?;
                 let input = if let Some(input) = input {
                     input
                 } else {
@@ -286,6 +315,7 @@ impl<'a> Builder<'a> {
                 layers.push(Layer {
                     id: id.into(),
                     interval,
+                    effects,
                     input,
                 });
             }

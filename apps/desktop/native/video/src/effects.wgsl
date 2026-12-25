@@ -1,0 +1,49 @@
+struct Effect {
+    kind: u32,
+    amount: f32,
+}
+@group(1) @binding(0) var<storage, read> chain: array<Effect>;
+
+const luma = vec3f(.2126, .7152, .0722);
+
+fn highlights(src: vec4f, percent: f32) -> vec4f {
+    let amount = clamp(percent, -1., 1.);
+    if amount == 0. || src.a < .0001 { return src; }
+    let rgb = saturate(src.rgb / src.a);
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    let tone = .5 * (dot(rgb, luma) + peak);
+    if tone <= .45 { return src; }
+    let t = (tone - .45) / .55;
+    var weight = 1.6 * t * t;
+    if amount > 0. { weight = pow(t, 1.25); }
+    let mapped = tone + .55 * amount * weight * (1. - t);
+    let scale = min(mapped / tone, 1. / peak);
+    return vec4f(rgb * scale * src.a, src.a);
+}
+
+fn adjust(src: vec4f, effect: Effect) -> vec4f {
+    // Premultiplication cancels the matrix filters' divide by alpha.
+    // Their additive offset still needs the factor of alpha.
+    let amount = effect.amount * .01;
+    let gain = 1. + amount;
+    switch effect.kind {
+        case 0u: { return vec4f(src.rgb * gain, src.a); }
+        case 1u: { return vec4f(src.rgb * gain - .5 * amount * src.a, src.a); }
+        case 2u: { return vec4f(mix(vec3f(dot(src.rgb, luma)), src.rgb, gain), src.a); }
+        default: { return highlights(src, amount); }
+    }
+}
+
+@fragment fn filtered(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let sample = project(p);
+    let area = coverage(sample.centre, sample.rotation, vec4f(0., 0., 1., 1.));
+    if area <= 0. { return vec4f(0.); }
+    var rgba = saturate(sample.rgba * area);
+    for (var i = layer.effects.x; i < layer.effects.y; i++) {
+        // Pixi's intermediate clamps premultiplied channels independently of alpha.
+        rgba = saturate(adjust(rgba, chain[i]));
+    }
+    // Only remove the fraction lost to crop. The quad edge already contributed once.
+    let kept = coverage(sample.centre, sample.rotation, layer.crop);
+    return rgba * (kept / area);
+}

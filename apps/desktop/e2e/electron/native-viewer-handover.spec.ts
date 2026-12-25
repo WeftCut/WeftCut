@@ -8,7 +8,7 @@ import { MIB, PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { RESOURCE_MEMORY_RANGE, WORK_FRACTION, type ResourceHolder } from '../../src/shared/resource-policy'
 import { importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { expectedDelivery, interiorTolerance, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
+import { expectedDelivery, interiorTolerance, refusedEffect, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
@@ -154,7 +154,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     expect((await screen()).picture?.delivery).toBe(expectedDelivery(mode))
     const decoder = Math.ceil(pixiShared ? previewDecoderMiB(width * height, 'shared')
       : await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
-    const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: 'brightness' })
+    const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: refusedEffect })
     const flip = (flip_h: boolean) => invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_h } })
     let effectId = await warm()
     await waitForPixi(page, layerId, 'refused', timeout)

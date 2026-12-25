@@ -2,6 +2,7 @@
 //! on the way out, by chains from `weftcut-color`.
 
 use super::{Draw, FrameDesc, PlaneLayout, Resource, Snapshot, TextureSource};
+mod effects;
 mod still;
 use super::scene::FramePlan;
 pub use still::{StillError, StillEvent, StillFailure, Stills};
@@ -29,6 +30,7 @@ pub struct Pipeline {
     device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
+    filtered: Option<RenderPipeline>,
     sampler: Sampler,
     image: RenderPipeline,
     image16: RenderPipeline,
@@ -110,6 +112,7 @@ impl Pipeline {
 /// One snapshot's working surfaces, input bindings and reusable draw storage.
 pub struct Compositor {
     plan: FramePlan,
+    effects: Option<effects::Effects>,
     made: std::cell::Cell<u64>,
     scene: std::sync::Weak<super::scene::Scene>,
     gpu: Pipeline,
@@ -159,12 +162,13 @@ impl Compositor {
         if cancelled() {
             return Ok(None);
         }
-        let gpu = match cached {
+        let mut gpu = match cached {
             Some(p) if p.device == *device && p.output() == output => p,
             Some(_) => return Err("incompatible pipeline".into()),
             None => Self::compile(device.clone(), queue.clone(), output)?,
         };
-        let mut compositor = Self::targets(gpu, width, height, prepared.images, snapshot);
+        let effects = effects::Effects::new(&mut gpu, snapshot.demand().effect_bytes)?;
+        let mut compositor = Self::targets(gpu, width, height, prepared.images, snapshot, effects);
         // Output changes can change the pipeline while the working texture stays valid.
         for (key, sample) in std::mem::take(&mut compositor.stills.pictures) {
             let sample = compositor.sample(&sample.view, &sample.view);
@@ -229,8 +233,7 @@ impl Compositor {
     }
 
     fn compile(device: Device, queue: Queue, output: OutputFormat) -> Result<Pipeline> {
-        let shader = device.create_shader_module(include_wgsl!("project.wgsl"));
-        let pipeline = render_pipeline(&device, &shader, WORKING_FORMAT, true);
+        let pipeline = effects::plain(&device);
         let convert = |from, to, format| conversion(&device, PICTURE, from, to, format);
         let image = convert(ColorDesc::SRGB_STRAIGHT, ColorDesc::WORKING, WORKING_FORMAT)?;
         let image16 = conversion(
@@ -261,6 +264,7 @@ impl Compositor {
             queue,
             pipeline,
             sampler,
+            filtered: None,
             image,
             image16,
             output,
@@ -280,6 +284,7 @@ impl Compositor {
         height: u32,
         stills: Stills,
         snapshot: &Snapshot,
+        effects: Option<effects::Effects>,
     ) -> Self {
         let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC;
         let working = target(&gpu.device, width, height, WORKING_FORMAT, usage);
@@ -287,7 +292,8 @@ impl Compositor {
             stills,
             scene: std::sync::Arc::downgrade(&snapshot.scene),
             plan: FramePlan::new(snapshot),
-            made: std::cell::Cell::new(1),
+            made: std::cell::Cell::new(1 + u64::from(effects.is_some())),
+            effects,
             working: working.create_view(&Default::default()),
             out: None,
             resources: Vec::with_capacity(snapshot.resources().len()),
@@ -308,6 +314,11 @@ impl Compositor {
             ));
         }
         compositor
+    }
+
+    /// Resident parameter storage across all passes of this scene.
+    pub fn effect_bytes(&self) -> u64 {
+        self.effects.as_ref().map_or(0, |e| e.buffer.size())
     }
 
     /// Cumulative texture views, bind groups and command encoders created by
@@ -619,6 +630,7 @@ impl Compositor {
             return Err("wrong device, scene or timestamp".into());
         }
         self.plan.render(snapshot, t);
+        let mut next_effect = 0u32;
         for pass in self.plan.passes() {
             let target = match pass.target {
                 Some(i) => &self.resources.get(i).ok_or("missing target")?.view,
@@ -652,10 +664,28 @@ impl Compositor {
                         self.resources.get(i).ok_or("missing resource")?
                     }
                 };
+                let mut params = Self::parameters(draw, target.texture())?;
+                let count = draw.effects().len();
+                if count != 0 {
+                    let effects = self.effects.as_ref().ok_or("missing effect storage")?;
+                    // The last two words of the layer immediates follow the pixel footprint.
+                    params[104..108].copy_from_slice(&next_effect.to_le_bytes());
+                    next_effect += count as u32;
+                    params[108..].copy_from_slice(&next_effect.to_le_bytes());
+                    render.set_pipeline(&effects.pipeline);
+                    render.set_bind_group(1, &effects.group, &[]);
+                }
                 render.set_bind_group(0, &source.group, &[]);
-                render.set_immediates(0, &Self::parameters(draw, target.texture())?);
+                render.set_immediates(0, &params);
                 render.draw(0..4, 0..1);
+                if count != 0 {
+                    render.set_pipeline(&self.gpu.pipeline);
+                }
             }
+        }
+        if let Some(size) = BufferSize::new(u64::from(next_effect) * crate::EFFECT_BYTES) {
+            let effects = self.effects.as_ref().unwrap();
+            effects.upload(self.queue(), &self.plan, size)?;
         }
         if let Some(out) = &self.out {
             out.encode(&mut commands.encoder);
@@ -795,18 +825,20 @@ fn conversion(
         label: None,
         source: ShaderSource::Wgsl((chain + load + include_str!("convert.wgsl")).into()),
     });
-    Ok(render_pipeline(device, &module, format, false))
+    Ok(render_pipeline(device, &module, format, "fs", None, false))
 }
 
 fn render_pipeline(
     device: &Device,
     shader: &ShaderModule,
     format: TextureFormat,
+    fragment: &str,
+    layout: Option<&PipelineLayout>,
     blend: bool,
 ) -> RenderPipeline {
     device.create_render_pipeline(&RenderPipelineDescriptor {
         label: None,
-        layout: None,
+        layout,
         vertex: VertexState {
             module: shader,
             entry_point: Some("vs"),
@@ -815,7 +847,7 @@ fn render_pipeline(
         },
         fragment: Some(FragmentState {
             module: shader,
-            entry_point: Some("fs"),
+            entry_point: Some(fragment),
             compilation_options: Default::default(),
             targets: &[Some(ColorTargetState {
                 format,

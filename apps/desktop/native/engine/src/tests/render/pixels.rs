@@ -59,6 +59,7 @@ fn still(name: &str, x: f64, scale: f64) -> Layer {
     };
     t.scale[0] = Animated::Constant(scale);
     Layer {
+        effects: vec![],
         id: name.into(),
         interval: 0..10 * PERIOD,
         input: LayerInput::StillImage {
@@ -120,6 +121,7 @@ fn stills_nested_group_and_crossfade_compose_without_decoder_admission() {
         y: Animated::Constant(0.),
     };
     let group = Layer {
+        effects: vec![],
         id: "group".into(),
         interval: 0..10 * PERIOD,
         input: LayerInput::NestedComposition {
@@ -609,6 +611,33 @@ fn coverage(position: (f64, f64), scale: f64, degrees: f64) -> Captured {
 }
 
 #[test]
+fn plain_crop_covers_only_the_intersection_even_when_flipped() {
+    let run = Run::new();
+    lock(&run.rasters).insert(1, Arc::new(vec![255; 4 * 4 * 4]));
+    for flipped in [false, true] {
+        let mut tile = supplied::raster(1, if flipped { 4. } else { 0. });
+        let LayerInput::Picture {
+            picture, transform, ..
+        } = &mut tile.input
+        else {
+            unreachable!()
+        };
+        picture.extent = SIZE;
+        transform.flipped[0] = flipped;
+        // The crop covers [1, 3.25] horizontally and [0.5, 3] vertically in source pixels.
+        transform.crop = [0.25, 0.125, 0.8125, 0.75];
+        let _h = run.start(supplied::supplied(vec![tile], 1));
+        let p = run.picture();
+        for (y, height) in [0.5, 1., 1., 0.].into_iter().enumerate() {
+            for (x, width) in [0., 1., 1., 0.25].into_iter().enumerate() {
+                pixel(&p, if flipped { 3 - x } else { x }, y, [width * height; 4]);
+            }
+        }
+    }
+    run.stop();
+}
+
+#[test]
 fn slanted_edges_and_corners_cover_their_intersection_area() {
     let p = coverage((4., 0.5), 1., 45.);
     let check = |x: usize, y: usize, area: f64| {
@@ -722,6 +751,7 @@ fn deleting_and_restoring_the_last_group_layer_reveals_the_parent() {
             .unwrap()
             .tracks
             .push(track(Layer {
+                effects: vec![],
                 id: "group".into(),
                 interval: 0..PERIOD,
                 input: LayerInput::NestedComposition {
@@ -894,4 +924,5 @@ fn render_divisor_keeps_partial_coverage_on_a_one_pixel_axis() {
     }
     run.stop();
 }
+mod effects;
 pub(super) mod supplied;

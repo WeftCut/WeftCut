@@ -166,7 +166,7 @@ fn drawable(limit: f64) -> Result<()> {
         Ok(())
     } else {
         Err(PlanError::Representation(
-            "transform exceeds drawing precision".into(),
+            "animation exceeds drawing precision".into(),
         ))
     }
 }
@@ -387,6 +387,10 @@ impl SceneDescription {
                     })
                 };
                 let span = l.interval.end.abs_diff(l.interval.start) as f64;
+                for effect in &l.effects {
+                    check(validate_animated(&effect.amount, f64::is_finite))?;
+                    check(drawable(magnitude(&effect.amount, span)))?;
+                }
                 let medium = |key: &str| {
                     self.media
                         .get(key)
@@ -495,6 +499,7 @@ impl SceneDescription {
 #[derive(Default)]
 struct Assets<'a> {
     names: HashMap<&'a str, Arc<str>>,
+    effects: HashMap<(&'a str, &'a str), super::scene::Chain>,
     transforms: HashMap<(&'a str, &'a str), Arc<Transform>>,
     colors: HashMap<(&'a str, &'a str), Arc<super::animation::Track<weftcut_eval::Rgba8>>>,
     sources: HashMap<&'a str, Arc<Source>>,
@@ -508,6 +513,7 @@ struct Builder<'a> {
     images: HashMap<(&'a std::path::Path, Size), usize>,
     white: Option<usize>,
     placements: Vec<Arc<str>>,
+    effect_events: Vec<(u64, i64)>,
     assets: Assets<'a>,
     grid: Grid,
 }
@@ -688,10 +694,29 @@ impl<'a> Builder<'a> {
                         })
                         .clone()
                 });
+                let effects = (!layer.effects.is_empty()).then(|| {
+                    let count = layer.effects.len() as i64;
+                    self.effect_events
+                        .push((self.grid.lower_bound(interval.start), count));
+                    self.effect_events
+                        .push((self.grid.lower_bound(interval.end), -count));
+                    self.assets
+                        .effects
+                        .entry(key)
+                        .or_insert_with(|| {
+                            layer
+                                .effects
+                                .iter()
+                                .map(|e| (e.kind, e.amount.clone().into()))
+                                .collect()
+                        })
+                        .clone()
+                });
                 indices.insert(id, scene.layers.len());
                 scene.layers.push(Layer {
                     interval,
                     clock: local,
+                    effects,
                     span,
                     transform,
                     input,
@@ -821,6 +846,7 @@ impl Snapshot {
             images: Default::default(),
             white: None,
             assets: Default::default(),
+            effect_events: vec![],
             placements: vec![],
             grid,
         };
@@ -828,6 +854,7 @@ impl Snapshot {
         let Builder {
             mut clips,
             mut resources,
+            effect_events,
             pictures,
             ..
         } = builder;
@@ -839,9 +866,10 @@ impl Snapshot {
         }
         let area = |(w, h): Size| u64::from(w).checked_mul(u64::from(h));
         let (first, decoder_sizes) = decoder_layout(&mut clips, |_| ())?;
+        let effect_bytes = schedule::peak(effect_events) * super::EFFECT_BYTES;
         let scene_bytes = resources
             .iter()
-            .try_fold(0u64, |total, resource| {
+            .try_fold(2 * effect_bytes, |total, resource| {
                 let resource_bytes = match resource {
                     // The upload lives beside the still while it is converted.
                     Resource::Image(..) => WORKING_BYTES + crate::STILL_BYTES,
@@ -868,6 +896,7 @@ impl Snapshot {
                 texture_bytes,
                 scene_bytes,
                 picture_bytes: 0,
+                effect_bytes,
             },
         };
         for plan in snapshot.pictures.values_mut() {

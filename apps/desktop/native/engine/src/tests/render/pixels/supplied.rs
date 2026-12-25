@@ -9,6 +9,7 @@ pub(in crate::tests::render) fn raster(key: u64, x: f64) -> Layer {
         y: Animated::Constant(0.),
     };
     Layer {
+        effects: vec![],
         id: format!("tile-{x}"),
         interval: 0..10 * PERIOD,
         input: LayerInput::Picture {

@@ -165,6 +165,9 @@ pub const RGBA8_BYTES: u64 = 4;
 /// Bytes per pixel of every picture composition writes to.
 pub const WORKING_BYTES: u64 = 8;
 
+/// One opcode and one f32 amount in the fragment storage buffer.
+pub const EFFECT_BYTES: u64 = 8;
+
 /// Peak simultaneous cursors, and the bytes of the pictures composition itself
 /// allocates. What a cursor's input costs depends on how it is decoded, so the
 /// engine adds that.
@@ -176,6 +179,8 @@ pub struct Demand {
     pub texture_bytes: u64,
     /// Peak for supplied pictures alone, included in both totals.
     pub picture_bytes: u64,
+    /// Peak parameter buffer size. The quote also reserves its upload.
+    pub effect_bytes: u64,
     /// Scene resources excluding canvases and decoder inputs.
     pub scene_bytes: u64,
 }

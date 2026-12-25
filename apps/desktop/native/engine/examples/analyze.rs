@@ -85,6 +85,7 @@ fn snapshot() -> Result<Snapshot, String> {
     let zero = Animated::Constant(0.);
     let one = Animated::Constant(1.);
     let layer = Layer {
+        effects: vec![],
         id: "foreground".into(),
         interval: 0..DURATION,
         input: LayerInput::VideoClip {

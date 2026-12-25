@@ -296,3 +296,20 @@ fn suspension_requires_a_live_attempt_and_a_sent_notification() {
     desk.stop(Ending::Transport);
     assert!(!reports.source_failed(session, &failure));
 }
+
+#[test]
+fn viewer_stage_keeps_the_ordered_layer_effects() {
+    use weftcut_video::description::EffectKind::*;
+    let mut packet = super::tests::support::stage(1, 1);
+    packet.project["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] = serde_json::json!([
+        {"kind":"saturation","enabled":true,"params":{"amount":{"mode":"Static","value":-75}}},
+        {"kind":"brightness","enabled":true,"params":{"amount":{"mode":"Static","value":20}}}
+    ]);
+    let (stage, _) = compile(packet, &w::Mode::Viewer).ok().unwrap();
+    assert_eq!(
+        stage.snapshot.passes(0)[0].draws[0]
+            .effects()
+            .collect::<Vec<_>>(),
+        [(Saturation, -75.), (Brightness, 20.)]
+    );
+}

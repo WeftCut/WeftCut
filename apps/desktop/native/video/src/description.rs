@@ -56,8 +56,28 @@ pub struct Layer {
     pub id: String,
     /// Half-open interval in composition microseconds.
     pub interval: Range<i64>,
+    /// Enabled effects in application order, before crop and transition capture.
+    pub effects: Vec<Effect>,
     /// Picture and placement parameters.
     pub input: LayerInput,
+}
+
+/// A colour adjustment in display-gamma BT.709.
+#[derive(Clone)]
+pub struct Effect {
+    pub kind: EffectKind,
+    /// Layer-local percentage. Zero is neutral.
+    pub amount: Animated<f64>,
+}
+
+/// Discriminants are the opcodes in effects.wgsl.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum EffectKind {
+    Brightness,
+    Contrast,
+    Saturation,
+    Highlights,
 }
 
 /// Picture sources supported by the planner.

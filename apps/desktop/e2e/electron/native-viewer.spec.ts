@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
 import type { PictureIdentity, Screen, Tick } from '../../src/shared/nativeViewer'
 import { forceCloseApp, importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { expectedDelivery, waitForProject } from './helpers/nativeViewer'
+import { expectedDelivery, refusedEffect, waitForProject } from './helpers/nativeViewer'
 import { alive } from './helpers/standIn'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
@@ -332,7 +332,7 @@ test('each transport break advances once and every playing tick borrows only a d
       return p.compositions[p.root_id].tracks.flatMap(t => t.layers).find(l => l.params.kind === 'Color')!.id
     })
     const before = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!)
-    await invokeCmd(page, 'add_effect', { layerId: color, kind: 'brightness' })
+    await invokeCmd(page, 'add_effect', { layerId: color, kind: refusedEffect })
     await page.waitForFunction(count => {
       const api = window.__weftcutTest!
       const s = api.nativeVideoScreen!()
@@ -345,7 +345,7 @@ test('each transport break advances once and every playing tick borrows only a d
       const probe = api.previewResourceProbe()!
       return api.nativeVideoScreen!()?.owner === 'pixi' && probe.playing && probe.positionUs > at
     }, at, { timeout })
-    // Default brightness is neutral. Compare the same translucent fill
+    // The refused effect is neutral at its default. Compare the same translucent fill
     // through the same backend's PNG readback under both owners.
     expect(await capturedPixel(page, 70, 50)).toEqual(shown)
     await invokeCmd(page, 'project_undo')
