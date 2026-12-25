@@ -24,25 +24,10 @@ pub struct Frame {
 impl Grid {
     /// Accepts positive rates up to one frame per microsecond and a positive exclusive end.
     pub fn new(num: u32, den: u32, duration_us: i64) -> Result<Self, ConfigError> {
-        let unit = i128::from(US_PER_SEC) * i128::from(den);
-        let n = i128::from(num);
-        if n == 0 || n > unit {
-            return Err(ConfigError::Rate);
-        }
-        if duration_us <= 0 {
-            return Err(ConfigError::Duration);
-        }
-        // eval's frame_count probes the first invisible timestamp, which can exceed i64.
-        // Solve i*unit + floor(n/2) < duration*n instead. The product uses at most 95 bits.
-        let end = (i128::from(duration_us) * n - 1 - n / 2) / unit;
-        let index = u64::try_from(end).map_err(|_| ConfigError::Duration)?;
+        let index = Self::index_before(num, den, duration_us.max(0) as u128)?;
         let last = Frame {
             index,
-            position_us: time_us_at_frame(
-                i64::try_from(end).map_err(|_| ConfigError::Duration)?,
-                num,
-                den,
-            ),
+            position_us: time_us_at_frame(index as i64, num, den),
         };
         Ok(Self {
             num,
@@ -50,6 +35,22 @@ impl Grid {
             duration_us,
             last,
         })
+    }
+
+    /// Last canonical timestamp index strictly before a positive microsecond end.
+    pub fn index_before(num: u32, den: u32, end_us: u128) -> Result<u64, ConfigError> {
+        let unit = US_PER_SEC as u128 * u128::from(den);
+        let n = u128::from(num);
+        if n == 0 || n > unit {
+            return Err(ConfigError::Rate);
+        }
+        if end_us == 0 {
+            return Err(ConfigError::Duration);
+        }
+        // eval's frame_count probes the first invisible timestamp, which can exceed i64.
+        // Solve i*unit + floor(n/2) < end_us*n instead. The unit is at most 52 bits,
+        // so an overflowing product already implies an index beyond u64.
+        Ok(((end_us.saturating_mul(n) - 1 - n / 2) / unit).min(u128::from(u64::MAX)) as u64)
     }
 
     /// Tests for a canonical timestamp inside the composition.

@@ -26,7 +26,7 @@ fn cues(lead: u32, behind: u32, times: &[(u64, i64, i64)]) -> Stage {
 
 impl Playback {
     fn inputs(&self) -> Vec<u64> {
-        self.g.requests.iter().map(|d| d.key).collect()
+        self.g.requests.iter().map(|d| d.id.key).collect()
     }
 
     fn frame(&mut self, publication: u64, index: u64, expected: &[u64]) -> Vec<u8> {
@@ -181,7 +181,7 @@ fn picture_failure_names_the_key_before_replacement_and_during_idle_preparation(
             .unwrap();
         p.drive(|p| !p.g.delayed.is_empty());
         let d = p.g.requests.last().unwrap();
-        assert_eq!((d.session, d.key, d.extent), (h.id, key, (2, 2)));
+        assert_eq!((d.session, d.id.key, d.extent), (h.id, key, (2, 2)));
         let reply = p.g.delayed.pop().unwrap();
         p.seek(key, PERIOD);
         assert_eq!(p.frame(key, 1, &[1]), first);
@@ -333,4 +333,175 @@ fn picture_abandoning_a_live_request_signals_host_loss() {
     assert_eq!(p.end().reason, EndReason::HostGone);
     assert!(p.g.withdrawn.is_empty());
     assert!(p.frames.try_recv().is_err());
+}
+
+fn indexed(rate: Exact, lead: u32, behind: u32) -> Stage {
+    sequence_stage(31, 1, rate, lead, behind)
+}
+
+fn sequence_stage(key: u64, divisor: u16, rate: Exact, lead: u32, behind: u32) -> Stage {
+    let mut layer = raster(key, 0.);
+    let LayerInput::Picture { picture, .. } = &mut layer.input else {
+        panic!()
+    };
+    picture.sequence = Some(PictureSequence {
+        frames: 18,
+        grid: (10, 1),
+        start_us: Exact::ZERO,
+        rate,
+        divisor: divisor.try_into().unwrap(),
+    });
+    let mut stage = supplied(vec![layer], 1);
+    stage.policy = stage
+        .policy
+        .with_picture_window(PictureWindow { lead, behind });
+    stage
+}
+
+#[test]
+fn sequence_requests_only_entries_and_evicts_before_upload_on_play_and_bidirectional_seeks() {
+    use std::collections::BTreeSet;
+    for (num, den) in [(1, 2), (2, 1)] {
+        let mut p = Playback::new(indexed(Exact::new(num, den).unwrap(), 2, 1), vec![]);
+        p.g.prompt = true;
+        let content = |i: i64| (i * num / den).min(17) as u32;
+        let mut previous = BTreeSet::new();
+        let mut total = 0;
+        for (step, i) in [0i64, 1, 2, 3, 4, 5, 6, 7, 1, 9, 6].into_iter().enumerate() {
+            if step < 8 {
+                p.at(i * PERIOD)
+            } else {
+                p.seek(step as u64, i * PERIOD)
+            }
+            let got = p.picture(step as u64 + 1);
+            assert_eq!(got.summary.frame.index, i as u64);
+            assert_eq!(&got.bytes[..8], &rows(31 + u64::from(content(i)))[..8]);
+            let mut expected: BTreeSet<_> = (i..=(i + 2).min(9)).map(content).collect();
+            if i > 0 && previous.contains(&content(i - 1)) {
+                expected.insert(content(i - 1));
+            }
+            let held: Vec<_> = p.d.resident_ids().iter().map(|id| id.frame).collect();
+            assert_eq!(held, expected.iter().copied().collect::<Vec<_>>());
+            let requested: Vec<_> = p.g.requests[total..].iter().map(|d| d.id.frame).collect();
+            assert_eq!(
+                requested,
+                expected.difference(&previous).copied().collect::<Vec<_>>()
+            );
+            assert!(p.g.uploads.iter().all(|w| w.upgrade().is_none()));
+            total = p.g.requests.len();
+            previous = expected;
+        }
+        p.park();
+    }
+}
+
+#[test]
+fn sequence_lateness_keeps_the_draw_waiting_and_seek_rejects_a_crossing_frame() {
+    let mut p = Playback::new(indexed(Exact::ONE, 0, 1), vec![]);
+    p.g.prompt = true;
+    p.frame(1, 0, &[31]);
+    p.g.prompt = false;
+    p.at(PERIOD);
+    p.drive(|p| !p.g.delayed.is_empty());
+    let late = p.g.delayed.pop().unwrap();
+    assert!(matches!(p.tick(), Next::Wait(_)));
+    assert!(p.frames.try_recv().is_err());
+    assert_eq!(p.counters().scheduling.completed, 1);
+    p.seek(2, 8 * PERIOD);
+    p.drive(|p| !p.g.delayed.is_empty());
+    assert_eq!(late.answer(Ok(rows(32))), Err(Closed));
+    assert_eq!(
+        p.g.requests[2..]
+            .iter()
+            .map(|q| q.id.frame)
+            .collect::<Vec<_>>(),
+        [8]
+    );
+    let current = p.g.delayed.pop().unwrap();
+    assert!(matches!(p.tick(), Next::Wait(_)));
+    assert!(p.frames.try_recv().is_err());
+    current.answer(Ok(rows(39))).unwrap();
+    assert_eq!(&p.frame(2, 8, &[31])[..8], &rows(39)[..8]);
+    p.park();
+}
+
+#[test]
+fn sequence_late_completion_is_unpublished_and_recovers_on_the_current_grid_frame() {
+    let mut p = Playback::new(indexed(Exact::ONE, 0, 0), vec![]);
+    p.g.prompt = true;
+    p.frame(1, 0, &[31]);
+    p.g.prompt = false;
+    p.at(PERIOD);
+    p.drive(|p| !p.g.delayed.is_empty());
+    let late = p.g.delayed.pop().unwrap();
+    p.at(3 * PERIOD);
+    p.g.prompt = true;
+    late.answer(Ok(rows(32))).unwrap();
+    assert_eq!(&p.frame(2, 3, &[31])[..8], &rows(34)[..8]);
+    assert_eq!(p.counters().scheduling.late_at_completion, 1);
+    assert_eq!(p.counters().scheduling.skipped_grid_frames, 1);
+    p.park();
+}
+
+#[test]
+fn sequence_replacement_reuses_the_window_only_for_matching_keys_and_divisors() {
+    let stage = |key, div| sequence_stage(key, div, Exact::ONE, 2, 1);
+    let mut p = Playback::new(stage(31, 1), vec![]);
+    p.g.prompt = true;
+    p.frame(1, 0, &[31; 3]);
+    p.at(PERIOD);
+    p.frame(2, 1, &[31; 4]);
+    let requests = p.g.requests.len();
+    p.replace(stage(31, 1), PERIOD);
+    p.frame(1, 1, &[31; 4]);
+    assert_eq!(p.g.requests.len(), requests);
+    assert_eq!(p.counters().decoder.stills_reused, 4);
+    for (key, divisor) in [(32, 1), (32, 2), (32, 4)] {
+        let before = p.g.requests.len();
+        p.replace(stage(key, divisor), PERIOD);
+        p.frame(1, 1, &[key; 3]);
+        assert_eq!(p.counters().decoder.stills_reused, 0);
+        let asked: Vec<_> = p.g.requests[before..]
+            .iter()
+            .map(|q| (q.id.key, q.id.frame, q.id.divisor))
+            .collect();
+        assert_eq!(
+            asked,
+            [(key, 1, divisor), (key, 2, divisor), (key, 3, divisor)]
+        );
+    }
+    p.park();
+}
+
+#[test]
+fn picture_seek_orders_by_first_use_and_only_retains_the_tail() {
+    let mut p = Playback::new(
+        cues(
+            2,
+            2,
+            &[
+                (80, 2, 3),
+                (70, 3, 4),
+                (60, 4, 5),
+                (30, 5, 6),
+                (10, 6, 7),
+                (30, 7, 8),
+            ],
+        ),
+        vec![],
+    );
+    p.g.prompt = true;
+    p.frame(1, 0, &[80]);
+    p.seek(2, 4 * PERIOD);
+    p.frame(2, 4, &[10, 30, 60, 80]);
+    assert_eq!(p.inputs(), [80, 60, 30, 10]);
+    assert_eq!(
+        p.g.requests.iter().map(|r| r.first_use).collect::<Vec<_>>(),
+        [2, 4, 5, 6]
+    );
+    assert_eq!(p.g.scene_bytes, 5 * 4 * (STILL_BYTES + WORKING_BYTES));
+    p.seek(3, 5 * PERIOD);
+    p.frame(3, 5, &[10, 30, 60]);
+    assert_eq!(p.inputs(), [80, 60, 30, 10]);
+    p.park();
 }

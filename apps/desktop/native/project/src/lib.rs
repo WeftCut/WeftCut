@@ -19,6 +19,8 @@ use wire::*;
 pub struct Pictures {
     /// Host decisions by layer ID. A present None skips the layer.
     pub layers: BTreeMap<String, Option<PictureSource>>,
+    /// Resolved Motif sequences by layer ID. A present None skips the layer.
+    pub sequences: BTreeMap<String, Option<PictureSource>>,
     /// Round stationary, unrotated text to composition pixels.
     pub snap_at_rest: bool,
 }
@@ -284,6 +286,29 @@ impl<'a> Builder<'a> {
                 let interval = l.time("t_start_us")?..l.time("t_end_us")?;
                 let input = match kind {
                     "Text" => None,
+                    "Motif" => {
+                        let Some(binding) = self.pictures.sequences.get(id) else {
+                            return Err(refused(format!("unsupported layer {id}")));
+                        };
+                        let Some(picture) = binding else { continue };
+                        if picture.sequence.is_none() {
+                            return Err(refused(format!("unsupported layer {id}")));
+                        }
+                        Some(LayerInput::Picture {
+                            picture: PictureSource {
+                                frame: None,
+                                ..*picture
+                            },
+                            transform: animation::sprite_transform(params).map_err(
+                                |e| match e {
+                                    Error::Refused(reason) => refused(format!("{reason} on {id}")),
+                                    _ => invalid(format!("{e} on {id}")),
+                                },
+                            )?,
+                            motion: EdgeMotion::default(),
+                            snap_at_rest: false,
+                        })
+                    }
                     _ => Some(self.input(params, id)?),
                 };
                 if params
@@ -291,7 +316,7 @@ impl<'a> Builder<'a> {
                     .is_some_and(|mode| mode != "Normal")
                 {
                     let feature = "unsupported blend_mode: expected Normal";
-                    return Err(if input.is_some() {
+                    return Err(if input.is_some() && kind != "Motif" {
                         refused(feature)
                     } else {
                         refused(format!("{feature} on {id}"))

@@ -137,7 +137,7 @@ pub enum LayerInput {
         /// Layer geometry and opacity.
         transform: Transform,
     },
-    /// An immutable host raster with per-placement geometry and motion.
+    /// A host sequence with per-placement geometry and motion.
     Picture {
         /// The same key promises the same extent and pixels across stages.
         picture: PictureSource,
@@ -310,12 +310,29 @@ pub struct SourceColor {
 /// Placement of an embedder's straight sRGB RGBA8 raster.
 #[derive(Clone, Copy)]
 pub struct PictureSource {
-    /// Embedder identity, independent of the media namespace.
+    /// One key promises identical logical extent and pixels per frame across stages.
     pub key: u64,
+    /// None is one full-size frame.
+    pub sequence: Option<PictureSequence>,
     /// Natural pixel dimensions.
     pub extent: (u32, u32),
     /// Anchor reference rectangle. None uses the whole raster.
     pub frame: Option<AnchorFrame>,
+}
+
+/// Host-resolved mapping and storage for an indexed picture.
+#[derive(Clone, Copy, Debug)]
+pub struct PictureSequence {
+    /// Positive count. The final frame holds.
+    pub frames: u32,
+    /// Content frames per second, independent of the root grid.
+    pub grid: (u32, u32),
+    /// Fractional content microseconds at the layer start.
+    pub start_us: Exact,
+    /// Positive layer-local playback rate.
+    pub rate: Exact,
+    /// Negotiated read divisor. Hosts supplying full size use one.
+    pub divisor: std::num::NonZeroU16,
 }
 
 /// A rectangle in raster pixels. It need not intersect the raster.

@@ -729,6 +729,7 @@ fn picture_frame_changes_only_the_pivot_before_signed_scaling_and_rotation() {
     transform.flipped[0] = true;
     layer.input = LayerInput::Picture {
         picture: PictureSource {
+            sequence: None,
             key: 8,
             extent: (8, 4),
             frame: None,
@@ -788,6 +789,7 @@ fn picture_inputs_fail_in_planning_by_key_and_cause() {
     let transform = clip(l).1.clone();
     let input = |extent, frame| LayerInput::Picture {
         picture: PictureSource {
+            sequence: None,
             key: 42,
             extent,
             frame,
@@ -885,6 +887,7 @@ fn picture_lookup_skips_a_child_outside_the_parent_trim() {
     child.interval = 1_000_000..1_500_000;
     child.input = LayerInput::Picture {
         picture: PictureSource {
+            sequence: None,
             key: 7,
             extent: (2, 1),
             frame: None,
@@ -896,10 +899,17 @@ fn picture_lookup_skips_a_child_outside_the_parent_trim() {
     assert!(Snapshot::new(&s).unwrap().pictures().is_empty());
     layer(&mut s, "child").interval.start -= 1;
     let snapshot = Snapshot::new(&s).unwrap();
-    assert!(snapshot.pictures()[&7].draws().is_empty());
+    assert!(snapshot.pictures()[&7]
+        .draws(0)
+        .cloned()
+        .collect::<Vec<_>>()
+        .is_empty());
     layer(&mut s, "child").interval.start = 966_667;
     assert_eq!(
-        Snapshot::new(&s).unwrap().pictures()[&7].draws(),
+        Snapshot::new(&s).unwrap().pictures()[&7]
+            .draws(0)
+            .cloned()
+            .collect::<Vec<_>>(),
         std::slice::from_ref(&(29..30))
     );
 }
@@ -919,6 +929,7 @@ fn picture_snap_follows_position_including_slides_but_ignores_opacity() {
         y: Animated::Constant(-1.875),
     };
     let picture = PictureSource {
+        sequence: None,
         key: 1,
         extent: (4, 2),
         frame: None,
@@ -980,6 +991,7 @@ fn picture_snap_rounds_origin_ties_right_and_up_without_resizing() {
         };
         layer(&mut scene, "timeline").input = LayerInput::Picture {
             picture: PictureSource {
+                sequence: None,
                 key: 1,
                 extent: (3, 5),
                 frame: None,
@@ -1020,6 +1032,7 @@ fn picture_snap_ignores_motion_outside_the_layer_and_rounds_negative_x_ties_righ
     };
     l.input = LayerInput::Picture {
         picture: PictureSource {
+            sequence: None,
             key: 1,
             extent: (1, 1),
             frame: None,
@@ -1042,6 +1055,7 @@ fn cue(id: usize, key: u64, width: u32, interval: std::ops::Range<i64>) -> Layer
         interval,
         input: LayerInput::Picture {
             picture: PictureSource {
+                sequence: None,
                 key,
                 extent: (width, 1),
                 frame: None,
@@ -1085,7 +1099,7 @@ fn picture_peak_counts_only_simultaneous_keys_including_both_policy_edges() {
             let middle = &s.pictures()[&1];
             for frame in 0..30 {
                 assert_eq!(
-                    middle.resident(frame, window),
+                    middle.resident(frame, window).next().is_some(),
                     (10 - u64::from(lead)..20 + u64::from(behind)).contains(&frame)
                 );
             }
@@ -1117,17 +1131,27 @@ fn picture_union_survives_trims_rates_and_transition_captures() {
         kind: TransitionKind::Crossfade,
     });
     let mut s = Snapshot::new(&s).unwrap();
-    assert_eq!(s.pictures()[&7].draws(), &[0..6, 8..10]);
-    assert_eq!(s.pictures()[&8].draws(), std::slice::from_ref(&(2..4)));
-    assert!(s.pictures()[&9].draws().is_empty());
+    assert_eq!(
+        s.pictures()[&7].draws(0).cloned().collect::<Vec<_>>(),
+        &[0..6, 8..10]
+    );
+    assert_eq!(
+        s.pictures()[&8].draws(0).cloned().collect::<Vec<_>>(),
+        std::slice::from_ref(&(2..4))
+    );
+    assert!(s.pictures()[&9]
+        .draws(0)
+        .cloned()
+        .collect::<Vec<_>>()
+        .is_empty());
     for i in 0..=s.grid().last().index {
         let passes = s.passes(s.grid().frame(i).unwrap().position_us);
         for (&key, plan) in s.pictures() {
             let drawn = passes
                 .iter()
                 .flat_map(|p| &p.draws)
-                .any(|d| matches!(d.source, TextureSource::Picture(k) if k == key));
-            assert_eq!(plan.resident(i, Default::default()), drawn);
+                .any(|d| matches!(d.source, TextureSource::Picture(k) if k.key == key));
+            assert_eq!(plan.resident(i, Default::default()).next().is_some(), drawn);
         }
     }
     let cost = STILL_BYTES + WORKING_BYTES;
@@ -1492,4 +1516,363 @@ fn mixed_width_effects_reserve_the_peak_in_words_and_only_blur_pads_the_pair() {
     for i in p.filter_targets().unwrap() {
         assert_eq!(p.resources()[i].size(), (child.0 + 200, child.1 + 200));
     }
+}
+
+fn sequence(key: u64, span: std::ops::Range<i64>, seq: PictureSequence) -> Layer {
+    let mut item = cue(key as usize, key, 7, span);
+    let LayerInput::Picture { picture, .. } = &mut item.input else {
+        unreachable!()
+    };
+    picture.extent = (7, 5);
+    picture.sequence = Some(seq);
+    item
+}
+
+fn clocked() -> PictureSequence {
+    PictureSequence {
+        frames: 37,
+        grid: (30, 1),
+        start_us: Exact::ZERO,
+        rate: Exact::ONE,
+        divisor: std::num::NonZeroU16::MIN,
+    }
+}
+
+#[test]
+fn sequence_samples_exact_parent_trims_phases_and_rates_on_the_content_grid() {
+    use weftcut_video::TextureSource;
+    for grid in [(24_000, 1001), (30, 1), (60, 1)] {
+        for (start_us, rate) in [
+            (exact(-160_001, 2), exact(1, 2)),
+            (Exact::ZERO, Exact::ONE),
+            (exact(133_331, 4), exact(5, 3)),
+            (exact(100_000, 1), exact(4, 1)),
+        ] {
+            for parent_rate in [
+                None,
+                Some(exact(1, 3)),
+                Some(exact(2, 3)),
+                Some(exact(3, 2)),
+            ] {
+                let mut s = if parent_rate.is_some() {
+                    nested()
+                } else {
+                    video()
+                };
+                let trim = if let Some(r) = parent_rate {
+                    let p = parent(&mut s);
+                    p.source_in = exact(300_001, 2);
+                    p.source_out = exact(2_000_000, 1);
+                    p.rate = r;
+                    130_001
+                } else {
+                    0
+                };
+                let seq = PictureSequence {
+                    grid,
+                    start_us,
+                    rate,
+                    ..clocked()
+                };
+                *layer(
+                    &mut s,
+                    if parent_rate.is_some() {
+                        "child"
+                    } else {
+                        "timeline"
+                    },
+                ) = sequence(7, trim..1_700_000, seq);
+                let snap = Snapshot::new(&s).unwrap();
+                for i in 0..=snap.grid().last().index {
+                    let t = snap.grid().frame(i).unwrap().position_us;
+                    let local = match parent_rate {
+                        Some(r) => exact(t, 1)
+                            .times(r)
+                            .unwrap()
+                            .plus(exact(300_001, 2))
+                            .unwrap()
+                            .minus(exact(trim, 1))
+                            .unwrap(),
+                        None => exact(t, 1),
+                    };
+                    let visible = t < if parent_rate.is_some() {
+                        1_000_000
+                    } else {
+                        1_700_000
+                    };
+                    let expected = visible.then(|| {
+                        let us = start_us
+                            .plus(local.times(rate).unwrap())
+                            .unwrap()
+                            .floor()
+                            .max(0);
+                        weftcut_eval::frame_index_floor(us, grid.0, grid.1)
+                            .min(i64::from(seq.frames - 1)) as u32
+                    });
+                    let draws = snap.passes(t);
+                    let actual = draws
+                        .iter()
+                        .flat_map(|p| &p.draws)
+                        .find_map(|d| match d.source {
+                            TextureSource::Picture(k) => Some(k.frame),
+                            _ => None,
+                        });
+                    assert_eq!(
+                        actual, expected,
+                        "grid {grid:?}, time {t}, parent {parent_rate:?}"
+                    );
+                    let held = snap.resident_pictures(i, Default::default());
+                    assert_eq!(
+                        held.iter().map(|k| k.frame).collect::<Vec<_>>(),
+                        expected.into_iter().collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sequence_window_and_quote_are_the_union_of_exact_draws_even_for_shared_frames() {
+    use std::collections::BTreeSet;
+    use weftcut_video::{PictureWindow, TextureSource, STILL_BYTES, WORKING_BYTES};
+    for divisor in [1, 2, 4] {
+        let mut s = video();
+        let seq = PictureSequence {
+            divisor: divisor.try_into().unwrap(),
+            rate: exact(2, 1),
+            ..clocked()
+        };
+        let mut copy = sequence(
+            1,
+            200_000..1_500_000,
+            PictureSequence {
+                rate: exact(1, 2),
+                ..seq
+            },
+        );
+        copy.id = "copy".into();
+        s.compositions.get_mut("timeline").unwrap().tracks[0].layers = vec![
+            sequence(1, 0..1_000_000, seq),
+            copy,
+            sequence(
+                2,
+                800_000..2_000_000,
+                PictureSequence {
+                    grid: (24_000, 1001),
+                    ..seq
+                },
+            ),
+            cue(3, 3, 2, 750_000..1_000_000),
+        ];
+        let mut snap = Snapshot::scaled(&s, 4.try_into().unwrap()).unwrap();
+        let draws: Vec<Vec<_>> = (0..=snap.grid().last().index)
+            .map(|i| {
+                let t = snap.grid().frame(i).unwrap().position_us;
+                snap.passes(t)[0]
+                    .draws
+                    .iter()
+                    .map(|d| {
+                        let TextureSource::Picture(id) = d.source else {
+                            panic!()
+                        };
+                        if id.key != 3 {
+                            assert_eq!(d.params.extent, [7., 5.]);
+                            assert_eq!(id.divisor, divisor);
+                        }
+                        id
+                    })
+                    .collect()
+            })
+            .collect();
+        let d = u64::from(divisor);
+        let area = 7u64.div_ceil(d) * 5u64.div_ceil(d);
+        for (lead, behind) in [(0, 0), (1, 0), (0, 3), (6, 2), (60, 60)] {
+            let window = PictureWindow { lead, behind };
+            snap.set_picture_window(window).unwrap();
+            let mut peak = 0;
+            for i in 0..draws.len() {
+                let expected: BTreeSet<_> = draws
+                    [i.saturating_sub(behind as usize)..(i + lead as usize + 1).min(draws.len())]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                assert_eq!(snap.resident_pictures(i as u64, window), expected);
+                let upcoming = expected
+                    .iter()
+                    .filter_map(|&id| {
+                        draws[i..]
+                            .iter()
+                            .take(lead as usize + 1)
+                            .position(|frame| frame.contains(&id))
+                            .map(|delta| (id, (i + delta) as u64))
+                    })
+                    .collect();
+                assert_eq!(snap.picture_needs(i as u64, lead), upcoming);
+                peak = peak.max(
+                    expected
+                        .iter()
+                        .map(|id| if id.key == 3 { 2 } else { area })
+                        .sum::<u64>(),
+                );
+            }
+            assert_eq!(
+                snap.demand().picture_bytes,
+                peak * (STILL_BYTES + WORKING_BYTES)
+            );
+        }
+    }
+}
+
+#[test]
+fn sequence_clock_and_identity_are_validated_before_admission() {
+    let mut s = video();
+    for seq in [
+        PictureSequence {
+            frames: 0,
+            ..clocked()
+        },
+        PictureSequence {
+            grid: (0, 1),
+            ..clocked()
+        },
+        PictureSequence {
+            grid: (1, 0),
+            ..clocked()
+        },
+        PictureSequence {
+            grid: (1_000_001, 1),
+            ..clocked()
+        },
+        PictureSequence {
+            rate: Exact::ZERO,
+            ..clocked()
+        },
+        PictureSequence {
+            rate: exact(-1, 1),
+            ..clocked()
+        },
+    ] {
+        *layer(&mut s, "timeline") = sequence(7, 0..500_000, seq);
+        assert!(Snapshot::new(&s)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("cue-7"));
+    }
+    let seq = PictureSequence {
+        divisor: 2.try_into().unwrap(),
+        ..clocked()
+    };
+    let mut second = sequence(7, 0..500_000, seq);
+    second.id = "again".into();
+    s.compositions.get_mut("timeline").unwrap().tracks[0].layers =
+        vec![sequence(7, 0..500_000, clocked()), second];
+    assert_eq!(
+        Snapshot::new(&s).err(),
+        Some(PlanError::Picture(7, weftcut_video::PictureError::Conflict))
+    );
+}
+
+#[test]
+fn sequence_selects_the_exact_boundary_under_a_fractional_parent() {
+    let mut s = nested();
+    parent(&mut s).rate = exact(11, 15);
+    *layer(&mut s, "child") = sequence(9, 20_000..1_000_000, clocked());
+    let snap = Snapshot::new(&s).unwrap();
+    let t = 300_000;
+    let expected = 6;
+    let idx = snap.grid().nearest(t).index;
+    let held = snap.resident_pictures(idx, Default::default());
+    assert_eq!(held.first().unwrap().frame, expected);
+    assert!(
+        matches!(snap.passes(t)[0].draws[0].source,weftcut_video::TextureSource::Picture(id) if id.frame==expected)
+    );
+}
+
+#[test]
+fn sequence_run_limit_charges_changes_and_skips_arbitrarily_long_holds() {
+    let mut s = video();
+    let end = weftcut_video::MAX_PICTURE_RUNS as i64 + 1;
+    let c = s.compositions.get_mut("timeline").unwrap();
+    c.duration_us = end;
+    c.frame_rate = (1_000_000, 1);
+    let mut seq = PictureSequence {
+        frames: u32::MAX,
+        grid: (1_000_000, 1),
+        ..clocked()
+    };
+    *layer(&mut s, "timeline") = sequence(7, 0..end, seq);
+    assert!(
+        matches!(Snapshot::new(&s),Err(PlanError::Representation(reason)) if reason.contains("cue-7"))
+    );
+    seq.frames = 2;
+    *layer(&mut s, "timeline") = sequence(7, 0..end, seq);
+    let snapshot = Snapshot::new(&s).unwrap();
+    assert_eq!(
+        snapshot.pictures()[&7].draws(1).next(),
+        Some(&(1..end as u64))
+    );
+}
+
+#[test]
+fn sequence_floors_once_after_adding_the_start_phase() {
+    let mut s = nested();
+    parent(&mut s).source_in = exact(1, 2);
+    parent(&mut s).source_out = exact(2_000_000, 1);
+    *layer(&mut s, "child") = sequence(
+        9,
+        0..1_000_000,
+        PictureSequence {
+            start_us: exact(66_665, 2),
+            ..clocked()
+        },
+    );
+    let snap = Snapshot::new(&s).unwrap();
+    assert_eq!(
+        snap.resident_pictures(0, Default::default())
+            .first()
+            .unwrap()
+            .frame,
+        1
+    );
+}
+
+#[test]
+fn sequence_floor_survives_products_larger_than_a_machine_word() {
+    let mut s = nested();
+    let factor = 9_007_199_254_740_991;
+    parent(&mut s).source_in = exact(1, factor);
+    parent(&mut s).source_out = exact(2_000_000, 1);
+    let mut seq = PictureSequence {
+        rate: exact(factor, 1),
+        grid: (1, u32::MAX),
+        frames: u32::MAX,
+        ..clocked()
+    };
+    *layer(&mut s, "child") = sequence(9, 0..1_000_000, seq);
+    let snap = Snapshot::new(&s).unwrap();
+    for i in 0..30 {
+        let t = snap.grid().frame(i).unwrap().position_us;
+        let expected =
+            (i128::from(t) * i128::from(factor) + 1) / (1_000_000 * i128::from(u32::MAX));
+        assert_eq!(
+            snap.resident_pictures(i, Default::default())
+                .first()
+                .unwrap()
+                .frame,
+            expected as u32
+        );
+    }
+    seq.grid = (1_000_000, 1);
+    *layer(&mut s, "child") = sequence(9, 0..1_000_000, seq);
+    let snap = Snapshot::new(&s).unwrap();
+    assert_eq!(
+        snap.resident_pictures(1, Default::default())
+            .first()
+            .unwrap()
+            .frame,
+        u32::MAX - 1
+    );
 }

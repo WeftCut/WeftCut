@@ -151,7 +151,8 @@ class View {
     const { view } = this
     const { revision } = attempt
     const accepted = process.worker!.stage({
-      view, revision, project, paths, pictures: prepared.pictures, renderDivisor, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
+      view, revision, project, paths, pictures: prepared.pictures, sequences: prepared.sequences, renderDivisor,
+      policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
     }, command => {
       // Queue overflow can fail this process during the send, before this callback.
       if (this.process !== process) return

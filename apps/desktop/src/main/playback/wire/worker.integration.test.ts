@@ -27,7 +27,7 @@ function stage(command: bigint): Message<'Stage'> {
     metadata: { video: { width: 192, height: 144, pix_fmt: 'yuv420p' } },
   } }
   return { kind: 'Stage', body: {
-    pictures: [], command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
+    pictures: [], sequences: [], command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
     delivery: 'bytes', renderDivisor: 1, output: 'rgba8', requireHardware: false,
     policy: {
       pictureLead: 0, pictureBehind: 0, leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,

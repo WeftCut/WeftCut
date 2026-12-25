@@ -65,7 +65,9 @@ export type SuppliedPicture = Raster & {
   frame?: NonNullable<Body<'Stage'>['pictures'][number]['picture']>['frame']
 }
 
-export type Spec = Omit<Body<'Stage'>, 'command' | 'delivery' | 'policy' | 'pictures'> & {
+export type StoredSequence = NonNullable<Body<'Stage'>['sequences'][number]['sequence']>
+export type Spec = Omit<Body<'Stage'>, 'command' | 'delivery' | 'policy' | 'pictures' | 'sequences'> & {
+  sequences?: Readonly<Record<string, StoredSequence | null>>
   pictures?: Readonly<Record<string, SuppliedPicture | null>>
   policy: Omit<Body<'Stage'>['policy'], 'gpuTimeoutMs'> & { gpuTimeoutMs: bigint }
 }

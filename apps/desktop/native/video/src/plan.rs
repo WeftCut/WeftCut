@@ -19,7 +19,7 @@ use weftcut_playback::Grid;
 
 /// Maximum side of a supplied texture.
 pub const MAX_PICTURE_SIDE: u32 = 8192;
-/// Per-picture packed storage ceiling, independent of the host's aggregate budget.
+/// Packed storage ceiling for a single unindexed raster.
 pub const MAX_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Rejection before any GPU allocation.
@@ -47,18 +47,22 @@ pub fn validate_picture(extent: Size, length: usize) -> std::result::Result<(), 
     Ok(())
 }
 
-fn packed_size((w, h): Size) -> std::result::Result<u64, PictureError> {
+fn packed_size(extent: Size) -> std::result::Result<u64, PictureError> {
+    let expected = raster_bytes(extent)?;
+    if expected > MAX_PICTURE_BYTES {
+        return Err(PictureError::Bytes);
+    }
+    Ok(expected)
+}
+
+fn raster_bytes((w, h): Size) -> std::result::Result<u64, PictureError> {
     if w.min(h) == 0 {
         return Err(PictureError::Empty);
     }
     if w.max(h) > MAX_PICTURE_SIDE {
         return Err(PictureError::Extent);
     }
-    let expected = u64::from(w) * u64::from(h) * RGBA8_BYTES;
-    if expected > MAX_PICTURE_BYTES {
-        return Err(PictureError::Bytes);
-    }
-    Ok(expected)
+    Ok(u64::from(w) * u64::from(h) * RGBA8_BYTES)
 }
 
 /// A typed scene cannot be compiled.
@@ -432,6 +436,14 @@ impl SceneDescription {
                         ..
                     } => {
                         check(validate_transform(transform, picture.extent, span))?;
+                        if let Some(seq) = picture.sequence {
+                            if seq.frames == 0
+                                || seq.rate.num() <= 0
+                                || Grid::index_before(seq.grid.0, seq.grid.1, 1).is_err()
+                            {
+                                return Err(format!("invalid picture sequence on {name}").into());
+                            }
+                        }
                         if let Some(f) = picture.frame {
                             for i in 0..2 {
                                 if !(f.size[i] > 0.
@@ -515,6 +527,7 @@ struct Builder<'a> {
     clips: Vec<Clip>,
     resources: Vec<Resource>,
     pictures: BTreeMap<u64, crate::PicturePlan>,
+    picture_runs: usize,
     images: HashMap<(&'a std::path::Path, Size), usize>,
     white: Option<usize>,
     placements: Vec<Arc<str>>,
@@ -638,16 +651,19 @@ impl<'a> Builder<'a> {
                     } => {
                         let key = picture.key;
                         let extent = picture.extent;
+                        let validate = if picture.sequence.is_some() {
+                            raster_bytes
+                        } else {
+                            packed_size
+                        };
+                        validate(extent).map_err(|why| PlanError::Picture(key, why))?;
                         let plan = self
                             .pictures
                             .entry(key)
-                            .or_insert_with(|| crate::PicturePlan::new(extent));
-                        if plan.extent != extent {
-                            return Err(PlanError::Picture(key, PictureError::Conflict));
-                        }
-                        packed_size(extent).map_err(|why| PlanError::Picture(key, why))?;
-                        plan.place(self.grid, &interval);
-                        (Input::Picture(key), Some((transform, extent)))
+                            .or_insert_with(|| crate::PicturePlan::new(*picture));
+                        let placement = crate::pictures::Placement::new(*picture, &local);
+                        plan.place(&placement, self.grid, &interval, &mut self.picture_runs, id)?;
+                        (Input::Picture(placement), Some((transform, extent)))
                     }
                     LayerInput::SolidColor { size, color } => {
                         let white = match self.white {
@@ -890,6 +906,7 @@ impl Snapshot {
             clips: vec![],
             resources: vec![],
             pictures: Default::default(),
+            picture_runs: 0,
             images: Default::default(),
             white: None,
             assets: Default::default(),

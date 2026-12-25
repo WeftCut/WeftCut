@@ -87,7 +87,7 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 6.0 with the launched mode and limits, no features
+The worker offer is version 7.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
@@ -96,7 +96,7 @@ of its path. See [project adapter](../project/README.md) and the
 [engine hosting guide](../engine/README.md) for scene, policy and quote details.
 
 Changes to the closed record shape require a matching major version.
-Stage requires a `pictures` array (empty when unused) and a `renderDivisor`
+Stage requires `pictures` and `sequences` arrays (empty when unused) and a `renderDivisor`
 integer from 1 to 65535. Use 1 for the original size. Both modes honour it.
 For viewer delivery allocate from Planned's `width`, `height` and
 `outputBytes`, including for shared outputs. The packed payload ceiling
@@ -104,20 +104,35 @@ applies to a single planned byte output.
 
 ### Supplying pictures
 
-Stage binds each `layerId` once to a nullable `picture` with key, width,
+The `pictures` list binds each Text `layerId` once to a nullable `picture` with key, width,
 height and a nullable frame with fractional x, y, width and height. A null
 picture means skip. Bindings alone suffice to plan the scene. MissingPictures
 identifies omitted Text decisions. PictureExtent names a key with conflicting
 extents in the plan. Each key promises identical pixels and extent across
 all stages of this worker.
 
+The `sequences` list binds a Motif `layerId` to null for skip or to a
+`sequence` with a key, trusted directory, original width and height, positive
+u32 frame count, grid, exact start and rate. Main assigns a stable key
+from the same namespace as titles. Bindings sharing a sequence key must
+agree on directory and original extent, including across replacements.
+The directory contains immutable `<frame>.wfrm` files numbered from zero.
+A matching key, frame and divisor permit both texture and row reuse.
+The worker uses [the stored frame reader](../motif-frame/README.md) at
+divisors 2 and 4 and reads full size for every other render divisor.
+A missing, unreadable, corrupt or mismatched frame ends the attempt with
+`refused.picture` and reason `absent layer <id> frame <index>`, including
+when a live prefetch fails. No sequence rows travel on the wire.
+
 Stage policy sets `pictureLead` and `pictureBehind` in root frames.
+The engine requests the draw first and then frames in order of use.
+The tail retains existing textures without requesting missing ones.
 `Planned.sceneBytes` includes the peak charge for that window. Include
 the request round trip, rasterisation, queueing and texture upload in the
 lead time. A longer lead costs more when several titles overlap the window.
 
 The engine asks for each needed input through `Governor::picture`. A hit
-shares the cached allocation immediately. A miss sends PictureRequest with
+shares the cached allocation immediately. A title miss sends PictureRequest with
 the granted candidate or serving scope, governor request ID, key and extent.
 Several requests can coexist. Another waiter for the same key and extent
 joins that request. If the owner leaves first, PictureOwner gives the
@@ -134,12 +149,18 @@ transfers each question owned by that scope.
 
 PictureReceived echoes the request for every answer. Wait for the matching
 receipt before sending another binary payload. Refusals and other controls
-can proceed. The input ceiling is 64 MiB per picture for every delivery.
+can proceed. The wire input ceiling is 64 MiB per picture for every delivery.
 The reader reads one payload into a vector outside the control lock.
 Waiters and the cache share that allocation. The cache evicts by oldest
 demand, including hits, independently of answer order. A picture larger
-than `--store-bytes` passes straight through. Only the payload in transit
-and engine replies awaiting upload can hold additional packed bytes.
+than `--store-bytes` passes straight through. Titles and stored frames share this limit.
+Additional packed bytes can be live in the wire payload, engine replies
+awaiting upload and a single active file read.
+
+A sequence miss starts one reader thread on first use. A single wake
+slot signals a map of live requests. Withdrawal removes the request
+immediately. An active read checks cancellation between bands and
+discards its result if withdrawal won the race.
 
 ### Worked example
 
@@ -151,7 +172,7 @@ Progress may interleave.
 1. Main sends Hello with worker `"29"`, mode `viewer`, deliveries
    `["bytes"]`, the launch ceilings and no features. The worker sends HelloAck.
 2. Main sends Stage command `"1"`, view `"8"`, revision `"9"`, the document
-   and paths, empty pictures, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
+   and paths, empty pictures and sequences, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
    `{"pictureLead":6,"pictureBehind":2,"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
    plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves
@@ -308,7 +329,7 @@ launch parent. Use `None` for byte delivery. An ownerless launch offers no share
 route. The caller runs the producer, governor, sink and reports. A reader
 dispatches input and duplicates shared handles, an adapter thread compiles
 stages and watches producer retirement, and the transport thread writes
-records. Decoder threads belong to the engine. Supply an `on_stuck` function
+records. The optional file reader supplies stored frames. Decoder threads belong to the engine. Supply an `on_stuck` function
 that terminates the isolated process if the producer cannot return. A
 blocked stream can outlive the library call. Close the peer pipes to release it.
 

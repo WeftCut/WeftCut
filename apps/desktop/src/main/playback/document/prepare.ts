@@ -142,6 +142,7 @@ export class Preparation {
 
 export type Prepared = {
   pictures?: Spec['pictures']
+  sequences?: Spec['sequences']
   renderDivisor: number
   project: Spec['project']
   paths: Record<string, string>

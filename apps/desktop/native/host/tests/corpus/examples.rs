@@ -37,6 +37,7 @@ pub(super) fn stage(n: u64) -> Stage {
     });
     Stage {
         pictures: vec![],
+        sequences: vec![],
         render_divisor: std::num::NonZeroU16::MIN,
         command: U(n),
         view: U(7),
@@ -383,6 +384,34 @@ pub(super) fn records() -> Vec<Example> {
     rows.add(
         "stage.pictures",
         Stage {
+            sequences: vec![
+                LayerSequence {
+                    layer_id: "card".into(),
+                    sequence: Some(Sequence {
+                        key: U(73),
+                        directory: "cache/card".into(),
+                        width: 17,
+                        height: 9,
+                        frames: 49,
+                        grid: Rate {
+                            num: 24000,
+                            den: 1001,
+                        },
+                        start_us: Offset {
+                            num: I(-2001),
+                            den: U(4),
+                        },
+                        rate: Speed {
+                            num: U(3),
+                            den: U(2),
+                        },
+                    }),
+                },
+                LayerSequence {
+                    layer_id: "skip".into(),
+                    sequence: None,
+                },
+            ],
             pictures: vec![
                 LayerPicture {
                     layer_id: "title".into(),

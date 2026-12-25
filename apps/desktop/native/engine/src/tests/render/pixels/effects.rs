@@ -75,7 +75,7 @@ fn effects_match_straight_colour_reference_at_and_beyond_the_slider() {
         [0, 132, 0, 255],
         [0, 146, 0, 255],
     ];
-    lock(&run.rasters).insert(1, Arc::new(samples.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(samples.concat()));
     for kind in [Brightness, Contrast, Saturation, Highlights] {
         for amount in [-160., -100., -40., 0., 25., 100., 180.] {
             let mut tile = supplied::raster(1, 0.);
@@ -436,7 +436,7 @@ fn effects_clamp_the_group_input_after_compositing_overbright_channels() {
     scene.compositions.insert("root".into(), root);
     scene.compositions.insert("child".into(), child);
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new([255, 0, 0, 128].repeat(4)));
+    lock(&run.rasters).insert(1.into(), Arc::new([255, 0, 0, 128].repeat(4)));
     let _h = run.start(candidate(scene, OutputFormat::Rgba8));
     let p = run.picture();
     let [_, g, b, _] = working([240, 112, 173, 255]);

@@ -2,7 +2,7 @@
 # media, the engine and host, headless playback, video, offline conversion,
 # `weftcut-d3d`, and the optional `weftcut-native-decode` addon.
 [workspace]
-members = ["eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine", "host", "project", "iosurface", "iosurface/addon"]
+members = ["motif-frame", "eval", "conversion", "decode", "reaper", "d3d", "playback", "video", "color", "media", "engine", "host", "project", "iosurface", "iosurface/addon"]
 
 [package]
 name = "weftcut"
@@ -138,6 +138,7 @@ windows = { version = "0.62", features = [
 libc = "0.2"
 
 [dev-dependencies]
+weftcut-motif-frame = { path = "motif-frame" }
 insta = { version = "1", features = ["json", "yaml"] }
 proptest = "1"
 

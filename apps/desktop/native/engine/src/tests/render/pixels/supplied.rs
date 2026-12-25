@@ -14,6 +14,7 @@ pub(in crate::tests::render) fn raster(key: u64, x: f64) -> Layer {
         interval: 0..10 * PERIOD,
         input: LayerInput::Picture {
             picture: PictureSource {
+                sequence: None,
                 key,
                 extent: (2, 2),
                 frame: None,
@@ -87,7 +88,7 @@ fn supplied_matches_png_under_filtering_and_at_texel_centres() {
         let _file = run.start(candidate(s, OutputFormat::Rgba8));
         let reference = run.picture().bytes;
         assert!(reference.iter().any(|&v| v != 0));
-        lock(&run.rasters).insert(key, Arc::new(raw.clone()));
+        lock(&run.rasters).insert(key.into(), Arc::new(raw.clone()));
         let _fractional = run.start(supplied(vec![p], 1));
         assert_eq!(run.picture().bytes, reference);
         let exact = supplied(vec![raster(key, 1.)], 1);
@@ -110,8 +111,11 @@ fn supplied_matches_png_under_filtering_and_at_texel_centres() {
 fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
     let red = [255, 0, 0, 255];
     let blue = [0, 0, 255, 255];
-    let mut pixels: BTreeMap<_, _> =
-        [(1, Arc::new(red.repeat(4))), (2, Arc::new(blue.repeat(4)))].into();
+    let mut pixels: BTreeMap<_, _> = [
+        (1.into(), Arc::new(red.repeat(4))),
+        (2.into(), Arc::new(blue.repeat(4))),
+    ]
+    .into();
     let quote = |mut stage: Stage| {
         plan::quote(
             &mut stage,
@@ -135,7 +139,7 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
     let run = Run::new();
     *lock(&run.rasters) = pixels.clone();
     let _h = run.start(first);
-    Arc::make_mut(pixels.get_mut(&1).unwrap()).fill(0);
+    Arc::make_mut(pixels.get_mut(&1.into()).unwrap()).fill(0);
     let first = run.picture();
     assert_eq!(&first.bytes[..16], red.repeat(4));
     // A second request would find no rows in the host.
@@ -147,7 +151,7 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
     let _h = run.start(other);
     assert_eq!(run.end().counters.decoder.stills_reused, 1);
     assert_eq!(&run.picture().bytes[8..16], blue.repeat(2));
-    lock(&run.rasters).insert(1, pixels[&1].clone());
+    lock(&run.rasters).insert(1.into(), pixels[&1.into()].clone());
     let _h = run.start(supplied(pair(), 1));
     assert_eq!(run.end().counters.decoder.stills_reused, 0);
     assert_eq!(run.picture().bytes, [0; 64]);
@@ -157,7 +161,7 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
         panic!()
     };
     picture.extent = (1, 1);
-    lock(&run.rasters).insert(1, Arc::new(vec![0, 255, 0, 255]));
+    lock(&run.rasters).insert(1.into(), Arc::new(vec![0, 255, 0, 255]));
     let _h = run.start(supplied(vec![small], 1));
     assert_eq!(&run.picture().bytes[..8], [0, 255, 0, 255, 0, 0, 0, 0]);
     run.stop();
@@ -166,7 +170,7 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
 #[test]
 fn picture_snap_preserves_texels_at_a_fractional_pivot() {
     let pixels = [(
-        1,
+        1.into(),
         Arc::new(vec![
             255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
         ]),
@@ -203,9 +207,9 @@ fn supplied_handover_rebinds_working_textures_and_rejects_a_changed_extent() {
         .draw(gpu.commands(), &first.snapshot, 0, |_| None)
         .is_err());
     for key in [1, 2] {
-        gpu.upload_picture(key, (2, 2), &[255; 16]).unwrap();
+        gpu.upload_picture(key.into(), (2, 2), &[255; 16]).unwrap();
     }
-    let texture = gpu.stills().pictures()[&1].texture().clone();
+    let texture = gpu.stills().pictures()[&1.into()].texture().clone();
     let mut small = raster(2, 2.);
     let LayerInput::Picture { picture, .. } = &mut small.input else {
         unreachable!()
@@ -225,10 +229,154 @@ fn supplied_handover_rebinds_working_textures_and_rejects_a_changed_extent() {
         .unwrap()
         .unwrap();
     assert_eq!(next.gpu.stills().pictures().len(), 1);
-    assert_eq!(*next.gpu.stills().pictures()[&1].texture(), texture);
-    next.gpu.upload_picture(2, (1, 1), &[0; 4]).unwrap();
+    assert_eq!(*next.gpu.stills().pictures()[&1.into()].texture(), texture);
+    next.gpu.upload_picture(2.into(), (1, 1), &[0; 4]).unwrap();
     next.gpu
         .draw(next.gpu.commands(), &stage.snapshot, 0, |_| None)
         .unwrap();
     next.graphics.check().unwrap();
+}
+
+#[test]
+fn sequence_and_single_rasters_match_through_transform_effect_and_transition_capture() {
+    let stage = |seq: bool, styled: bool| {
+        let mut s = description(nv12(), &[]);
+        let root = s.compositions.get_mut("root").unwrap();
+        let mut layer = raster(if seq { 50 } else { 20 }, 1.);
+        let LayerInput::Picture {
+            picture, transform, ..
+        } = &mut layer.input
+        else {
+            panic!()
+        };
+        if seq {
+            picture.sequence = Some(PictureSequence {
+                frames: 3,
+                grid: (10, 1),
+                start_us: Exact::ZERO,
+                rate: Exact::ONE,
+                divisor: 1.try_into().unwrap(),
+            });
+        }
+        if styled {
+            transform.opacity = Animated::Constant(0.75);
+            transform.rotation_degrees = Animated::Constant(17.);
+            transform.scale = [Animated::Constant(1.25), Animated::Constant(1.75)];
+            transform.anchor[0] = Animated::Constant(0.25);
+            layer.effects.push(Effect {
+                kind: EffectKind::Contrast,
+                params: Box::new([Animated::Constant(20.)]),
+            });
+            let back = raster(7, 0.);
+            root.transitions.push(Transition {
+                from_layer: back.id.clone(),
+                to_layer: layer.id.clone(),
+                duration_us: 3 * PERIOD,
+                kind: TransitionKind::Crossfade,
+            });
+            root.tracks.push(track(back));
+        }
+        root.tracks.push(track(layer));
+        candidate(s, OutputFormat::Rgba8)
+    };
+    for styled in [false, true] {
+        let raw = Arc::new(vec![
+            200, 30, 0, 255, 80, 10, 40, 150, 35, 95, 255, 0, 12, 54, 162, 221,
+        ]);
+        let render = |sequence: bool| {
+            let run = Run::new();
+            let mut rows = lock(&run.rasters);
+            rows.insert(7.into(), Arc::new([0, 128, 0, 255].repeat(4)));
+            if sequence {
+                for (frame, pixels) in [
+                    Arc::new([255, 0, 0, 255].repeat(4)),
+                    raw.clone(),
+                    Arc::new([0, 0, 255, 255].repeat(4)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    rows.insert(
+                        weftcut_video::PictureId {
+                            key: 50,
+                            frame: frame as u32,
+                            divisor: 1,
+                        },
+                        pixels,
+                    );
+                }
+            } else {
+                rows.insert(20.into(), raw.clone());
+            }
+            drop(rows);
+            let mut h = run.start(stage(sequence, styled));
+            let first = run.picture();
+            assert_eq!(first.summary.session, h.id);
+            let middle = run.seek(&mut h, 2, PERIOD).bytes;
+            if sequence {
+                assert_ne!(first.bytes, middle);
+                assert_ne!(run.seek(&mut h, 3, 2 * PERIOD).bytes, middle);
+            }
+            run.stop();
+            middle
+        };
+        let reference = render(false);
+        assert!(reference.iter().any(|&v| v != 0));
+        assert_eq!(render(true), reference);
+    }
+}
+
+#[test]
+fn sequence_handover_keeps_matching_nonzero_frames_and_drops_other_keys_and_scales() {
+    use weftcut_video::PictureId;
+    let mut layer = raster(9, 0.);
+    let LayerInput::Picture { picture, .. } = &mut layer.input else {
+        panic!()
+    };
+    picture.extent = (1, 1);
+    picture.sequence = Some(PictureSequence {
+        frames: 2,
+        grid: (10, 1),
+        start_us: Exact::ZERO,
+        rate: Exact::ONE,
+        divisor: 2.try_into().unwrap(),
+    });
+    let stage = supplied(vec![layer], 1);
+    let mut surface = surface_for(&stage);
+    let wanted = PictureId {
+        key: 9,
+        frame: 1,
+        divisor: 2,
+    };
+    for id in [
+        wanted,
+        PictureId { key: 10, ..wanted },
+        PictureId {
+            divisor: 4,
+            ..wanted
+        },
+        9.into(),
+    ] {
+        surface.gpu.upload_picture(id, (1, 1), &[255; 4]).unwrap();
+    }
+    let next = surface
+        .graphics
+        .configure_scene(
+            &stage,
+            Clock::manual().0,
+            surface.gpu.take_stills(),
+            || false,
+            |_| {},
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        next.gpu
+            .stills()
+            .pictures()
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [wanted]
+    );
 }

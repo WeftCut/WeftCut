@@ -104,7 +104,7 @@ export class Ledger implements Worker {
     if (!this.port.usable()) return false
     const p = this.pending
     if (!this.negotiated || !p || this.candidate || this.parks.size || this.closing) return true
-    const { spec: { policy, pictures, ...spec }, sent } = p
+    const { spec: { policy, pictures, sequences, ...spec }, sent } = p
     const inputs = new Map<bigint, [number, number]>()
     const bindings = Object.entries(pictures ?? {}).map(([layerId, raster]) => {
       if (!raster) return { layerId, picture: null }
@@ -116,7 +116,9 @@ export class Ledger implements Worker {
     const command = this.stageId + 1n
     try {
       if (this.send({ kind: 'Stage', body: {
-        ...spec, pictures: bindings, command, delivery: this.host.launch.delivery,
+        ...spec, pictures: bindings,
+        sequences: Object.entries(sequences ?? {}).map(([layerId, sequence]) => ({ layerId, sequence })),
+        command, delivery: this.host.launch.delivery,
         policy: { ...policy, gpuTimeoutMs: Number(policy.gpuTimeoutMs) },
       } }) === undefined) return false
     } catch (error) {

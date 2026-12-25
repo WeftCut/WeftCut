@@ -44,3 +44,16 @@ of 400 ms and one third of the layer interval. Slide travel uses half
 the authored font size in composition pixels. Layout, content and drawing
 belong to the host. The [shared samples](tests/textAnimation.json) check
 the engine and the editor against the same local times.
+
+## Motif decisions
+
+Bind each visible Motif ID in `Pictures.sequences`. A missing entry or a
+source without a sequence refuses with `unsupported layer <id>`. An explicit
+`None` omits the layer and any transition that requires it. A root left
+without any layers still refuses with `no visible layers`.
+
+The host resolves the grid, duration in frames, content start and rate.
+The adapter uses that clock directly. The sprite pivots about the anchor
+on the full logical rectangle, even with reduced rows. It uses the ordinary
+position, scale, rotation, opacity, effects and composition clocks. It
+ignores title frame overrides, snapping, fades, crop and flip fields.

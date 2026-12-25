@@ -8,7 +8,7 @@ mod animation;
 /// Types a host supplies to the scene planner.
 pub mod description;
 mod pictures;
-pub use pictures::{PicturePlan, PictureWindow};
+pub use pictures::{PictureId, PicturePlan, PictureWindow, MAX_PICTURE_RUNS};
 mod plan;
 mod scene;
 mod schedule;

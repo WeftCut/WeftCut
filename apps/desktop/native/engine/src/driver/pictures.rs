@@ -10,13 +10,17 @@ enum Input {
 
 #[derive(Default)]
 pub(super) struct Pictures {
-    pending: BTreeMap<u64, Input>,
+    pending: BTreeMap<PictureId, Input>,
     opening: Option<u64>,
     position: Option<playback::Request>,
 }
 
 impl Pictures {
-    pub(super) fn withdraw(&mut self, governor: &mut impl Governor, keep: impl Fn(u64) -> bool) {
+    pub(super) fn withdraw(
+        &mut self,
+        governor: &mut impl Governor,
+        keep: impl Fn(PictureId) -> bool,
+    ) {
         self.pending.retain(|&key, input| {
             if keep(key) {
                 return true;
@@ -38,9 +42,15 @@ impl Pictures {
             let Poll::Ready(answer) = cell.take() else {
                 continue;
             };
-            let failure = |reason| EndReason::Refused(Refusal::Picture { key, reason });
+            let failure = |reason| {
+                EndReason::Refused(Refusal::Picture {
+                    key: key.key,
+                    reason,
+                })
+            };
             let pixels = answer?.map_err(failure)?;
-            weftcut_video::validate_picture(snapshot.pictures()[&key].extent, pixels.len())
+            snapshot.pictures()[&key.key]
+                .validate(pixels.len())
                 .map_err(|e| failure(format!("{e:?}")))?;
             *input = Input::Received(pixels);
         }
@@ -58,45 +68,58 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         governor: &mut impl Governor,
     ) -> Result<(), EndReason> {
         let plans = self.stage.snapshot.pictures();
-        let (window, resident) = if let Some(old) = previous {
+        let window = if previous.is_some() {
+            PictureWindow::default()
+        } else {
+            self.stage.policy.pictures
+        };
+        let needs = self.stage.snapshot.picture_needs(index, window.lead);
+        let resident = if let Some(old) = previous {
             let target = old.renderer.as_ref().ok_or(INVALID)?.target();
-            let surface = target.surface().map_err(|_| INVALID)?;
-            (PictureWindow::default(), surface.gpu.stills().pictures())
+            target
+                .surface()
+                .map_err(|_| INVALID)?
+                .gpu
+                .stills()
+                .pictures()
         } else {
             let surface = self
                 .renderer
                 .as_mut()
                 .and_then(Renderer::surface)
                 .ok_or(INVALID)?;
-            let window = self.stage.policy.pictures;
-            surface
-                .gpu
-                .retain_pictures(|key| plans[&key].resident(index, window));
-            (window, surface.gpu.stills().pictures())
+            let wanted = self.stage.snapshot.resident_pictures(index, window);
+            surface.gpu.retain_pictures(|id| wanted.contains(&id));
+            surface.gpu.stills().pictures()
         };
-        let needed = |key, plan: &weftcut_video::PicturePlan| {
-            plan.resident(index, window)
-                && !resident.get(&key).is_some_and(|s| {
-                    let t = s.texture();
-                    (t.width(), t.height()) == plan.extent
-                })
+        let needed = |id: PictureId| {
+            !resident.get(&id).is_some_and(|s| {
+                let t = s.texture();
+                (t.width(), t.height()) == plans[&id.key].extent
+            })
         };
         self.pictures
-            .withdraw(governor, |key| needed(key, &plans[&key]));
-        for (&key, plan) in plans {
-            if needed(key, plan) && !self.pictures.pending.contains_key(&key) {
-                let mut cell = Cell::default();
-                let reply = cell.issue(serial.admission()?, bell.clone());
-                self.pictures.pending.insert(key, Input::Waiting(cell));
-                governor.picture(
-                    PictureDemand {
-                        session: self.scope.id,
-                        key,
-                        extent: plan.extent,
-                    },
-                    PictureReply(reply),
-                );
-            }
+            .withdraw(governor, |id| needs.contains_key(&id) && needed(id));
+        let mut missing: Vec<_> = needs
+            .into_iter()
+            .filter(|&(id, _)| needed(id) && !self.pictures.pending.contains_key(&id))
+            .collect();
+        missing.sort_by_key(|&(_, first)| first);
+        for (id, first_use) in missing {
+            let plan = &plans[&id.key];
+            let mut cell = Cell::default();
+            let reply = cell.issue(serial.admission()?, bell.clone());
+            self.pictures.pending.insert(id, Input::Waiting(cell));
+            governor.picture(
+                PictureDemand {
+                    session: self.scope.id,
+                    first_use,
+                    id,
+                    logical: plan.logical,
+                    extent: plan.extent,
+                },
+                PictureReply(reply),
+            );
         }
         Ok(())
     }
@@ -134,11 +157,12 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
     pub(super) fn retain_pictures(&self, stills: &mut weftcut_video::compositor::Stills) {
         let plans = self.stage.snapshot.pictures();
         let index = self.pictures.opening.unwrap_or_default();
-        stills.retain_pictures(|key, extent| {
-            plans.get(&key).is_some_and(|p| {
-                p.extent == extent && p.resident(index, self.stage.policy.pictures)
-            })
-        });
+        let wanted = self
+            .stage
+            .snapshot
+            .resident_pictures(index, self.stage.policy.pictures);
+        stills
+            .retain_pictures(|id, extent| wanted.contains(&id) && plans[&id.key].extent == extent);
     }
 
     pub(super) fn move_pictures(
@@ -194,16 +218,16 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             let Input::Received(pixels) = input else {
                 unreachable!()
             };
-            let extent = snapshot.pictures()[&key].extent;
+            let extent = snapshot.pictures()[&key.key].extent;
             surface
                 .graphics
                 .render(surface.gpu.upload_picture(key, extent, &pixels))?;
         }
-        let ready = self
-            .pictures
-            .pending
-            .keys()
-            .all(|key| !snapshot.pictures()[key].resident(index, PictureWindow::default()));
+        let ready = self.pictures.pending.keys().all(|key| {
+            !snapshot.pictures()[&key.key]
+                .resident(index, PictureWindow::default())
+                .any(|id| id == *key)
+        });
         Ok(ready)
     }
 }
@@ -211,6 +235,9 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
 #[cfg(test)]
 impl Driver<Video, MemoryBinding> {
     pub(crate) fn resident_pictures(&self) -> Vec<u64> {
+        self.resident_ids().iter().map(|id| id.key).collect()
+    }
+    pub(crate) fn resident_ids(&self) -> Vec<PictureId> {
         use weftcut_video::{STILL_BYTES, WORKING_BYTES};
         let mut keys = vec![];
         for scene in self.current.iter().chain(&self.candidate) {
@@ -229,7 +256,7 @@ impl Driver<Video, MemoryBinding> {
                 let t = sample.texture();
                 assert_eq!(
                     (t.width(), t.height()),
-                    scene.stage.snapshot.pictures()[&key].extent
+                    scene.stage.snapshot.pictures()[&key.key].extent
                 );
                 bytes +=
                     u64::from(t.width()) * u64::from(t.height()) * (WORKING_BYTES + STILL_BYTES);

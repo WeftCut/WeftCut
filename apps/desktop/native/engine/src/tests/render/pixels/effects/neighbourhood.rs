@@ -185,7 +185,7 @@ fn render(run: &Run, effects: Vec<Effect>) -> Captured {
 #[test]
 fn sharpen_matches_straight_taps_through_transparency_and_clamps_before_premultiplication() {
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(CHART.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(CHART.concat()));
     let plain = render(&run, vec![]);
     for amount in [-50., 0., 25., 65., 100., 155.] {
         let steps = vec![effect(Sharpen, amount)];
@@ -207,7 +207,7 @@ fn constant_ramp_soft_alpha_and_unspilled_colours_are_byte_exact() {
     for (i, pixel) in pixels.iter_mut().enumerate() {
         *pixel = [124 + 8 * (i % 4) as u8, 80, 192, 255];
     }
-    lock(&run.rasters).insert(1, Arc::new(pixels.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(pixels.concat()));
     let plain = render(&run, vec![]);
     let sharp = render(&run, vec![effect(Sharpen, 100.)]);
     for y in 0..4 {
@@ -218,7 +218,7 @@ fn constant_ramp_soft_alpha_and_unspilled_colours_are_byte_exact() {
     run.stop();
 
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new([157, 85, 132, 173].repeat(16)));
+    lock(&run.rasters).insert(1.into(), Arc::new([157, 85, 132, 173].repeat(16)));
     let plain = render(&run, vec![]);
     for step in [effect(Sharpen, 155.), key(GREEN)] {
         assert_eq!(render(&run, vec![step; 4]).bytes, plain.bytes);
@@ -227,7 +227,7 @@ fn constant_ramp_soft_alpha_and_unspilled_colours_are_byte_exact() {
 
     let run = Run::new();
     let edge = [0, 64, 128, 255].map(|a| [255, 0, 255, a]);
-    lock(&run.rasters).insert(1, Arc::new(edge.concat().repeat(4)));
+    lock(&run.rasters).insert(1.into(), Arc::new(edge.concat().repeat(4)));
     let plain = render(&run, vec![]);
     assert_eq!(render(&run, vec![effect(Sharpen, 100.)]).bytes, plain.bytes);
     run.stop();
@@ -236,7 +236,7 @@ fn constant_ramp_soft_alpha_and_unspilled_colours_are_byte_exact() {
 #[test]
 fn chroma_key_matches_each_control_and_the_dominant_channel_ties() {
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(CHART.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(CHART.concat()));
     let mut cases = vec![GREEN];
     for (i, v) in [
         (0, 0.28),
@@ -286,7 +286,7 @@ fn expanding_the_matte_preserves_an_isolated_foreground_texel() {
     let run = Run::new();
     let mut pixels = [[0, 255, 0, 255]; 16];
     pixels[5] = [192, 64, 96, 255];
-    lock(&run.rasters).insert(1, Arc::new(pixels.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(pixels.concat()));
     let steps = vec![key([0., 1., 0., 0.5, 0., 1., 1., 0., 1.5, 1.])];
     let want = evaluate(pixels.map(working).into(), 4, [1.; 2], &steps);
     matches_image(&render(&run, steps), &want);
@@ -296,7 +296,7 @@ fn expanding_the_matte_preserves_an_isolated_foreground_texel() {
 #[test]
 fn mixed_chains_keep_clamps_order_and_the_padded_filter_edge() {
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(CHART.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(CHART.concat()));
     let blur = effect(Blur, 0.625);
     let grade = effect(Brightness, 80.);
     let sharp = effect(Sharpen, 55.);
@@ -343,7 +343,7 @@ fn mixed_chains_keep_clamps_order_and_the_padded_filter_edge() {
 fn reduced_grids_sample_one_composition_pixel_and_fractional_matte_distances() {
     let run = Run::new();
     let chart: Vec<_> = (0..256).map(|i| CHART[i / 64 * 4 + i % 16 / 4]).collect();
-    lock(&run.rasters).insert(1, Arc::new(chart.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(chart.concat()));
     let mut scene = description(nv12(), &[]);
     let mut l = tile();
     let LayerInput::Picture { picture, .. } = &mut l.input else {
@@ -429,7 +429,7 @@ fn supplied_pixels_are_faded_before_keying_and_group_sharpen_precedes_crop_and_t
     });
     scene.compositions.insert("child".into(), child);
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(CHART.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(CHART.concat()));
     let mut h = run.start(candidate(scene, OutputFormat::Rgba8));
     matches_image(&run.picture(), &[[0.; 4]; 16]);
     let input = CHART.map(|p| working(p).map(|v| v * 0.375));
@@ -492,7 +492,7 @@ fn sharpen_keeps_overbright_zero_amount_and_ignores_near_zero_alpha_in_both_role
         [80, 80, 80, 255],
         [80, 80, 80, 255],
     ];
-    lock(&run.rasters).insert(1, Arc::new(edge.concat().repeat(4)));
+    lock(&run.rasters).insert(1.into(), Arc::new(edge.concat().repeat(4)));
     let draw = |amount, opacity| {
         let mut l = tile();
         let LayerInput::Picture { transform, .. } = &mut l.input else {
@@ -530,7 +530,7 @@ fn key_uses_the_editor_radius_cutoffs_and_minimum_clip_and_screen_intervals() {
         [0, 255, 0, 255],
         [0, 0, 0, 255],
     ];
-    lock(&run.rasters).insert(1, Arc::new(stripe.concat().repeat(4)));
+    lock(&run.rasters).insert(1.into(), Arc::new(stripe.concat().repeat(4)));
     // Clip to a binary result so the sampler's fractional precision cannot
     // change the expected matte at the first active radius.
     for (shrink, feather) in [(0.009, 0.), (0.01, 0.), (0., 0.009), (0., 0.01), (0., -1.)] {
@@ -564,7 +564,7 @@ fn taps_stop_at_the_layer_edge_inside_a_larger_pair() {
         [100, 55, 60, 255],
         [0, 255, 0, 255],
     ];
-    lock(&run.rasters).insert(1, Arc::new(patch.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(patch.concat()));
     for step in [
         effect(Sharpen, 45.),
         key([0., 1., 0., 0.5, 0., 1., 1., 1.5, 0.5, 1.]),

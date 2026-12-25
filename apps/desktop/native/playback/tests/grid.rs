@@ -72,3 +72,13 @@ fn invalid_policy_is_rejected_and_extreme_grids_stay_representable() {
         assert!(g.last().position_us < i64::MAX);
     }
 }
+
+#[test]
+fn retimed_end_can_exceed_the_timestamp_and_index_ranges() {
+    let wide = 1u128 << 64;
+    assert_eq!(
+        Grid::index_before(1, 1, wide),
+        Ok(((wide - 1) / 1_000_000) as u64)
+    );
+    assert_eq!(Grid::index_before(30, 1, u128::MAX), Ok(u64::MAX));
+}

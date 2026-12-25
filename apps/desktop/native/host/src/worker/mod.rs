@@ -147,6 +147,7 @@ struct Attempt {
     scope: w::Scope,
     handle: e::StageHandle,
     dictionary: Option<convert::Dictionary>,
+    sources: pictures::Sources,
     grant: Option<GrantInfo>,
     latest: Option<w::Sample>,
     published: Option<w::Publication>,
@@ -200,7 +201,7 @@ struct Desk {
     #[cfg(test)]
     probe: Probe,
     book: Mutex<Book>,
-    pictures: Mutex<pictures::Store>,
+    pictures: Arc<Mutex<pictures::Store>>,
     changed: Condvar,
 }
 
@@ -406,7 +407,7 @@ fn run_inner(
         #[cfg(test)]
         probe,
         book: Mutex::default(),
-        pictures: Mutex::default(),
+        pictures: Default::default(),
         changed: Condvar::new(),
     });
     let _ = notify.set(Arc::downgrade(&desk));
@@ -432,5 +433,6 @@ fn run_inner(
     );
     #[cfg(test)]
     (desk.probe)(Point::Retired);
+    desk.stop_reads();
     Ok(desk.finish(exit, writer))
 }

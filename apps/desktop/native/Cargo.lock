@@ -3133,6 +3133,7 @@ dependencies = [
  "uuid",
  "weftcut-d3d",
  "weftcut-eval",
+ "weftcut-motif-frame",
  "weftcut-reaper",
  "windows 0.62.2",
  "zip",
@@ -3201,6 +3202,7 @@ dependencies = [
  "weftcut-engine",
  "weftcut-iosurface",
  "weftcut-media",
+ "weftcut-motif-frame",
  "weftcut-playback",
  "weftcut-project",
  "weftcut-video",
@@ -3235,6 +3237,13 @@ dependencies = [
  "weftcut-color",
  "weftcut-d3d",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "weftcut-motif-frame"
+version = "0.0.0"
+dependencies = [
+ "zstd",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-// Protocol 6.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 7.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
@@ -116,6 +116,12 @@ const counters = object({
 const limits = object({ maxHeaderBytes: 'u32', maxPayloadBytes: 'U' })
 const handshake = { major: 'u16', minor: 'u16', mode, features: list('string'), limits } as const
 const frame = object({ x: 'number', y: 'number', width: 'number', height: 'number' })
+const grid = object({ num: 'u32', den: 'u32' })
+const sequences = list(object({ layerId: 'string', sequence: nullable(object({
+  key: 'U', directory: 'string', width: 'u32', height: 'u32', frames: 'u32', grid,
+  startUs: object({ num: 'I', den: 'U' }),
+  rate: object({ num: 'U', den: 'U' }),
+})) }))
 const pictures = list(object({ layerId: 'string', picture: nullable(object({ key: 'U', width: 'u32', height: 'u32', frame: nullable(frame) })) }))
 const quote = { scope, command: 'U', request: 'U', plan: 'U' } as const
 const rejection = { scope, command: 'U', previousSceneUsable: 'bool' } as const
@@ -125,7 +131,7 @@ export const kinds = {
   Hello: [1, 'main', { ...handshake, deliveries: list(delivery) }],
   Stage: [3, 'main', {
     command: 'U', view: 'U', revision: 'U', project: 'project', paths: 'paths',
-    pictures, renderDivisor: 'divisor', delivery, output: format, requireHardware: 'bool', policy,
+    pictures, sequences, renderDivisor: 'divisor', delivery, output: format, requireHardware: 'bool', policy,
   }],
   Grant: [4, 'main', {
     ...quote, decoderThreads: 'u32', maxActiveDecoders: 'u32', allowSpare: 'bool',
@@ -149,7 +155,7 @@ export const kinds = {
   PictureOwner: [120, 'worker', { request: 'U', scope }],
   HelloAck: [101, 'worker', { ...handshake, delivery }],
   Planned: [103, 'worker', {
-    ...quote, width: 'u32', height: 'u32', rate: object({ num: 'u32', den: 'u32' }), durationUs: 'I',
+    ...quote, width: 'u32', height: 'u32', rate: grid, durationUs: 'I',
     adapterLuid: nullable('string'),
     output: format, delivery, slots, clips, retained: list(object({ slot: 'u32', owner: 'U', credit: 'U' })),
     sceneBytes: 'U', targetBytes: 'U', candidatePeakBytes: 'U', outputBytes: 'U', readbackBytes: 'U',

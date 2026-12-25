@@ -185,6 +185,7 @@ pub(super) fn slots(demands: &[e::SlotDemand]) -> Vec<w::Slot> {
 }
 
 pub(super) struct Dictionary {
+    pub sources: super::pictures::Sources,
     pub media: BTreeMap<String, String>,
     pub require_hardware: bool,
     pub delivery: w::Delivery,

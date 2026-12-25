@@ -49,17 +49,102 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
         snap_at_rest: true,
         ..Default::default()
     };
+    let mut sources = pictures::Sources::new();
     for layer in s.pictures {
         let picture = layer
             .picture
             .map(|p| weftcut_video::description::PictureSource {
+                sequence: None,
                 key: p.key.0,
                 extent: (p.width, p.height),
                 frame: p.frame.map(pictures::frame),
             });
-        if bindings.layers.insert(layer.layer_id, picture).is_some() {
-            return Err(invalid("duplicate picture binding"));
+        if let Some(p) = picture {
+            sources.insert(
+                p.key,
+                pictures::Source {
+                    layer: layer.layer_id.clone(),
+                    stored: None,
+                },
+            );
         }
+        if bindings
+            .layers
+            .insert(layer.layer_id.clone(), picture)
+            .is_some()
+        {
+            return Err(invalid(&format!(
+                "duplicate picture binding on {}",
+                layer.layer_id
+            )));
+        }
+    }
+    for layer in s.sequences {
+        let id = layer.layer_id;
+        if bindings.layers.contains_key(&id) || bindings.sequences.contains_key(&id) {
+            return Err(invalid(&format!("duplicate binding on {id}")));
+        }
+        let picture = if let Some(seq) = layer.sequence {
+            use weftcut_video::description::{Exact, PictureSequence, PictureSource};
+            let bad = || invalid(&format!("invalid sequence on {id}"));
+            let extent = (seq.width, seq.height);
+            weftcut_motif_frame::byte_len(extent).map_err(|_| bad())?;
+            if seq.directory.is_empty() || seq.directory.contains('\0') {
+                return Err(bad());
+            }
+            let rate = Exact::new(
+                seq.rate.num.0.try_into().map_err(|_| bad())?,
+                seq.rate.den.0.try_into().map_err(|_| bad())?,
+            )
+            .map_err(|_| bad())?;
+            let start_us = Exact::new(
+                seq.start_us.num.0,
+                seq.start_us.den.0.try_into().map_err(|_| bad())?,
+            )
+            .map_err(|_| bad())?;
+            let key = seq.key.0;
+            let stored = Some(Arc::new(pictures::Stored {
+                directory: seq.directory.into(),
+                extent,
+            }));
+            if let Some(other) = sources.get_mut(&key) {
+                if other.stored != stored {
+                    return Err(Error::Refused(format!(
+                        "conflicting picture key {key} on {} and {id}",
+                        other.layer
+                    ))
+                    .into());
+                }
+                other.layer.push_str(", ");
+                other.layer.push_str(&id);
+            } else {
+                sources.insert(
+                    key,
+                    pictures::Source {
+                        layer: id.clone(),
+                        stored,
+                    },
+                );
+            }
+            Some(PictureSource {
+                key,
+                extent,
+                frame: None,
+                sequence: Some(PictureSequence {
+                    frames: seq.frames,
+                    grid: (seq.grid.num, seq.grid.den),
+                    start_us,
+                    rate,
+                    divisor: match s.render_divisor.get() {
+                        2 | 4 => s.render_divisor,
+                        _ => std::num::NonZeroU16::MIN,
+                    },
+                }),
+            })
+        } else {
+            None
+        };
+        bindings.sequences.insert(id, picture);
     }
     let project = Value::Object(s.project);
     let resolve = |id: &str| {
@@ -120,6 +205,7 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
         snapshot: e::Snapshot::scaled(&scene, s.render_divisor)?,
     };
     let dictionary = convert::Dictionary {
+        sources,
         media,
         require_hardware: s.require_hardware,
         delivery: s.delivery,
@@ -189,8 +275,28 @@ impl Desk {
         command: U,
         mut scope: w::Scope,
         stage: e::Stage,
-        dictionary: convert::Dictionary,
+        mut dictionary: convert::Dictionary,
     ) -> Result<(), Rejection> {
+        {
+            // Picture answers may enqueue a receipt under the store lock.
+            // Take the book second here too.
+            let store = recover(self.pictures.lock());
+            let b = self.lock();
+            for (&key, source) in &dictionary.sources {
+                if b.active
+                    .as_ref()
+                    .and_then(|a| a.sources.get(&key))
+                    .is_some_and(|old| old.stored != source.stored)
+                    || store.conflicts(key, source)
+                {
+                    return Err(Error::Refused(format!(
+                        "conflicting picture key {key} on {}",
+                        source.layer
+                    ))
+                    .into());
+                }
+            }
+        }
         let mut b = self.lock();
         let handle = match self.control.stage(stage) {
             Ok(handle) => handle,
@@ -217,6 +323,7 @@ impl Desk {
             command,
             scope,
             handle,
+            sources: std::mem::take(&mut dictionary.sources),
             dictionary: Some(dictionary),
             grant: None,
             latest: None,
@@ -264,7 +371,7 @@ fn suspension_requires_a_live_attempt_and_a_sent_notification() {
         sender: writer.sender(),
         probe: Arc::new(|_| {}),
         book: Mutex::default(),
-        pictures: Mutex::default(),
+        pictures: Default::default(),
         changed: Condvar::new(),
     };
     let (stage, dictionary) = compile(support::stage(1, 1), &desk.config.mode)

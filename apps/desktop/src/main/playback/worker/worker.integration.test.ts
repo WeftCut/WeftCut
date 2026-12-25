@@ -501,9 +501,10 @@ test('a cold caption track stages once and pulls only the visited stretch and it
   expect(seen.at(-1)!).toBeGreaterThanOrEqual(finish)
   expect(uploads).toContain(start)
   for (const index of seen) expect(uploads).toContain(index)
-  const { pictureLead, pictureBehind, observationExpiryUs } = track.policy
+  const { pictureLead, observationExpiryUs } = track.policy
   const last = start + observationExpiryUs / 100_000n + BigInt(pictureLead)
-  expect(pulls.every(i => i >= start - BigInt(pictureBehind) && i <= last)).toBe(true)
+  expect(pulls[0]).toBe(start)
+  expect(pulls.every(i => i >= start && i <= last)).toBe(true)
 })
 
 test('a serving pull survives a replacement grant and feeds both revisions once', { timeout: 120000 }, async context => {

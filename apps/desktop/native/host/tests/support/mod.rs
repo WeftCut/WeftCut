@@ -67,6 +67,7 @@ pub fn stage(n: u64, videos: usize) -> Stage {
     }
     Stage {
         pictures: vec![],
+        sequences: vec![],
         render_divisor: std::num::NonZeroU16::MIN,
         command: U(n),
         view: U(1),

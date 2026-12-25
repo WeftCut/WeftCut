@@ -379,6 +379,12 @@ object!(Counters,"Engine Counters fields. Published counts successful sink hando
 },Default);
 
 object!(PictureFailure,"Engine picture refusal with the original provider detail.",{key:U,reason:String});
+object!(LayerSequence, "Stored frames by layer ID. Null skips the layer.", {layer_id:String,sequence:Option<Sequence>});
+object!(Sequence, "Original frame size, count, grid and resolved layer clock.", {
+    key:U,directory:String,width:u32,height:u32,frames:u32,grid:Rate,start_us:Offset,rate:Speed
+});
+object!(Offset, "Exact content start in microseconds.", {num:I,den:U});
+object!(Speed, "Positive rational layer speed.", {num:U,den:U});
 object!(LayerPicture, "One layer binding. Null picture skips the layer.", {layer_id:String,picture:Option<Placement>});
 object!(Placement, "Natural raster extent and optional anchor reference rectangle.", {key:U,width:u32,height:u32,frame:Option<AnchorFrame>});
 object!(AnchorFrame, "Anchor rectangle in fractional raster pixels.", {

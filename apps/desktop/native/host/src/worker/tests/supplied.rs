@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use weftcut_video::{STILL_BYTES, WORKING_BYTES};
 
-fn park(app: &mut App, scope: Scope) {
+pub(super) fn park(app: &mut App, scope: Scope) {
     app.send(Park {
         command: scope.session,
         target: ParkTarget::Scope(scope),
@@ -181,7 +181,7 @@ fn first_frame_and_seeks_use_only_the_recent_answers_that_fit() {
 }
 
 #[test]
-fn both_policy_distances_control_the_peak_and_the_questions() {
+fn both_distances_are_quoted_but_only_the_lead_is_requested_on_seek() {
     for (lead, behind) in [(0, 0), (2, 1), (1, 2)] {
         let (mut app, rx) = real(Mode::Viewer);
         let mut s = track(1, 8);
@@ -199,7 +199,7 @@ fn both_policy_distances_control_the_peak_and_the_questions() {
         app.next(Kind::Ready);
         seek(&app, p.scope, 1, 4);
         let mut pending = vec![];
-        for key in 4 - behind..=4 + lead {
+        for key in 4..=4 + lead {
             let q = request(&mut app);
             assert_eq!(q.key, U(key.into()));
             pending.push(q);

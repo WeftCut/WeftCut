@@ -13,7 +13,7 @@ use std::{
 pub struct Stills {
     device: Option<Device>,
     images: HashMap<FileIdentity, Texture>,
-    pub(super) pictures: HashMap<u64, super::Sample>,
+    pub(super) pictures: HashMap<crate::PictureId, super::Sample>,
 }
 
 /// A distinct source was decoded or its working picture survived a revision.
@@ -247,12 +247,12 @@ pub(super) struct Prepared {
 
 impl Stills {
     /// Resident host pictures, including textures in transit between scenes.
-    pub fn pictures(&self) -> &HashMap<u64, super::Sample> {
+    pub fn pictures(&self) -> &HashMap<crate::PictureId, super::Sample> {
         &self.pictures
     }
 
     /// Discard pictures outside the receiving scene's window before handover.
-    pub fn retain_pictures(&mut self, keep: impl Fn(u64, (u32, u32)) -> bool) {
+    pub fn retain_pictures(&mut self, keep: impl Fn(crate::PictureId, (u32, u32)) -> bool) {
         self.pictures.retain(|&key, sample| {
             let texture = sample.texture();
             keep(key, (texture.width(), texture.height()))

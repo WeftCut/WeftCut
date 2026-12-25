@@ -18,6 +18,19 @@ test('Rust frames round trip byte for byte outside the opaque project', () => {
   }
 })
 
+test('the Stage fixture preserves fractional clocks, exact rates and empty placements', () => {
+  const { header } = decode('main', frame('stage.pictures'), limits)
+  if (header.kind !== 'Stage') throw new Error('expected Stage')
+  expect(header.body.sequences).toEqual([
+    { layerId: 'card', sequence: {
+      key: 73n, directory: 'cache/card', width: 17, height: 9, frames: 49, grid: { num: 24000, den: 1001 },
+      startUs: { num: -2001n, den: 4n }, rate: { num: 3n, den: 2n },
+    } },
+    { layerId: 'skip', sequence: null },
+  ])
+  expect(decode('main', encode('main', header, limits), limits).header).toEqual(header)
+})
+
 test('obsolete transport fields and the old protocol major are rejected in both directions', () => {
   for (const row of corpus) {
     const fields = JSON.parse(json(row.frame))
@@ -25,7 +38,7 @@ test('obsolete transport fields and the old protocol major are rejected in both 
     const old = 'delivery' in fields ? 'transport' : 'transports'
     reject(row, JSON.stringify({ ...fields, [old]: 'planes' }), old)
     const obsolete = Buffer.from(row.frame)
-    obsolete.writeUInt16LE(5, 4)
+    obsolete.writeUInt16LE(6, 4)
     expect(() => decode(row.from, obsolete, limits)).toThrowError(expect.objectContaining({ violation: 'version' }))
   }
 })
@@ -113,7 +126,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":6', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":7', '"major":' + raw), 'major')
   }
 })
 

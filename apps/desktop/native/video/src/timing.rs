@@ -1,7 +1,7 @@
 //! Positive affine clocks anchored at the first visible root microsecond.
 //! Projection and source selection keep exact fractions across Groups.
 
-use crate::description::ContentTime;
+use crate::description::{ContentTime, Exact};
 use std::{cmp::Ordering, ops::Range};
 use weftcut_playback::Grid;
 
@@ -136,27 +136,38 @@ impl Clock {
         })
     }
 
+    fn affine(&self, a: u64, b: u64, rate: Exact) -> Self {
+        let (p, q) = (rate.num().unsigned_abs(), rate.den().unsigned_abs());
+        let common = self.den.times(q);
+        Self {
+            base: self.base,
+            origin: self.origin.times(p).times_plus(b, &common.times(a)),
+            step: self.step.times(p).times(b),
+            den: common.times(b),
+        }
+    }
+
+    // The placement interval guarantees nonnegative local time. Leave the
+    // signed whole part outside the unsigned clock until after division.
+    pub fn sequence(&self, start: Exact, rate: Exact) -> Self {
+        self.affine(
+            start.num().rem_euclid(start.den()) as u64,
+            start.den() as u64,
+            rate,
+        )
+    }
+
     pub fn content(
         &self,
         time: &ContentTime,
         interval: &Range<i64>,
         grid: Grid,
     ) -> Result<Self, String> {
-        let (a, b) = (
+        let mapped = self.affine(
             time.source_in.num().unsigned_abs(),
             time.source_in.den().unsigned_abs(),
+            time.rate,
         );
-        let (p, q) = (
-            time.rate.num().unsigned_abs(),
-            time.rate.den().unsigned_abs(),
-        );
-        let common = self.den.times(q);
-        let mapped = Self {
-            base: self.base,
-            origin: self.origin.times(p).times_plus(b, &common.times(a)),
-            step: self.step.times(p).times(b),
-            den: common.times(b),
-        };
         // Projection already enforces the lower bound. Rates are positive,
         // so only the last reachable frame can invalidate the upper bound.
         if let Some(last) = last_visible(grid, interval) {
@@ -187,25 +198,46 @@ impl Clock {
         num / den
     }
     pub fn pts(&self, us: i64) -> Option<i64> {
+        i64::try_from(self.whole(us)).ok()
+    }
+
+    pub fn whole(&self, us: i64) -> u128 {
         if self.origin.0.len() <= 1 && self.step.0.len() <= 1 && self.den.0.len() == 1 {
-            let n = u128::from(us.abs_diff(self.base))
-                .checked_mul(u128::from(self.step.digit(0)))?
-                .checked_add(u128::from(self.origin.digit(0)))?;
-            return i64::try_from(n / u128::from(self.den.digit(0))).ok();
+            let n = u128::from(us.abs_diff(self.base)) * u128::from(self.step.digit(0))
+                + u128::from(self.origin.digit(0));
+            return n / u128::from(self.den.digit(0));
         }
-        // The exclusive source bound is wire-sized. Find the largest
-        // integer reached, even immediately below an integer boundary.
-        let mut lo = 0u64;
-        let mut hi = u64::try_from(weftcut_eval::time_mapping::MAX_SAFE_INTEGER).ok()?;
-        while hi.abs_diff(lo) > 1 {
-            let mid = lo.midpoint(hi);
-            if self.reaches(us, mid) {
-                lo = mid;
-            } else {
-                hi = mid;
+        // A visible local time fits 63 bits. A final sequence rate can
+        // contribute another 53. Divide wide fractions one limb at a time.
+        let n = self.numerator(us);
+        let limb = |numerator: &Natural, unit: &Natural| {
+            let len = numerator.0.len().max(unit.0.len());
+            let mut lo = 0u128;
+            let mut hi = 1u128 << 64;
+            while lo + 1 < hi {
+                let mid = lo.midpoint(hi);
+                let order = unit
+                    .product(mid as u64, &Natural(vec![]), len)
+                    .enumerate()
+                    .fold(Ordering::Equal, |order, (i, a)| {
+                        a.cmp(&numerator.digit(i)).then(order)
+                    });
+                if order.is_gt() {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
             }
+            lo
+        };
+        let mut upper = self.den.clone();
+        upper.0.insert(0, 0);
+        if n.compare(&upper).is_lt() {
+            return limb(&n, &self.den);
         }
-        i64::try_from(lo).ok()
+        let high = limb(&n, &upper);
+        let remainder = n.minus(&upper.times(high as u64)).expect("quotient fits");
+        (high << 64) | limb(&remainder, &self.den)
     }
 }
 

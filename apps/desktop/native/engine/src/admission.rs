@@ -44,9 +44,13 @@ pub struct CapacityDecision {
 pub struct PictureDemand {
     /// Attempt owning this request.
     pub session: SessionId,
-    /// Stable content identity.
-    pub key: u64,
-    /// Natural pixel dimensions.
+    /// First root frame in the issuing window that needs these pixels.
+    pub first_use: u64,
+    /// Stable content identity including frame number and read divisor.
+    pub id: PictureId,
+    /// Logical dimensions before reduction.
+    pub logical: (u32, u32),
+    /// Packed dimensions to supply.
     pub extent: (u32, u32),
 }
 

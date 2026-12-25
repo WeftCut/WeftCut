@@ -86,7 +86,7 @@ scene on this device and save the compiled pipeline for its output format.
 The root and its reachable Groups use BT.709. Supported inputs are 8-bit
 SDR video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
 Groups. Disabled tracks and audio do not enter the picture. Empty intervals
-clear to transparent. Unsupplied Text, Motif, animated images, HDR
+clear to transparent. Unsupplied Text or Motif layers, animated images, HDR
 and unsupported time maps require fallback. Still images open only after admission and must
 match their declared dimensions.
 
@@ -94,15 +94,27 @@ match their declared dimensions.
 
 Use `LayerInput::Picture` with a `PictureSource`, the usual transform and
 `EdgeMotion::default()` for no entrance or exit. Build a `Snapshot` from
-the description alone. A key promises identical pixels and extent across
-stages. An invalid rectangle, conflicting extents or a raster above the
-limits produce `PlanError::Picture(key, cause)` before admission. The
-[engine requests the rows](../engine/README.md#supplied-pictures) during
-playback.
+the description alone. Set `sequence` to `None` for a single full-size
+raster of at most 64 MiB. An indexed source supplies a `PictureSequence`
+with a frame count, grid, exact content start, positive rational rate
+and negotiated read divisor. A key promises the same logical dimensions
+and pixels for each frame across stages. One key has one read divisor in a
+scene. Different placements can have different clocks. The
+[engine](../engine/README.md#supplied-pictures) requests rows during playback.
 
-Supply tightly packed straight-alpha sRGB RGBA8, top row first, at the
-natural extent. Each dimension is 1 through 8192 and each raster is at
-most 64 MiB. The divisor leaves these dimensions alone. The still upload
+Use the same exact local clock as a video clip in this placement.
+Compute `start + max(0, local × rate)` exactly, floor to a whole microsecond,
+then select the last canonical timestamp at or before that instant on the
+sequence grid, clamping to the first and last frames. The editor preview
+can show the previous frame when floating-point parent rates round down
+at a boundary, while the engine keeps the sequence synchronized with video
+by composing the rational rates and phases exactly.
+
+Supply tightly packed straight-alpha sRGB RGBA8, top row first. The logical
+dimensions are 1 through 8192. Set the divisor to one for a full-size host,
+or choose a supported reduction before planning. Divide each dimension
+rounding up for the packed rows. The transform and anchor still use the
+logical dimensions. The still upload
 path converts Rgba8Unorm to premultiplied Rgba16Float. At unit scale,
 full opacity, zero rotation and divisor one, an integer **top left**
 lands samples on texel centres. Over transparent black the RGBA8 target
@@ -130,25 +142,26 @@ Cubic ease-out runs from each edge towards the interior. Nonpositive spans
 do nothing. During overlap the opacity factors multiply and offsets add.
 
 `Snapshot::pictures` lists distinct keys in ascending order after
-projection through the Group clocks and ancestor trims. Each
-`PicturePlan::draws` is the union of half-open root frame index ranges
-for that key. A nonempty projected interval can have no grid sample.
+projection through the Group clocks and ancestor trims. `PicturePlan::draws(frame)`
+lists half-open root frame ranges for that content frame. Planning allows
+up to `MAX_PICTURE_RUNS` (1,048,576) runs across placements before merging.
+Repeated samples of one frame occupy a single run. A nonempty projected interval can have no grid sample.
 Its key stays in the list with no draw for that placement. Transition
 captures use both participants inside their ordinary draw ranges.
 
 The initial demand covers simultaneous draws. Call
 `Snapshot::set_picture_window` to quote preparation and retention too.
 The planner expands the ranges by the window, counts overlapping ranges
-of a key once and sweeps the changes in bytes, releasing before acquiring
+of a shared frame once and sweeps the changes in bytes, releasing before acquiring
 at a tie. `Demand::picture_bytes` is the largest live sum. Both
-`scene_bytes` and `texture_bytes` include that peak. Each natural pixel
+`scene_bytes` and `texture_bytes` include that peak. Each packed pixel
 reserves `WORKING_BYTES + STILL_BYTES`, including room for conversion.
 
-Direct compositor users can query `PicturePlan::resident` at the root
+Direct compositor users can query `Snapshot::resident_pictures` at the root
 frame index. Filter transferred `Stills` to the receiving window and
 matching extents. Call `Compositor::retain_pictures` before adding inputs,
-check the rows with `validate_picture`, then call `upload_picture` for
-each missing key. A draw referencing an absent key fails.
+check the rows with `PicturePlan::validate`, then call `upload_picture` for
+each missing `PictureId`. A draw referencing an absent frame fails.
 
 ## Still files
 

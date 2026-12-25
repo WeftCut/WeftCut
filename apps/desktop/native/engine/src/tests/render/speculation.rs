@@ -111,7 +111,15 @@ impl Governor for Offers {
     fn picture(&mut self, demand: PictureDemand, reply: PictureReply) {
         self.requests.push(demand);
         if self.prompt {
-            let rows = pictures::rows(demand.key);
+            let rows = Arc::new(
+                [
+                    (demand.id.key + u64::from(demand.id.frame)) as u8,
+                    0,
+                    0,
+                    255,
+                ]
+                .repeat((demand.extent.0 * demand.extent.1) as usize),
+            );
             self.uploads.push(Arc::downgrade(&rows));
             reply.answer(Ok(rows)).unwrap();
         } else {

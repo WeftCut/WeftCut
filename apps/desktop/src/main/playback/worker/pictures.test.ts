@@ -469,3 +469,16 @@ test.each(['promise', 'timer'])('a wire error sending a picture from a %s become
     expect(r.failures()).toEqual([{ kind: 'send', error }])
   } finally { send.mockRestore() }
 })
+
+test('Stage sends resolved stored sequences and explicit skips alongside independent title bindings', () => {
+  const { app, child, hello } = rig()
+  const sequence = {
+    key: 73n, directory: 'cache/card', width: 17, height: 9, frames: 49,
+    grid: { num: 24000, den: 1001 }, startUs: { num: -2001n, den: 4n }, rate: { num: 3n, den: 2n },
+  }
+  app.stage({ ...scene, sequences: { card: sequence, skip: null } })
+  hello()
+  const stage = child.of('Stage')[0].body
+  expect(stage.sequences).toEqual([{ layerId: 'card', sequence }, { layerId: 'skip', sequence: null }])
+  expect(stage.pictures[0].picture?.key).toBe(tile.key)
+})

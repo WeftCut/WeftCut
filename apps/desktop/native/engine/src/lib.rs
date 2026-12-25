@@ -30,7 +30,8 @@ pub use source::*;
 pub use weftcut_color::ColorDesc;
 pub use weftcut_playback::{Clock, Frame, MonoUs, Timing};
 pub use weftcut_video::{
-    compositor::OutputFormat, DecodePath, FrameDesc, PictureWindow, PlaneLayout, Snapshot, Source,
+    compositor::OutputFormat, DecodePath, FrameDesc, PictureId, PictureWindow, PlaneLayout,
+    Snapshot, Source,
 };
 
 use std::sync::{Arc, Mutex, MutexGuard};

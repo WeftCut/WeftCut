@@ -61,7 +61,7 @@ pub(crate) struct Layer {
 pub(crate) enum Input {
     Video(usize),
     Image(usize),
-    Picture(u64),
+    Picture(crate::pictures::Placement),
     Color(usize, Size, Arc<Track<Rgba8>>),
     Group(usize, Box<Scene>),
 }
@@ -80,7 +80,7 @@ pub enum TextureSource {
     /// Index in [crate::Snapshot::clips].
     Video(usize),
     /// Key in [crate::Snapshot::pictures].
-    Picture(u64),
+    Picture(crate::PictureId),
     /// Index in [crate::Snapshot::resources].
     Resource(usize),
 }
@@ -249,7 +249,7 @@ impl Scene {
         }
         let source = match &layer.input {
             Input::Video(i) => TextureSource::Video(*i),
-            Input::Picture(key) => TextureSource::Picture(*key),
+            Input::Picture(source) => TextureSource::Picture(source.at(t)),
             Input::Image(i) => TextureSource::Resource(*i),
             Input::Color(i, size, color) => {
                 params = DrawParams::rect(self.size, *size);

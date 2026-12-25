@@ -425,7 +425,7 @@ impl Reports for Events {
         self.1.send(Err(Box::new(r.clone()))).ok();
     }
 }
-type Rasters = Arc<Mutex<std::collections::BTreeMap<u64, Arc<Vec<u8>>>>>;
+type Rasters = Arc<Mutex<std::collections::BTreeMap<weftcut_video::PictureId, Arc<Vec<u8>>>>>;
 
 struct TestGovernor(MemoryGovernor, Rasters);
 impl Governor for TestGovernor {
@@ -450,7 +450,7 @@ impl Governor for TestGovernor {
         reply
             .answer(
                 lock(&self.1)
-                    .remove(&d.key)
+                    .remove(&d.id)
                     .ok_or_else(|| "unexpected request".into()),
             )
             .unwrap();

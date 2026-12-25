@@ -182,24 +182,33 @@ fn crop(value: &Value) -> Result<[f32; 4]> {
     Ok([x as f32, y as f32, (x + w) as f32, (y + h) as f32])
 }
 
-pub(super) fn transform(p: Record<'_>) -> Result<Transform> {
+pub(super) fn sprite_transform(p: Record<'_>) -> Result<Transform> {
     let t = p.object("transform")?;
     t.optional("scale_linked", boolean)?;
-    let [a, b] = p.phases("fade_phase")?;
-    let fade = |key, phase| {
-        combine(p.optional(key, whole)?.unwrap_or(Exact::ZERO), phase).map(approximate)
-    };
     Ok(Transform {
         position: position(t.object("position")?)?,
         anchor: [scalar(t, "anchor_x")?, scalar(t, "anchor_y")?],
         scale: [scalar(t, "scale_x")?, scalar(t, "scale_y")?],
         rotation_degrees: scalar(t, "rotation_deg")?,
         opacity: scalar(p, "opacity")?,
+        flipped: [false; 2],
+        fade_us: [0.; 2],
+        crop: [0., 0., 1., 1.],
+    })
+}
+
+pub(super) fn transform(p: Record<'_>) -> Result<Transform> {
+    let [a, b] = p.phases("fade_phase")?;
+    let fade = |key, phase| {
+        combine(p.optional(key, whole)?.unwrap_or(Exact::ZERO), phase).map(approximate)
+    };
+    Ok(Transform {
         flipped: [
             p.optional("flip_h", boolean)?.unwrap_or(false),
             p.optional("flip_v", boolean)?.unwrap_or(false),
         ],
         fade_us: [fade("fade_in_us", a)?, fade("fade_out_us", b)?],
         crop: p.nullable("crop", crop)?.unwrap_or([0., 0., 1., 1.]),
+        ..sprite_transform(p)?
     })
 }

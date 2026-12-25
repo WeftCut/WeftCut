@@ -2,14 +2,22 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 6.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 7.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
 
 Stage carries a required positive u16 `renderDivisor` and a required
 `pictures` list binding each layer ID to null or a key, width, height and
-nullable frame. Planned supplies the resulting picture dimensions and
+nullable frame. The required `sequences` list carries one decision per Motif
+layer. Each `layerId` has a nullable `sequence`. Null skips the layer.
+Supply a stable U `key` from the title key space, the trusted frame
+`directory`, original `width` and `height`, positive
+`frames` count, `grid` in frames per second, exact `startUs` and positive
+`rate`. Each ratio uses `num` and `den`. The grid uses u32 numbers.
+Start and rate use decimal U strings except for the signed I numerator
+of `startUs`. Main sends an empty list
+until the document supplies decisions. Planned supplies the resulting picture dimensions and
 storage quote for every delivery.
 
 Stage policy sets the input window in root frames with `pictureLead` and

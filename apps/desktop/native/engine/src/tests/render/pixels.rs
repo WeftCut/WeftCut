@@ -613,7 +613,7 @@ fn coverage(position: (f64, f64), scale: f64, degrees: f64) -> Captured {
 #[test]
 fn plain_crop_covers_only_the_intersection_even_when_flipped() {
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(vec![255; 4 * 4 * 4]));
+    lock(&run.rasters).insert(1.into(), Arc::new(vec![255; 4 * 4 * 4]));
     for flipped in [false, true] {
         let mut tile = supplied::raster(1, if flipped { 4. } else { 0. });
         let LayerInput::Picture {

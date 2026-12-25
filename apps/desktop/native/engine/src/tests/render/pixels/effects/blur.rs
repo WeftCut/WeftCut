@@ -174,7 +174,7 @@ fn blur_rounds_the_capture_and_return_to_the_nearest_working_value() {
 #[test]
 fn blur_preserves_the_smallest_half_step() {
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(vec![255; 16]));
+    lock(&run.rasters).insert(1.into(), Arc::new(vec![255; 16]));
     let mut tile = supplied::raster(1, 0.);
     let LayerInput::Picture { transform, .. } = &mut tile.input else {
         unreachable!()
@@ -288,7 +288,7 @@ fn blur_chain_on_supplied_pixels_keeps_clamps_and_order() {
         [30, 50, 240, 255],
         [240, 155, 40, 0],
     ];
-    lock(&run.rasters).insert(1, Arc::new(pixels.concat()));
+    lock(&run.rasters).insert(1.into(), Arc::new(pixels.concat()));
     let mut pictures = vec![];
     for chain in [
         [(Brightness, 120.), (Blur, 0.875), (Contrast, -70.)],
@@ -437,7 +437,7 @@ fn blur_of_group_uses_its_composite_and_the_childs_retimed_strength() {
         }));
     let top = [5, 190, 35, 220];
     let run = Run::new();
-    lock(&run.rasters).insert(1, Arc::new(top.repeat(4)));
+    lock(&run.rasters).insert(1.into(), Arc::new(top.repeat(4)));
     let mut h = run.start(candidate(scene, OutputFormat::Rgba8));
     for (frame, strength) in [(run.picture(), 0.375), (run.seek(&mut h, 2, PERIOD), 1.125)] {
         let ink = filtered(SIZE, [1, 0, 3, 2], &[(Blur, strength)], |_, _| working(top));

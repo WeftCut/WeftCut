@@ -25,6 +25,7 @@ pub(crate) fn offer() -> Hello {
 pub(crate) fn stage() -> Stage {
     Stage {
         pictures: vec![],
+        sequences: vec![],
         render_divisor: std::num::NonZeroU16::MIN,
         command: U(2),
         view: S.view,
@@ -714,4 +715,30 @@ fn input_rows_have_their_own_ceiling_and_refusals_have_no_payload() {
         r.write(&mut vec![], limits, None),
         Err(WriteError::Invalid(Violation::Payload))
     ));
+}
+
+#[test]
+fn sequence_stage_requires_the_list_and_unsigned_32_bit_counts_and_dimensions() {
+    let mut value = Message::from(stage()).encode().unwrap();
+    value.as_object_mut().unwrap().remove("sequences");
+    assert_eq!(
+        Message::decode(Kind::Stage, value.clone()),
+        Err(Violation::Json)
+    );
+    value["sequences"] = serde_json::json!([{"layerId":"card","sequence":{
+        "key":"73","directory":"frames","width":1,"height":1,"frames":u32::MAX,
+        "grid":{"num":24000,"den":1001},"startUs":{"num":"1","den":"4"},"rate":{"num":"3","den":"2"}
+    }},{"layerId":"empty","sequence":null}]);
+    assert!(Message::decode(Kind::Stage, value.clone()).is_ok());
+    for field in ["width", "height", "frames"] {
+        for invalid in [
+            serde_json::json!(-1),
+            serde_json::json!(0.5),
+            serde_json::json!(1u64 << 32),
+        ] {
+            let mut bad = value.clone();
+            bad["sequences"][0]["sequence"][field] = invalid;
+            assert_eq!(Message::decode(Kind::Stage, bad), Err(Violation::Json));
+        }
+    }
 }

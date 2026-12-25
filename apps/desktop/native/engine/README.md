@@ -130,16 +130,20 @@ At replacement the engine cancels and drains outstanding calls, ends the spare l
 Build the snapshot from the description alone. For [supplied pictures](../video/README.md#supplied-pictures),
 set `Policy::with_picture_window(PictureWindow { lead, behind })`.
 Both distances count root grid frames. The default covers the draw itself.
-At render index `i` the window includes every key drawn from `i - behind`
+At render index `i` the window includes every `PictureId` drawn from `i - behind`
 through `i + lead`, inclusive. This uses the frame the scheduler dispatched,
 including its playback lead. A seek, startup or recovery jump can enter
 a window partway through. The engine drops departing views and bindings
-before uploading anything new. It requests each missing key once while
-needed and requests it again on reentry after eviction.
+before uploading anything new. Request missing frames for the current
+draw first, then upcoming frames in order of first use. The tail only
+retains resident frames. Startup and seeks never fetch past draws.
 
 Implement `Governor::picture` on the producer thread. The default answers
-with a failure. The callback receives a `PictureDemand` with session, key
-and natural extent and a move-only `PictureReply`. Answer once immediately
+with a failure. The callback receives a `PictureDemand` with session,
+identity, logical and packed extents, and a move-only `PictureReply`.
+The identity includes key, content frame and divisor. `first_use` gives
+the root frame of first use in the issuing window. Supply
+the packed extent negotiated in the description. Answer once immediately
 or move the reply to another thread and return promptly. More than one
 question can be open, including for different sessions. Use `reply.id()`
 to track each one. Call `reply.answer(Ok(rows))` with an `Arc<Vec<u8>>`
@@ -149,9 +153,12 @@ length, uploads and converts the rows on its device and releases its CPU
 reference after upload. A failure or invalid length ends the attempt with
 `EndReason::Refused(Refusal::Picture { key, reason })`.
 
-Only frames drawing an unanswered key wait. Other frames proceed while the
+Only draws requiring an unanswered frame wait. Other frames proceed while the
 producer collects replies, including during idle polls. A reply wakes the
-producer. The usual frame deadline and cancellation rules still apply.
+producer. Paused and seek draws wait for their exact frame.
+During play the scheduler discards a completion behind the current grid
+position and recovers on its ordinary schedule. It never substitutes another
+frame from the sequence.
 A seek outside the window, prediction expiry or retirement closes obsolete
 requests. `Governor::withdrawn` runs on the producer for unanswered ones.
 A crossing answer can be discarded. Answering a closed request drops the
@@ -162,7 +169,7 @@ After a replacement grant, the producer checks the opening draw against
 the serving textures before retiring the old scene. It uses the candidate's
 latest observation, falling back to the old render position and then zero.
 The old scene can continue rendering while missing rows arrive. A failure
-here leaves it usable. A successful handover keeps only matching keys and
+here leaves it usable. A successful handover keeps only matching identities and
 extents in the new window on the same device. Each inherited working texture
 counts towards `stills_reused`. Subsequent failures end the installed attempt.
 The scene quote includes the [peak picture charge](../video/README.md#supplied-pictures).

@@ -14,6 +14,7 @@ fn title(id: &str) -> Value {
 
 fn raster() -> PictureSource {
     PictureSource {
+        sequence: None,
         key: 7,
         extent: (4, 2),
         frame: Some(AnchorFrame {
@@ -89,6 +90,7 @@ fn missing_is_the_sorted_reachable_set_and_empty_is_an_explicit_decision() {
         pictures.layers.insert(
             id.into(),
             Some(PictureSource {
+                sequence: None,
                 key: 99,
                 extent: (0, 0),
                 frame: None,
@@ -250,4 +252,86 @@ fn text_uses_the_trimmed_interval_and_ignores_typewriter_outro() {
     let s = snapshot(&doc, &bindings([("trim".into(), Some(raster()))]));
     assert_eq!(s.passes(150_000)[0].draws[0].params.alpha, 0.875);
     assert_eq!(s.passes(350_000)[0].draws[0].params.alpha, 1.);
+}
+
+#[test]
+fn motif_uses_the_resolved_clock_and_logical_anchor_without_text_or_clip_edges() {
+    let mut card = title("card");
+    let p = &mut card["params"];
+    p["kind"] = json!("Motif");
+    p["src_in_us"] = json!(900_000);
+    p["time_map"] = json!({"kind":"Affine","rate":{"num":5,"den":1}});
+    p["fade_in_us"] = json!(500_000);
+    p["flip_h"] = json!(true);
+    p["flip_v"] = json!(true);
+    p["crop"] = json!({"x":0,"y":0,"w":0.5,"h":0.5});
+    p["transform"]["position"]["x"]["value"] = json!(5.25);
+    p["transform"]["position"]["y"]["value"] = json!(3.125);
+    p["transform"]["anchor_x"]["value"] = json!(0.25);
+    p["transform"]["anchor_y"]["value"] = json!(0.75);
+    p["transform"]["scale_x"]["value"] = json!(2);
+    p["transform"]["scale_y"]["value"] = json!(3);
+    p["transform"]["rotation_deg"]["value"] = json!(0);
+    p["opacity"] = json!({"mode":"Static","value":0.625});
+    card["effects"] = json!([{"enabled":true,"kind":"contrast"}]);
+    let mut doc = document(json!([card, title("other")]));
+    doc["compositions"]["timeline"]["transitions"] = json!([{"kind":{"kind":"Crossfade"},"duration_us":200000,"from_layer":"card","to_layer":"other"}]);
+    let mut b = bindings([("other".into(), Some(raster()))]);
+    b.snap_at_rest = true;
+    b.layers.insert("card".into(), None);
+    assert!(
+        matches!(describe(&doc,&b,|_|panic!()),Err(Error::Refused(s)) if s=="unsupported layer card")
+    );
+    b.sequences.insert("card".into(), None);
+    assert_eq!(snapshot(&doc, &b).passes(100_000).len(), 1);
+    let mut source = raster();
+    source.key = 8;
+    b.sequences.insert("card".into(), Some(source));
+    assert!(
+        matches!(describe(&doc,&b,|_|panic!()),Err(Error::Refused(s)) if s=="unsupported layer card")
+    );
+    source.sequence = Some(PictureSequence {
+        frames: 10,
+        grid: (10, 1),
+        start_us: Exact::new(200_000, 1).unwrap(),
+        rate: Exact::ONE,
+        divisor: 2.try_into().unwrap(),
+    });
+    b.sequences.insert("card".into(), Some(source));
+    let s = snapshot(&doc, &b);
+    let passes = s.passes(100_000);
+    assert_eq!(passes.len(), 3);
+    let draw = &passes[0].draws[0];
+    assert!(
+        matches!(draw.source,weftcut_video::TextureSource::Picture(id) if id.frame==2 && id.key==8)
+    );
+    assert_eq!(draw.effects().next().unwrap().0, EffectKind::Contrast);
+    let p = draw.params;
+    assert_eq!(p.position, [5.25, 3.125]);
+    assert_eq!(p.anchor, [0.25, 0.75]);
+    assert_eq!(p.extent, [8., 6.]);
+    assert_eq!(p.crop, [0., 0., 1., 1.]);
+    assert_eq!(p.alpha, 0.625);
+    let mut coincident = doc.clone();
+    let mut opacity = keys(json!(0), json!(1));
+    for (i, den) in [9_007_199_254_740_991i64, 9_007_199_254_740_990]
+        .into_iter()
+        .enumerate()
+    {
+        opacity["value"][i]["t_us"] = json!(0);
+        opacity["value"][i]["time_fraction"] = json!({"num":1,"den":den});
+    }
+    coincident["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["opacity"] = opacity;
+    assert!(
+        matches!(describe(&coincident,&b,|_|panic!()),Err(Error::Refused(s)) if s.contains("card") && s.contains("precision"))
+    );
+    let mut malformed = doc.clone();
+    malformed["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["transform"] =
+        Value::Null;
+    assert!(
+        matches!(describe(&malformed,&b,|_|panic!()),Err(Error::Invalid(s)) if s.contains("card"))
+    );
+    doc["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["blend_mode"] =
+        json!("Screen");
+    assert!(matches!(describe(&doc,&b,|_|panic!()),Err(Error::Refused(s)) if s.contains("card")));
 }

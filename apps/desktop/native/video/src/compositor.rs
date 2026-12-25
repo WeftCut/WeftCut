@@ -157,8 +157,8 @@ impl Compositor {
         previous.retain_pictures(|key, extent| {
             snapshot
                 .pictures()
-                .get(&key)
-                .is_some_and(|p| p.extent == extent)
+                .get(&key.key)
+                .is_some_and(|p| p.matches(key, extent))
         });
         let Some(mut prepared) = previous.prepare(device, snapshot, &cancelled, &mut progress)?
         else {
@@ -220,12 +220,17 @@ impl Compositor {
     }
 
     /// Release views and bindings together with the working texture.
-    pub fn retain_pictures(&mut self, keep: impl Fn(u64) -> bool) {
+    pub fn retain_pictures(&mut self, keep: impl Fn(crate::PictureId) -> bool) {
         self.stills.retain_pictures(|key, _| keep(key));
     }
 
     /// Convert validated packed rows with the same colour path as a file still.
-    pub fn upload_picture(&mut self, key: u64, size: (u32, u32), pixels: &[u8]) -> Result<()> {
+    pub fn upload_picture(
+        &mut self,
+        key: crate::PictureId,
+        size: (u32, u32),
+        pixels: &[u8],
+    ) -> Result<()> {
         let texture = self.convert_image(pixels, false, size)?;
         let view = self.view(&texture);
         self.stills.pictures.insert(key, self.sample(&view, &view));
