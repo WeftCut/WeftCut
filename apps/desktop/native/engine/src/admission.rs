@@ -39,12 +39,45 @@ pub struct CapacityDecision {
     pub credits: Vec<CreditId>,
 }
 
+/// A single immutable raster needed by this attempt.
+#[derive(Clone, Copy, Debug)]
+pub struct PictureDemand {
+    /// Attempt owning this request.
+    pub session: SessionId,
+    /// Stable content identity.
+    pub key: u64,
+    /// Natural pixel dimensions.
+    pub extent: (u32, u32),
+}
+
+/// Tightly packed straight sRGB RGBA8 rows, or a host diagnostic.
+pub type PictureAnswer = Result<Arc<Vec<u8>>, String>;
+
+/// Move to any thread. Dropping a live reply signals host loss.
+pub struct PictureReply(pub(crate) Reply<PictureAnswer>);
+impl PictureReply {
+    /// Address used in [Governor::withdrawn].
+    pub fn id(&self) -> AdmissionId {
+        self.0.id()
+    }
+
+    /// Consume the answer even if the request has already been withdrawn.
+    pub fn answer(self, answer: PictureAnswer) -> Result<(), Closed> {
+        self.0.answer(answer).map_err(|_| Closed)
+    }
+}
+
 /// Resource authority. Callbacks run on the producer and must never wait for a decision.
 pub trait Governor {
     /// Independent storage transferred with the grant.
     type Binding: OutputBinding;
     /// Begin deciding this exact quote.
     fn plan(&mut self, plan: &Plan, reply: Reply<Grant<Self::Binding>>) -> Result<(), HostError>;
+    /// Supply pixels or an error once, immediately or from another thread.
+    /// Hosts without a picture provider refuse any requested key.
+    fn picture(&mut self, _demand: PictureDemand, reply: PictureReply) {
+        let _ = reply.answer(Err("no picture provider".into()));
+    }
     /// Reserve all missing bindings or deny the batch.
     fn capacity(
         &mut self,

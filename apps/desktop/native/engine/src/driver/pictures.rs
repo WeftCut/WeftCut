@@ -1,0 +1,243 @@
+//! Picture requests belong to the scene. The compositor alone owns resident textures.
+use super::*;
+use std::collections::BTreeMap;
+
+enum Input {
+    Waiting(Cell<PictureAnswer>),
+    // A candidate can validate its opening frame before it has a device target.
+    Received(Arc<Vec<u8>>),
+}
+
+#[derive(Default)]
+pub(super) struct Pictures {
+    pending: BTreeMap<u64, Input>,
+    opening: Option<u64>,
+    position: Option<playback::Request>,
+}
+
+impl Pictures {
+    pub(super) fn withdraw(&mut self, governor: &mut impl Governor, keep: impl Fn(u64) -> bool) {
+        self.pending.retain(|&key, input| {
+            if keep(key) {
+                return true;
+            }
+            if let Input::Waiting(cell) = input {
+                if let Some((id, None)) = cell.withdraw() {
+                    governor.withdrawn(id);
+                }
+            }
+            false
+        });
+    }
+
+    fn receive(&mut self, snapshot: &Snapshot) -> Result<(), EndReason> {
+        for (&key, input) in &mut self.pending {
+            let Input::Waiting(cell) = input else {
+                continue;
+            };
+            let Poll::Ready(answer) = cell.take() else {
+                continue;
+            };
+            let failure = |reason| EndReason::Refused(Refusal::Picture { key, reason });
+            let pixels = answer?.map_err(failure)?;
+            weftcut_video::validate_picture(snapshot.pictures()[&key].extent, pixels.len())
+                .map_err(|e| failure(format!("{e:?}")))?;
+            *input = Input::Received(pixels);
+        }
+        Ok(())
+    }
+}
+
+impl<R: Renderer, B: OutputBinding> Scene<R, B> {
+    fn request_pictures(
+        &mut self,
+        index: u64,
+        previous: Option<&Self>,
+        serial: &mut Serial,
+        bell: &Arc<Bell>,
+        governor: &mut impl Governor,
+    ) -> Result<(), EndReason> {
+        let plans = self.stage.snapshot.pictures();
+        let (window, resident) = if let Some(old) = previous {
+            let target = old.renderer.as_ref().ok_or(INVALID)?.target();
+            let surface = target.surface().map_err(|_| INVALID)?;
+            (PictureWindow::default(), surface.gpu.stills().pictures())
+        } else {
+            let surface = self
+                .renderer
+                .as_mut()
+                .and_then(Renderer::surface)
+                .ok_or(INVALID)?;
+            let window = self.stage.policy.pictures;
+            surface
+                .gpu
+                .retain_pictures(|key| plans[&key].resident(index, window));
+            (window, surface.gpu.stills().pictures())
+        };
+        let needed = |key, plan: &weftcut_video::PicturePlan| {
+            plan.resident(index, window)
+                && !resident.get(&key).is_some_and(|s| {
+                    let t = s.texture();
+                    (t.width(), t.height()) == plan.extent
+                })
+        };
+        self.pictures
+            .withdraw(governor, |key| needed(key, &plans[&key]));
+        for (&key, plan) in plans {
+            if needed(key, plan) && !self.pictures.pending.contains_key(&key) {
+                let mut cell = Cell::default();
+                let reply = cell.issue(serial.admission()?, bell.clone());
+                self.pictures.pending.insert(key, Input::Waiting(cell));
+                governor.picture(
+                    PictureDemand {
+                        session: self.scope.id,
+                        key,
+                        extent: plan.extent,
+                    },
+                    PictureReply(reply),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    // A failed opening draw must not displace a usable renderer. Recheck
+    // transfers on every wake because the old scene can still play or seek.
+    pub(super) fn prepare_replacement(
+        &mut self,
+        old: &Self,
+        serial: &mut Serial,
+        bell: &Arc<Bell>,
+        governor: &mut impl Governor,
+    ) -> Result<bool, EndReason> {
+        if self.stage.snapshot.pictures().is_empty() {
+            return Ok(true);
+        }
+        let position = self
+            .scope
+            .signals
+            .latest()
+            .map(|o| o.audible_us)
+            .or_else(|| old.last_request.map(|r| r.frame.position_us))
+            .unwrap_or_default();
+        let index = self.stage.snapshot.grid().nearest(position).index;
+        self.pictures.opening = Some(index);
+        self.request_pictures(index, Some(old), serial, bell, governor)?;
+        self.pictures.receive(&self.stage.snapshot)?;
+        Ok(self
+            .pictures
+            .pending
+            .values()
+            .all(|v| matches!(v, Input::Received(_))))
+    }
+
+    pub(super) fn retain_pictures(&self, stills: &mut weftcut_video::compositor::Stills) {
+        let plans = self.stage.snapshot.pictures();
+        let index = self.pictures.opening.unwrap_or_default();
+        stills.retain_pictures(|key, extent| {
+            plans.get(&key).is_some_and(|p| {
+                p.extent == extent && p.resident(index, self.stage.policy.pictures)
+            })
+        });
+    }
+
+    pub(super) fn move_pictures(
+        &mut self,
+        request: &playback::Request,
+        serial: &mut Serial,
+        bell: &Arc<Bell>,
+        governor: &mut impl Governor,
+    ) -> Result<(), EndReason> {
+        let plans = self.stage.snapshot.pictures();
+        if plans.is_empty() {
+            return Ok(());
+        }
+        self.pictures.position = Some(request.clone());
+        self.request_pictures(request.frame.index, None, serial, bell, governor)
+    }
+
+    pub(super) fn upload_pictures(
+        &mut self,
+        governor: &mut impl Governor,
+    ) -> Result<bool, EndReason> {
+        if self.pictures.pending.is_empty() {
+            return Ok(true);
+        }
+        if self
+            .pictures
+            .position
+            .as_ref()
+            .is_some_and(playback::Request::interrupted)
+        {
+            self.pictures.withdraw(governor, |_| false);
+            return Ok(false);
+        }
+        let index = self
+            .pictures
+            .position
+            .as_ref()
+            .map(|r| r.frame.index)
+            .or(self.pictures.opening)
+            .ok_or(INVALID)?;
+        let snapshot = &self.stage.snapshot;
+        self.pictures.receive(snapshot)?;
+        let surface = self
+            .renderer
+            .as_mut()
+            .and_then(Renderer::surface)
+            .ok_or(INVALID)?;
+        for (key, input) in self
+            .pictures
+            .pending
+            .extract_if(.., |_, v| matches!(v, Input::Received(_)))
+        {
+            let Input::Received(pixels) = input else {
+                unreachable!()
+            };
+            let extent = snapshot.pictures()[&key].extent;
+            surface
+                .graphics
+                .render(surface.gpu.upload_picture(key, extent, &pixels))?;
+        }
+        let ready = self
+            .pictures
+            .pending
+            .keys()
+            .all(|key| !snapshot.pictures()[key].resident(index, PictureWindow::default()));
+        Ok(ready)
+    }
+}
+
+#[cfg(test)]
+impl Driver<Video, MemoryBinding> {
+    pub(crate) fn resident_pictures(&self) -> Vec<u64> {
+        use weftcut_video::{STILL_BYTES, WORKING_BYTES};
+        let mut keys = vec![];
+        for scene in self.current.iter().chain(&self.candidate) {
+            let live = scene
+                .renderer
+                .as_ref()
+                .and_then(|r| r.target().surface().ok());
+            let held = scene
+                .handover
+                .stills
+                .pictures()
+                .iter()
+                .chain(live.into_iter().flat_map(|s| s.gpu.stills().pictures()));
+            let mut bytes = 0;
+            for (&key, sample) in held {
+                let t = sample.texture();
+                assert_eq!(
+                    (t.width(), t.height()),
+                    scene.stage.snapshot.pictures()[&key].extent
+                );
+                bytes +=
+                    u64::from(t.width()) * u64::from(t.height()) * (WORKING_BYTES + STILL_BYTES);
+                keys.push(key);
+            }
+            assert!(bytes <= scene.stage.snapshot.demand().picture_bytes);
+        }
+        keys.sort_unstable();
+        keys
+    }
+}

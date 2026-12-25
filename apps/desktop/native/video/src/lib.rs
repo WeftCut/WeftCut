@@ -7,6 +7,8 @@ use weftcut_playback::Grid;
 mod animation;
 /// Types a host supplies to the scene planner.
 pub mod description;
+mod pictures;
+pub use pictures::{PicturePlan, PictureWindow};
 mod plan;
 mod scene;
 mod schedule;
@@ -172,6 +174,8 @@ pub struct Demand {
     pub decoder_sizes: Vec<(u32, u32)>,
     /// Scene plus working and RGBA8 delivery canvases.
     pub texture_bytes: u64,
+    /// Peak for supplied pictures alone, included in both totals.
+    pub picture_bytes: u64,
     /// Scene resources excluding canvases and decoder inputs.
     pub scene_bytes: u64,
 }
@@ -184,6 +188,7 @@ pub struct Snapshot {
     first: Option<usize>,
     scene: Arc<scene::Scene>,
     resources: Vec<scene::Resource>,
+    pictures: std::collections::BTreeMap<u64, PicturePlan>,
     demand: Demand,
 }
 

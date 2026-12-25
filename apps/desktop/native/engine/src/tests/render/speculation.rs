@@ -1,5 +1,6 @@
 //! Real slot transitions under virtual playback and addressed capacity replies.
 use super::*;
+mod pictures;
 mod retention;
 
 const FIRST: i64 = 17;
@@ -34,6 +35,11 @@ fn action(call: Call, fault: Option<Fault>) -> Action {
 
 #[derive(Default)]
 struct Offers {
+    scene_bytes: u64,
+    requests: Vec<PictureDemand>,
+    delayed: Vec<PictureReply>,
+    prompt: bool,
+    uploads: Vec<std::sync::Weak<Vec<u8>>>,
     schedule: Vec<(String, u32)>,
     proposed: Vec<(u32, CreditId)>,
     accept: Option<Vec<CreditId>>,
@@ -73,6 +79,7 @@ impl Offers {
 impl Governor for Offers {
     type Binding = MemoryBinding;
     fn plan(&mut self, p: &Plan, r: Reply<Grant<MemoryBinding>>) -> Result<(), HostError> {
+        self.scene_bytes = p.scene_bytes;
         self.schedule = p
             .clips
             .iter()
@@ -100,6 +107,16 @@ impl Governor for Offers {
             r.answer(g).unwrap();
         }
         Ok(())
+    }
+    fn picture(&mut self, demand: PictureDemand, reply: PictureReply) {
+        self.requests.push(demand);
+        if self.prompt {
+            let rows = pictures::rows(demand.key);
+            self.uploads.push(Arc::downgrade(&rows));
+            reply.answer(Ok(rows)).unwrap();
+        } else {
+            self.delayed.push(reply);
+        }
     }
     fn capacity(
         &mut self,
@@ -214,7 +231,9 @@ impl Playback {
             .unwrap_or_default()
     }
     fn tick(&mut self) -> Next {
-        self.d.tick(&mut self.g, &mut self.sink, &mut self.reports)
+        let next = self.d.tick(&mut self.g, &mut self.sink, &mut self.reports);
+        self.d.resident_pictures();
+        next
     }
     fn declined(&mut self, total: u64) {
         // The test governor answers synchronously. One turn submits a loan

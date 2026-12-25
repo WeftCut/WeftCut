@@ -1,0 +1,336 @@
+use super::*;
+use crate::tests::render::pixels::supplied::{raster, supplied};
+use weftcut_video::{STILL_BYTES, WORKING_BYTES};
+
+pub(super) fn rows(key: u64) -> Arc<Vec<u8>> {
+    Arc::new([key as u8, 0, 0, 255].repeat(4))
+}
+
+fn cues(lead: u32, behind: u32, times: &[(u64, i64, i64)]) -> Stage {
+    let layers = times
+        .iter()
+        .enumerate()
+        .map(|(i, &(key, start, end))| {
+            let mut layer = raster(key, 0.);
+            layer.id = i.to_string();
+            layer.interval = start * PERIOD..end * PERIOD;
+            layer
+        })
+        .collect();
+    let mut stage = supplied(layers, 1);
+    stage.policy = stage
+        .policy
+        .with_picture_window(PictureWindow { lead, behind });
+    stage
+}
+
+impl Playback {
+    fn inputs(&self) -> Vec<u64> {
+        self.g.requests.iter().map(|d| d.key).collect()
+    }
+
+    fn frame(&mut self, publication: u64, index: u64, expected: &[u64]) -> Vec<u8> {
+        let got = self.picture(publication);
+        assert_eq!(got.summary.frame.index, index);
+        assert_eq!(self.d.resident_pictures(), expected);
+        assert!(self.g.uploads.iter().all(|weak| weak.upgrade().is_none()));
+        got.bytes
+    }
+}
+
+#[test]
+fn picture_window_prepares_on_the_lead_releases_after_the_tail_and_reasks_on_return() {
+    let mut p = Playback::new(
+        cues(2, 1, &[(31, 3, 5), (31, 4, 5), (42, 6, 7), (53, 9, 10)]),
+        vec![],
+    );
+    p.g.prompt = true;
+    assert_eq!(p.frame(1, 0, &[]), [0; 64]);
+    assert!(p.inputs().is_empty());
+    assert_eq!(p.g.scene_bytes, 2 * 4 * (STILL_BYTES + WORKING_BYTES));
+    let mut first = vec![];
+    for (index, resident, requests) in [
+        (1, &[31][..], &[31][..]),
+        (2, &[31], &[31]),
+        (3, &[31], &[31]),
+        (4, &[31, 42], &[31, 42]),
+        (5, &[31, 42], &[31, 42]),
+        (6, &[42], &[31, 42]),
+        (7, &[42, 53], &[31, 42, 53]),
+        (8, &[53], &[31, 42, 53]),
+        (9, &[53], &[31, 42, 53]),
+    ] {
+        p.at(index * PERIOD);
+        let bytes = p.frame(index as u64 + 1, index as u64, resident);
+        assert_eq!(p.inputs(), requests);
+        if index == 3 {
+            assert_eq!(&bytes[..8], &rows(31)[..8]);
+            first = bytes;
+        }
+    }
+    p.seek(2, 3 * PERIOD);
+    assert_eq!(p.frame(11, 3, &[31]), first);
+    p.seek(3, 9 * PERIOD);
+    p.frame(12, 9, &[53]);
+    assert_eq!(p.inputs(), [31, 42, 53, 31, 53]);
+    let c = p.counters();
+    p.park();
+    assert_eq!(c.scheduling.late_at_completion, 0);
+    assert_eq!(c.scheduling.skipped_grid_frames, 0);
+}
+
+#[test]
+fn picture_waits_only_on_a_draw_and_another_thread_can_wake_it() {
+    let mut p = Playback::new(cues(2, 0, &[(11, 2, 4), (12, 3, 4)]), vec![]);
+    p.frame(1, 0, &[]);
+    let first = p.g.delayed.pop().unwrap();
+    p.at(PERIOD);
+    p.frame(2, 1, &[]);
+    assert_eq!(p.inputs(), [11, 12]);
+    p.at(2 * PERIOD);
+    p.drive(|p| p.counters().scheduling.dispatched == 3);
+    assert!(matches!(p.tick(), Next::Wait(_)));
+    assert_eq!(p.counters().scheduling.completed, 2);
+    assert!(p.frames.try_recv().is_err());
+    let pixels = rows(11);
+    let weak = Arc::downgrade(&pixels);
+    thread::spawn(move || first.answer(Ok(pixels)))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert!(p.d.bell().pending());
+    assert_eq!(&p.frame(3, 2, &[11])[..8], &rows(11)[..8]);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(p.inputs(), [11, 12]);
+    p.park();
+}
+
+#[test]
+fn picture_seeks_park_and_replacement_close_unanswered_cells_before_notification() {
+    let mut p = Playback::new(cues(1, 0, &[(1, 1, 2), (2, 6, 7)]), vec![]);
+    p.frame(1, 0, &[]);
+    let seek = p.g.delayed.pop().unwrap();
+    p.seek(2, 6 * PERIOD);
+    p.drive(|p| p.g.delayed.len() == 1);
+    assert_eq!(p.g.withdrawn, [seek.id()]);
+    assert_eq!(seek.answer(Err("obsolete".into())), Err(Closed));
+    let retired = p.g.delayed.pop().unwrap();
+    p.replace(cues(1, 0, &[(3, 1, 2)]), 0);
+    assert_eq!(p.g.withdrawn.last(), Some(&retired.id()));
+    let late = rows(2);
+    let weak = Arc::downgrade(&late);
+    assert_eq!(retired.answer(Ok(late)), Err(Closed));
+    assert!(weak.upgrade().is_none());
+    p.frame(1, 0, &[]);
+    let parked = p.g.delayed.pop().unwrap();
+    p.park();
+    assert_eq!(p.g.withdrawn.last(), Some(&parked.id()));
+    assert_eq!(parked.answer(Ok(rows(3))), Err(Closed));
+    assert_eq!(p.inputs(), [1, 2, 3]);
+}
+
+#[test]
+fn picture_replacement_inherits_only_the_new_window_then_fills_vacancies() {
+    let mut p = Playback::new(cues(0, 0, &[(1, 0, 1), (2, 0, 1), (3, 0, 1)]), vec![]);
+    p.g.prompt = true;
+    p.frame(1, 0, &[1, 2, 3]);
+    p.replace(
+        cues(1, 0, &[(1, 0, 1), (2, 6, 7), (3, 0, 1), (4, 5, 6)]),
+        5 * PERIOD,
+    );
+    assert_eq!(p.frame(1, 5, &[2, 4])[0], 4);
+    assert_eq!(p.counters().decoder.stills_reused, 1);
+    assert_eq!(p.inputs(), [1, 2, 3, 4]);
+    p.seek(2, 0);
+    p.frame(2, 0, &[1, 3]);
+    assert_eq!(p.inputs(), [1, 2, 3, 4, 1, 3]);
+    p.park();
+}
+
+#[test]
+fn picture_on_another_device_is_asked_again_after_replacement() {
+    // Allocate the candidate independently of the producer cache.
+    let mut p = Playback::with_renderer(cues(0, 0, &[(9, 0, 1)]), vec![], Video::default);
+    p.g.prompt = true;
+    let first = p.frame(1, 0, &[9]);
+    p.replace(cues(0, 0, &[(9, 0, 1)]), 0);
+    assert_eq!(p.inputs(), [9]);
+    assert_eq!(p.frame(1, 0, &[9]), first);
+    assert_eq!(p.inputs(), [9, 9]);
+    assert_eq!(p.counters().decoder.stills_reused, 0);
+    p.park();
+}
+
+#[test]
+fn picture_failure_names_the_key_before_replacement_and_during_idle_preparation() {
+    let mut p = Playback::new(cues(0, 0, &[(1, 0, 4)]), vec![]);
+    p.g.prompt = true;
+    let first = p.frame(1, 0, &[1]);
+    p.g.prompt = false;
+    for (key, answer, reason) in [
+        (2, Err("unreadable".to_string()), "unreadable"),
+        (3, Ok(Arc::new(vec![0; 15])), "Length"),
+        (4, Ok(Arc::new(vec![0; 17])), "Length"),
+    ] {
+        let mut h = p.control.stage(cues(0, 0, &[(key, 7, 8)])).ok().unwrap();
+        h.observations
+            .observe(Observation {
+                audible_us: 7 * PERIOD,
+                ..sample(1)
+            })
+            .unwrap();
+        p.drive(|p| !p.g.delayed.is_empty());
+        let d = p.g.requests.last().unwrap();
+        assert_eq!((d.session, d.key, d.extent), (h.id, key, (2, 2)));
+        let reply = p.g.delayed.pop().unwrap();
+        p.seek(key, PERIOD);
+        assert_eq!(p.frame(key, 1, &[1]), first);
+        reply.answer(answer).unwrap();
+        let end = p.end();
+        assert_eq!(end.session, h.id);
+        assert_eq!(
+            end.reason,
+            EndReason::Refused(Refusal::Picture {
+                key,
+                reason: reason.into()
+            })
+        );
+    }
+    p.replace(cues(2, 0, &[(5, 2, 3)]), 0);
+    p.frame(1, 0, &[]);
+    p.g.delayed
+        .pop()
+        .unwrap()
+        .answer(Err("lost".into()))
+        .unwrap();
+    assert_eq!(
+        p.end().reason,
+        EndReason::Refused(Refusal::Picture {
+            key: 5,
+            reason: "lost".into()
+        })
+    );
+}
+
+#[test]
+fn picture_expiry_withdraws_speculation_and_a_crossing_seek_discards_an_answer() {
+    let mut p = Playback::new(cues(2, 0, &[(1, 2, 3)]), vec![]);
+    p.frame(1, 0, &[]);
+    let expired = p.g.delayed.pop().unwrap();
+    p.at(10 * PERIOD);
+    assert!(matches!(p.tick(), Next::Wait(None)));
+    assert_eq!(p.g.withdrawn, [expired.id()]);
+    assert_eq!(expired.answer(Ok(rows(1))), Err(Closed));
+    p.seek(2, 0);
+    p.frame(2, 0, &[]);
+    let crossing = p.g.delayed.pop().unwrap();
+    crossing.answer(Err("crossing".into())).unwrap();
+    p.seek(3, 5 * PERIOD);
+    p.frame(3, 5, &[]);
+    assert_eq!(p.g.withdrawn.len(), 1);
+    p.park();
+}
+
+#[test]
+fn picture_keeps_a_needed_request_across_a_seek_and_prepares_while_idle() {
+    let mut p = Playback::new(cues(3, 0, &[(7, 3, 4), (8, 3, 4)]), vec![]);
+    p.frame(1, 0, &[]);
+    p.seek(2, PERIOD);
+    p.frame(2, 1, &[]);
+    assert_eq!(p.inputs(), [7, 8]);
+    let pixels = rows(8);
+    let weak = Arc::downgrade(&pixels);
+    p.g.delayed.pop().unwrap().answer(Ok(pixels)).unwrap();
+    assert!(matches!(p.tick(), Next::Wait(None)));
+    assert!(weak.upgrade().is_none());
+    assert_eq!(p.d.resident_pictures(), [8]);
+    p.seek(3, 3 * PERIOD);
+    p.drive(|p| p.counters().scheduling.dispatched == 3);
+    assert!(matches!(p.tick(), Next::Wait(None)));
+    p.g.delayed.pop().unwrap().answer(Ok(rows(7))).unwrap();
+    assert_eq!(p.frame(3, 3, &[7, 8])[0], 8);
+    assert!(p.g.withdrawn.is_empty());
+    assert_eq!(p.inputs(), [7, 8]);
+    p.park();
+}
+
+#[test]
+fn picture_candidate_seek_rechecks_the_opening_draw_and_live_transfers() {
+    let mut p = Playback::new(cues(0, 0, &[(9, 0, 1)]), vec![]);
+    p.g.prompt = true;
+    p.frame(1, 0, &[9]);
+    p.g.prompt = false;
+    let mut h = p
+        .control
+        .stage(cues(0, 0, &[(9, 0, 2), (7, 0, 1), (8, 1, 2)]))
+        .ok()
+        .unwrap();
+    h.observations.observe(sample(1)).unwrap();
+    p.drive(|p| !p.g.delayed.is_empty());
+    assert_eq!(p.inputs(), [9, 7]);
+    let obsolete = p.g.delayed.pop().unwrap();
+    p.at(PERIOD);
+    p.frame(2, 1, &[]);
+    h.observations
+        .observe(Observation {
+            audible_us: PERIOD,
+            ..sample(2)
+        })
+        .unwrap();
+    p.drive(|p| p.g.delayed.len() == 2);
+    assert_eq!(p.g.withdrawn, [obsolete.id()]);
+    assert_eq!(obsolete.answer(Err("unused".into())), Err(Closed));
+    assert_eq!(p.inputs(), [9, 7, 9, 8]);
+    p.g.delayed.remove(0).answer(Ok(rows(9))).unwrap();
+    assert!(matches!(p.tick(), Next::Wait(_)));
+    assert!(p.reports.ended.is_empty());
+    p.g.delayed.pop().unwrap().answer(Ok(rows(8))).unwrap();
+    p.handover(h);
+    assert_eq!(p.frame(1, 1, &[8, 9])[0], 8);
+    p.park();
+}
+
+#[test]
+fn picture_unobserved_replacement_uses_the_playhead_and_rechecks_extent() {
+    let mut p = Playback::new(cues(0, 0, &[(4, 1, 2)]), vec![]);
+    p.g.prompt = true;
+    p.frame(1, 0, &[]);
+    p.seek(2, PERIOD);
+    p.frame(2, 1, &[4]);
+    p.g.prompt = false;
+    let mut tile = raster(4, 0.);
+    tile.interval = PERIOD..2 * PERIOD;
+    let LayerInput::Picture { picture, .. } = &mut tile.input else {
+        unreachable!()
+    };
+    picture.extent = (1, 1);
+    let h = p.control.stage(supplied(vec![tile], 1)).ok().unwrap();
+    p.drive(|p| !p.g.delayed.is_empty());
+    assert!(p.reports.ended.is_empty());
+    assert_eq!(p.inputs(), [4, 4]);
+    assert_eq!(p.g.requests[1].extent, (1, 1));
+    let pixel = [7, 0, 0, 255];
+    p.g.delayed
+        .pop()
+        .unwrap()
+        .answer(Ok(Arc::new(pixel.to_vec())))
+        .unwrap();
+    p.handover(h);
+    p.drive(|p| !p.d.resident_pictures().is_empty());
+    assert_eq!(p.counters().scheduling.dispatched, 0);
+    p.seek(1, PERIOD);
+    assert_eq!(&p.frame(1, 1, &[4])[..4], &pixel);
+    assert_eq!(p.counters().decoder.stills_reused, 0);
+    assert_eq!(p.inputs(), [4, 4]);
+    p.park();
+}
+
+#[test]
+fn picture_abandoning_a_live_request_signals_host_loss() {
+    let mut p = Playback::new(cues(0, 0, &[(1, 0, 1)]), vec![]);
+    p.drive(|p| !p.g.delayed.is_empty());
+    drop(p.g.delayed.pop().unwrap());
+    assert_eq!(p.end().reason, EndReason::HostGone);
+    assert!(p.g.withdrawn.is_empty());
+    assert!(p.frames.try_recv().is_err());
+}

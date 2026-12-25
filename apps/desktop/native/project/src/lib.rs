@@ -378,7 +378,6 @@ fn build_scene(
     };
     scene.validate().map_err(|e| match e {
         PlanError::Picture(..)
-        | PlanError::MissingPictures(_)
         | PlanError::EmptyRoot
         | PlanError::Representation(_)
         | PlanError::Depth

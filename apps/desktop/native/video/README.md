@@ -93,13 +93,12 @@ match their declared dimensions.
 ## Supplied pictures
 
 Use `LayerInput::Picture` with a `PictureSource`, the usual transform and
-`EdgeMotion::default()` for no entrance or exit. Pass a map from u64 key to
-`Arc<Vec<u8>>` to `Snapshot::with_pictures` alongside the description and
-render divisor. A key promises identical pixels and extent across stages.
-The snapshot shares immutable storage for each referenced key. It does
-not retain the map. An invalid rectangle, conflicting extents or a bad
-packed size produce `PlanError::Picture(key, cause)` before admission.
-Drawn keys without pixels produce one `PlanError::MissingPictures(keys)`.
+`EdgeMotion::default()` for no entrance or exit. Build a `Snapshot` from
+the description alone. A key promises identical pixels and extent across
+stages. An invalid rectangle, conflicting extents or a raster above the
+limits produce `PlanError::Picture(key, cause)` before admission. The
+[engine requests the rows](../engine/README.md#supplied-pictures) during
+playback.
 
 Supply tightly packed straight-alpha sRGB RGBA8, top row first, at the
 natural extent. Each dimension is 1 through 8192 and each raster is at
@@ -129,9 +128,26 @@ and signed vertical offset in composition pixels at the transparent end.
 Cubic ease-out runs from each edge towards the interior. Nonpositive spans
 do nothing. During overlap the opacity factors multiply and offsets add.
 
-`Snapshot::resolve_pictures` calls the embedder once per distinct drawn key
-in ascending order after clipping the scene. It collects missing keys in
-one planning error. `with_pictures` provides the same lookup from a map.
+`Snapshot::pictures` lists distinct keys in ascending order after
+projection through the Group clocks and ancestor trims. Each
+`PicturePlan::draws` is the union of half-open root frame index ranges
+for that key. A nonempty projected interval can have no grid sample.
+Its key stays in the list with no draw for that placement. Transition
+captures use both participants inside their ordinary draw ranges.
+
+The initial demand covers simultaneous draws. Call
+`Snapshot::set_picture_window` to quote preparation and retention too.
+The planner expands the ranges by the window, counts overlapping ranges
+of a key once and sweeps the changes in bytes, releasing before acquiring
+at a tie. `Demand::picture_bytes` is the largest live sum. Both
+`scene_bytes` and `texture_bytes` include that peak. Each natural pixel
+reserves `WORKING_BYTES + STILL_BYTES`, including room for conversion.
+
+Direct compositor users can query `PicturePlan::resident` at the root
+frame index. Filter transferred `Stills` to the receiving window and
+matching extents. Call `Compositor::retain_pictures` before adding inputs,
+check the rows with `validate_picture`, then call `upload_picture` for
+each missing key. A draw referencing an absent key fails.
 
 ## Still files
 

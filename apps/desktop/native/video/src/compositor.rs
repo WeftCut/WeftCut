@@ -128,9 +128,9 @@ impl Compositor {
         output: OutputFormat,
         cached: Option<Pipeline>,
         snapshot: &Snapshot,
-        previous: Stills,
+        mut previous: Stills,
         cancelled: impl Fn() -> bool,
-        progress: impl FnMut(StillEvent),
+        mut progress: impl FnMut(StillEvent),
     ) -> Result<Option<Self>> {
         if !device.features().contains(Features::IMMEDIATES)
             || device.limits().max_immediate_size < LAYER_BYTES
@@ -146,7 +146,14 @@ impl Compositor {
         }
         let (width, height) = snapshot.size();
         check_size(device, width, height)?;
-        let Some(mut prepared) = previous.prepare(device, snapshot, &cancelled, progress)? else {
+        previous.retain_pictures(|key, extent| {
+            snapshot
+                .pictures()
+                .get(&key)
+                .is_some_and(|p| p.extent == extent)
+        });
+        let Some(mut prepared) = previous.prepare(device, snapshot, &cancelled, &mut progress)?
+        else {
             return Ok(None);
         };
         if cancelled() {
@@ -158,6 +165,12 @@ impl Compositor {
             None => Self::compile(device.clone(), queue.clone(), output)?,
         };
         let mut compositor = Self::targets(gpu, width, height, prepared.images, snapshot);
+        // Output changes can change the pipeline while the working texture stays valid.
+        for (key, sample) in std::mem::take(&mut compositor.stills.pictures) {
+            let sample = compositor.sample(&sample.view, &sample.view);
+            compositor.stills.pictures.insert(key, sample);
+            progress(StillEvent::Reused);
+        }
         let mut views = Vec::with_capacity(snapshot.resources().len());
         for (resource, id) in snapshot.resources().iter().zip(prepared.sources) {
             if cancelled() {
@@ -168,25 +181,12 @@ impl Compositor {
                     if let Some(texture) = compositor.stills.get(&id) {
                         texture.clone()
                     } else {
-                        let texture = match &id {
-                            still::Identity::File(file) => {
-                                let pixels = prepared
-                                    .decoded
-                                    .remove(file)
-                                    .ok_or("missing still pixels")?;
-                                compositor.convert_image(
-                                    pixels.as_bytes(),
-                                    pixels.as_rgba16().is_some(),
-                                    resource,
-                                )?
-                            }
-                            still::Identity::Picture(..) => {
-                                let Resource::Picture(_, _, pixels) = resource else {
-                                    return Err("missing supplied pixels".into());
-                                };
-                                compositor.convert_image(pixels, false, resource)?
-                            }
-                        };
+                        let pixels = prepared.decoded.remove(&id).ok_or("missing still pixels")?;
+                        let texture = compositor.convert_image(
+                            pixels.as_bytes(),
+                            pixels.as_rgba16().is_some(),
+                            resource.size(),
+                        )?;
                         compositor.stills.insert(id, texture.clone());
                         texture
                     }
@@ -203,6 +203,24 @@ impl Compositor {
             compositor.resources.push(compositor.sample(view, other));
         }
         Ok(Some(compositor))
+    }
+
+    /// Converted file and host images retained by this compositor.
+    pub fn stills(&self) -> &Stills {
+        &self.stills
+    }
+
+    /// Release views and bindings together with the working texture.
+    pub fn retain_pictures(&mut self, keep: impl Fn(u64) -> bool) {
+        self.stills.retain_pictures(|key, _| keep(key));
+    }
+
+    /// Convert validated packed rows with the same colour path as a file still.
+    pub fn upload_picture(&mut self, key: u64, size: (u32, u32), pixels: &[u8]) -> Result<()> {
+        let texture = self.convert_image(pixels, false, size)?;
+        let view = self.view(&texture);
+        self.stills.pictures.insert(key, self.sample(&view, &view));
+        Ok(())
     }
 
     /// Move the reusable images into the next scene's handover at retirement.
@@ -430,14 +448,7 @@ impl Compositor {
     }
 
     fn resource(&self, resource: &Resource) -> Result<Texture> {
-        let (w, h) = resource.size();
-        let texture = target(
-            self.device(),
-            w,
-            h,
-            WORKING_FORMAT,
-            TextureUsages::TEXTURE_BINDING,
-        );
+        let texture = self.working_image(resource.size());
         if matches!(resource, Resource::White) {
             let mut commands = self.commands();
             drop(begin(
@@ -450,13 +461,27 @@ impl Compositor {
         Ok(texture)
     }
 
-    fn convert_image(&self, pixels: &[u8], wide: bool, resource: &Resource) -> Result<Texture> {
+    fn working_image(&self, (w, h): (u32, u32)) -> Texture {
+        target(
+            self.device(),
+            w,
+            h,
+            WORKING_FORMAT,
+            TextureUsages::TEXTURE_BINDING,
+        )
+    }
+
+    fn convert_image(
+        &self,
+        pixels: &[u8],
+        wide: bool,
+        (width, height): (u32, u32),
+    ) -> Result<Texture> {
         let (format, pipeline) = if wide {
             (TextureFormat::Rgba16Uint, &self.gpu.image16)
         } else {
             (TextureFormat::Rgba8Unorm, &self.gpu.image)
         };
-        let (width, height) = resource.size();
         let row = width
             .checked_mul(
                 format
@@ -481,7 +506,7 @@ impl Compositor {
             source.size(),
         );
 
-        let to = self.resource(resource)?;
+        let to = self.working_image((width, height));
         let mut commands = self.commands();
         self.conversion(pipeline, &[self.view(&source)], self.view(&to))
             .encode(&mut commands.encoder);
@@ -618,6 +643,11 @@ impl Compositor {
                         }
                         input
                     }
+                    TextureSource::Picture(key) => self
+                        .stills
+                        .pictures()
+                        .get(&key)
+                        .ok_or("missing supplied picture")?,
                     TextureSource::Resource(i) => {
                         self.resources.get(i).ok_or("missing resource")?
                     }

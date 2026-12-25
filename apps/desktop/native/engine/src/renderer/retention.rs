@@ -10,7 +10,7 @@ struct Retained {
 
 #[derive(Default)]
 pub(crate) struct Handover {
-    pub(super) stills: weftcut_video::compositor::Stills,
+    pub(crate) stills: weftcut_video::compositor::Stills,
     pub(super) workers: Vec<Worker>,
     bindings: Vec<Retained>,
 }

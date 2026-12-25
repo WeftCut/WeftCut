@@ -54,12 +54,7 @@ impl SlotSchedule {
         interval: Range<i64>,
         grid: playback::Grid,
     ) -> Result<(), EndReason> {
-        let near = grid.nearest(interval.start);
-        let first = if near.position_us < interval.start {
-            near.index.checked_add(1).and_then(|i| grid.frame(i))
-        } else {
-            Some(near)
-        };
+        let first = grid.frame(grid.lower_bound(interval.start));
         if let Some(frame) = first.filter(|f| interval.contains(&f.position_us)) {
             self.0.try_reserve(1).map_err(|_| StageError::Allocation)?;
             self.0.push(Incoming {
@@ -845,6 +840,9 @@ impl Renderer for Video {
         }
         setup.handover.bind(self)?;
         self.assign(&setup)
+    }
+    fn surface(&mut self) -> Option<&mut Surface> {
+        self.surface.as_mut()
     }
     fn target(&self) -> Target<'_> {
         Target::new(self.surface.as_ref())

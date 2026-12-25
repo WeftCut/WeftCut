@@ -2,7 +2,7 @@ use super::*;
 use std::{collections::BTreeMap, num::NonZeroU16};
 use weftcut_video::{STILL_BYTES, WORKING_BYTES};
 
-fn raster(key: u64, x: f64) -> Layer {
+pub(in crate::tests::render) fn raster(key: u64, x: f64) -> Layer {
     let mut t = transform();
     t.position = Position::Axes {
         x: Animated::Constant(x),
@@ -24,12 +24,11 @@ fn raster(key: u64, x: f64) -> Layer {
     }
 }
 
-fn supplied(layers: Vec<Layer>, pixels: &BTreeMap<u64, Arc<Vec<u8>>>, divisor: u16) -> Stage {
+pub(in crate::tests::render) fn supplied(layers: Vec<Layer>, divisor: u16) -> Stage {
     let mut scene = description(nv12(), &[]);
     scene.compositions.get_mut("root").unwrap().tracks = vec![Track { layers }];
     Stage {
-        snapshot: Snapshot::with_pictures(&scene, NonZeroU16::new(divisor).unwrap(), pixels)
-            .unwrap(),
+        snapshot: Snapshot::scaled(&scene, NonZeroU16::new(divisor).unwrap()).unwrap(),
         ..super::layers(&[80])
     }
 }
@@ -87,11 +86,10 @@ fn supplied_matches_png_under_filtering_and_at_texel_centres() {
         let _file = run.start(candidate(s, OutputFormat::Rgba8));
         let reference = run.picture().bytes;
         assert!(reference.iter().any(|&v| v != 0));
-        let mut pixels = [(key, Arc::new(raw.clone()))].into();
-        let _fractional = run.start(supplied(vec![p], &pixels, 1));
+        lock(&run.rasters).insert(key, Arc::new(raw.clone()));
+        let _fractional = run.start(supplied(vec![p], 1));
         assert_eq!(run.picture().bytes, reference);
-        let exact = supplied(vec![raster(key, 1.)], &pixels, 1);
-        pixels.clear();
+        let exact = supplied(vec![raster(key, 1.)], 1);
         let _exact = run.start(exact);
         let mut expected = vec![0; 64];
         for (i, rgba) in raw.as_chunks::<4>().0.iter().enumerate() {
@@ -126,28 +124,30 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
     };
     let one = 4 * (STILL_BYTES + WORKING_BYTES);
     let pair = || vec![raster(1, 0.), raster(1, 2.)];
-    assert_eq!(quote(supplied(pair(), &pixels, 2)), one);
+    assert_eq!(quote(supplied(pair(), 2)), one);
     assert_eq!(
-        quote(supplied(vec![raster(1, 0.), raster(2, 2.)], &pixels, 1)),
+        quote(supplied(vec![raster(1, 0.), raster(2, 2.)], 1)),
         2 * one
     );
-    let first = supplied(pair(), &pixels, 1);
-    assert_eq!(first.snapshot.resources().len(), 1);
+    let first = supplied(pair(), 1);
+    assert_eq!(first.snapshot.pictures().len(), 1);
     let run = Run::new();
+    *lock(&run.rasters) = pixels.clone();
     let _h = run.start(first);
     Arc::make_mut(pixels.get_mut(&1).unwrap()).fill(0);
     let first = run.picture();
     assert_eq!(&first.bytes[..16], red.repeat(4));
-    // Poison the replacement upload to distinguish texture reuse from a second conversion.
-    let _h = run.start(supplied(pair(), &pixels, 1));
+    // A second request would find no rows in the host.
+    let _h = run.start(supplied(pair(), 1));
     assert_eq!(run.end().counters.decoder.stills_reused, 0);
     assert_eq!(run.picture().bytes, first.bytes);
-    let other = supplied(vec![raster(2, 2.)], &pixels, 1);
+    let other = supplied(vec![raster(2, 2.)], 1);
     assert_eq!(other.snapshot.demand().scene_bytes, one);
     let _h = run.start(other);
     assert_eq!(run.end().counters.decoder.stills_reused, 1);
     assert_eq!(&run.picture().bytes[8..16], blue.repeat(2));
-    let _h = run.start(supplied(pair(), &pixels, 1));
+    lock(&run.rasters).insert(1, pixels[&1].clone());
+    let _h = run.start(supplied(pair(), 1));
     assert_eq!(run.end().counters.decoder.stills_reused, 0);
     assert_eq!(run.picture().bytes, [0; 64]);
     // The same key at another extent is another texture, never the old one resampled.
@@ -156,8 +156,8 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
         panic!()
     };
     picture.extent = (1, 1);
-    pixels.insert(1, Arc::new(vec![0, 255, 0, 255]));
-    let _h = run.start(supplied(vec![small], &pixels, 1));
+    lock(&run.rasters).insert(1, Arc::new(vec![0, 255, 0, 255]));
+    let _h = run.start(supplied(vec![small], 1));
     assert_eq!(&run.picture().bytes[..8], [0, 255, 0, 255, 0, 0, 0, 0]);
     run.stop();
 }
@@ -172,7 +172,8 @@ fn picture_snap_preserves_texels_at_a_fractional_pivot() {
     )]
     .into();
     let run = Run::new();
-    let _integer = run.start(supplied(vec![raster(1, 1.)], &pixels, 1));
+    *lock(&run.rasters) = pixels;
+    let _integer = run.start(supplied(vec![raster(1, 1.)], 1));
     let expected = run.picture().bytes;
     for snap in [false, true] {
         let mut tile = raster(1, 1.875);
@@ -186,8 +187,47 @@ fn picture_snap_preserves_texels_at_a_fractional_pivot() {
         };
         transform.anchor[0] = Animated::Constant(0.3125);
         *snap_at_rest = snap;
-        let _stage = run.start(supplied(vec![tile], &pixels, 1));
+        let _stage = run.start(supplied(vec![tile], 1));
         assert_eq!(run.picture().bytes == expected, snap);
     }
     run.stop();
+}
+
+#[test]
+fn supplied_handover_rebinds_working_textures_and_rejects_a_changed_extent() {
+    let first = supplied(vec![raster(1, 0.), raster(2, 2.)], 1);
+    let mut surface = surface_for(&first);
+    let gpu = &mut surface.gpu;
+    assert!(gpu
+        .draw(gpu.commands(), &first.snapshot, 0, |_| None)
+        .is_err());
+    for key in [1, 2] {
+        gpu.upload_picture(key, (2, 2), &[255; 16]).unwrap();
+    }
+    let texture = gpu.stills().pictures()[&1].texture().clone();
+    let mut small = raster(2, 2.);
+    let LayerInput::Picture { picture, .. } = &mut small.input else {
+        unreachable!()
+    };
+    picture.extent = (1, 1);
+    let mut stage = supplied(vec![raster(1, 0.), small], 1);
+    stage.output = OutputFormat::Working;
+    let mut next = surface
+        .graphics
+        .configure_scene(
+            &stage,
+            Clock::manual().0,
+            gpu.take_stills(),
+            || false,
+            |_| {},
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.gpu.stills().pictures().len(), 1);
+    assert_eq!(*next.gpu.stills().pictures()[&1].texture(), texture);
+    next.gpu.upload_picture(2, (1, 1), &[0; 4]).unwrap();
+    next.gpu
+        .draw(next.gpu.commands(), &stage.snapshot, 0, |_| None)
+        .unwrap();
+    next.graphics.check().unwrap();
 }

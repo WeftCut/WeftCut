@@ -424,7 +424,40 @@ impl Reports for Events {
         self.1.send(Err(Box::new(r.clone()))).ok();
     }
 }
+type Rasters = Arc<Mutex<std::collections::BTreeMap<u64, Arc<Vec<u8>>>>>;
+
+struct TestGovernor(MemoryGovernor, Rasters);
+impl Governor for TestGovernor {
+    type Binding = MemoryBinding;
+    fn plan(&mut self, p: &Plan, r: Reply<Grant<MemoryBinding>>) -> Result<(), HostError> {
+        self.0.plan(p, r)
+    }
+    fn capacity(
+        &mut self,
+        d: &CapacityDemand,
+        r: Reply<CapacityDecision>,
+    ) -> Result<(), HostError> {
+        self.0.capacity(d, r)
+    }
+    fn withdrawn(&mut self, id: AdmissionId) {
+        self.0.withdrawn(id)
+    }
+    fn retired(&mut self, ids: &[CreditId]) {
+        self.0.retired(ids)
+    }
+    fn picture(&mut self, d: PictureDemand, reply: PictureReply) {
+        reply
+            .answer(
+                lock(&self.1)
+                    .remove(&d.key)
+                    .ok_or_else(|| "unexpected request".into()),
+            )
+            .unwrap();
+    }
+}
+
 struct Run {
+    rasters: Rasters,
     time: ManualTime,
     c: Control,
     bell: Arc<Bell>,
@@ -461,6 +494,8 @@ impl Run {
         let (send, events) = mpsc::channel();
         let (opened, ready) = mpsc::channel();
         let (finish, done) = mpsc::channel();
+        let rasters = Rasters::default();
+        let inputs = rasters.clone();
         let thread = thread::spawn(move || {
             let mut sink = Capture {
                 binding_size: SIZE,
@@ -469,11 +504,12 @@ impl Run {
                 pending: None,
                 device: None,
             };
-            let mut g = MemoryGovernor::new(u64::MAX, limit).unwrap();
+            let mut g = TestGovernor(MemoryGovernor::new(u64::MAX, limit).unwrap(), inputs);
             let exit = p.run(&mut g, &mut sink, &mut Events(opened, send));
             finish.send(exit).ok();
         });
         Self {
+            rasters,
             c,
             bell,
             time,

@@ -385,6 +385,14 @@ fn cases() -> Vec<(e::EndReason, w::Reason, w::Origin)> {
         (e::Refusal::Descriptor, w::Refusal::Descriptor, O::Admission),
         (e::Refusal::Adapter, w::Refusal::Adapter, O::Renderer),
         (
+            e::Refusal::Picture {
+                key: 97,
+                reason: "lost".into(),
+            },
+            w::Refusal::Other("picture 97: lost".into()),
+            O::Renderer,
+        ),
+        (
             e::Refusal::Other("detail".into()),
             w::Refusal::Other("detail".into()),
             O::Admission,

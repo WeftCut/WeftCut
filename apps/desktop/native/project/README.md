@@ -11,8 +11,8 @@ For each enabled Text layer on an enabled track reachable from the root,
 put its layer ID in `Pictures.layers` with one of the following values.
 
 - `Some(PictureSource)` names an immutable key, extent and optional anchor
-  frame. The [video snapshot](../video/README.md#supplied-pictures) takes
-  the corresponding pixels separately.
+  frame. The [engine](../engine/README.md#supplied-pictures) requests
+  the corresponding pixels from its host.
 - `None` skips a layer that draws nothing.
 
 Other map entries have no effect. Absent decisions yield

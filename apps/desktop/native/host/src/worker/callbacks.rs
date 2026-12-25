@@ -57,6 +57,18 @@ impl e::Governor for Governor<'_> {
         d.send(quote)
     }
 
+    fn picture(&mut self, demand: e::PictureDemand, reply: e::PictureReply) {
+        let pixels = self
+            .desk
+            .lock()
+            .attempts()
+            .find(|a| a.handle.id == demand.session)
+            .and_then(|a| a.capture.get(&U(demand.key)))
+            .map(|(_, bytes)| bytes.clone())
+            .ok_or_else(|| "missing stage picture".to_owned());
+        let _ = reply.answer(pixels);
+    }
+
     fn capacity(
         &mut self,
         q: &e::CapacityDemand,

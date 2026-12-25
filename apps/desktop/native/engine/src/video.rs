@@ -213,6 +213,7 @@ impl Graphics {
                     .iter()
                     .map(weftcut_video::Resource::size),
             )
+            .chain(snapshot.pictures().values().map(|p| p.extent))
             .chain(
                 snapshot
                     .clips()

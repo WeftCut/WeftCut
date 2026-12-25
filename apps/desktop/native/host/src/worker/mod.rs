@@ -29,6 +29,7 @@
 //! | Callback | Record or ownership action |
 //! |---|---|
 //! | Governor::plan | Register the move-only Reply and queue Planned for the candidate. |
+//! | Governor::picture | Answer from the addressed Stage capture. No record. |
 //! | Governor::capacity | Register the independent foreground or spare Reply and queue Capacity for the serving scene. |
 //! | Governor::withdrawn | Remove that question and send Withdrawn, even if an answer crossed it. |
 //! | Governor::retired | Send Retired under the final holder, including a successor stopped before Ready. |
@@ -145,6 +146,7 @@ struct Attempt {
     scope: w::Scope,
     handle: e::StageHandle,
     dictionary: Option<convert::Dictionary>,
+    capture: pictures::Capture,
     grant: Option<GrantInfo>,
     latest: Option<w::Sample>,
     published: Option<w::Publication>,

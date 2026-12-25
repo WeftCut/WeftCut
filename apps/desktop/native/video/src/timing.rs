@@ -210,12 +210,7 @@ impl Clock {
 }
 
 fn last_visible(grid: Grid, interval: &Range<i64>) -> Option<i64> {
-    let near = grid.nearest(interval.end);
-    let last = if near.position_us < interval.end {
-        near
-    } else {
-        grid.frame(near.index.checked_sub(1)?)?
-    };
+    let last = grid.frame(grid.lower_bound(interval.end).checked_sub(1)?)?;
     interval
         .contains(&last.position_us)
         .then_some(last.position_us)

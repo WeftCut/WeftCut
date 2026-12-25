@@ -1,4 +1,5 @@
 //! Graph transitions, session dispatch and finalization.
+mod pictures;
 use super::*;
 use crate::{renderer::*, wake::Bell};
 use playback::{Action, Publication, PublicationDecision, Session};
@@ -102,6 +103,7 @@ struct Scene<R, B> {
     outputs: Option<Outputs>,
     bound: bool,
     footprint: u64,
+    pictures: pictures::Pictures,
     capacity: Cell<CapacityDecision>,
     demand: Option<CapacityDemand>,
     reclaiming: Option<Denial>,
@@ -180,10 +182,7 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
         }
 
         if let Some(a) = &mut self.candidate {
-            if a.phase == Phase::Granted && self.current.is_some() {
-                self.finish(false, Some(EndReason::Replaced), g, s, h);
-                return Next::Again;
-            }
+            let replacing = a.phase == Phase::Granted && self.current.is_some();
             let result = guarded(|| match a.phase {
                 Phase::Planning => a.plan(
                     &self.p,
@@ -193,7 +192,15 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
                     &self.make,
                 ),
                 Phase::Awaiting => a.accept(&mut self.serial),
-                Phase::Granted => a.open(&self.p),
+                Phase::Granted => match &self.current {
+                    Some(old) => {
+                        if a.prepare_replacement(old, &mut self.serial, &ingress.bell, g)? {
+                            return Ok(Next::Again);
+                        }
+                        Ok(Next::Wait(None))
+                    }
+                    None => a.open(&self.p),
+                },
                 Phase::Opening => a.start(s),
                 Phase::Serving => Err(INVALID),
             })
@@ -201,6 +208,10 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
             match result {
                 Err(e) => {
                     self.finish(true, Some(e), g, s, h);
+                    return Next::Again;
+                }
+                Ok(Next::Again) if replacing => {
+                    self.finish(false, Some(EndReason::Replaced), g, s, h);
                     return Next::Again;
                 }
                 Ok(_) if a.phase == Phase::Serving => {
@@ -339,6 +350,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             outputs: None,
             bound: false,
             footprint: 0,
+            pictures: Default::default(),
             capacity: Cell::default(),
             demand: None,
             reclaiming: None,
@@ -525,6 +537,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
                 _ => INVALID,
             }),
             Action::Render(request) => {
+                self.move_pictures(&request, serial, &i.bell, g)?;
                 self.last_request = Some(RequestInfo {
                     epoch: request.epoch,
                     frame: request.frame,
@@ -608,6 +621,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         g: &mut impl Governor<Binding = B>,
         until: Option<u64>,
     ) -> Result<Next, EndReason> {
+        let pictures_ready = self.upload_pictures(g)?;
         if let Some(denial) = self.reclaiming {
             let spare = self.spare_decision(g)?;
             let cancel = self.rendering.as_ref().ok_or(INVALID)?;
@@ -672,6 +686,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         }
         let spare_decision = self.spare_decision(g)?;
         let work = match &self.rendering {
+            Some(_) if !pictures_ready => Work::Idle,
             Some(cancel) if self.demand.is_some() => Work::Admitting(cancel),
             Some(cancel) => Work::Render(cancel),
             None => Work::Idle,
@@ -998,6 +1013,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             }
             drop(self.grant.take());
         }));
+        record(guarded(|| self.pictures.withdraw(g, |_| false)));
         record(guarded(|| self.withdraw_capacity(g)));
         record(guarded(|| self.withdraw_spare(g)));
         let cancel = Cancel::new(&self.scope, None);
@@ -1020,7 +1036,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
                 })
             });
             match guarded(|| r.drain(&cancel, &mut self.counters.decoder, revision)) {
-                Ok((handover, failures)) => {
+                Ok((mut handover, failures)) => {
                     if let Some(next) = destination {
                         for credit in handover.credits() {
                             self.credits.retain(|id| *id != credit);
@@ -1036,6 +1052,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
                                 &mut next.counters.overflow,
                             );
                         }
+                        next.retain_pictures(&mut handover.stills);
                         next.handover = handover;
                     }
                     for e in failures {

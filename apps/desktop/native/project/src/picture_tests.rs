@@ -1,6 +1,5 @@
 use super::*;
 use crate::{describe_with_explicit_paths, Pictures};
-use std::{num::NonZeroU16, sync::Arc};
 use weftcut_video::{description::*, Snapshot};
 
 fn title(id: &str) -> Value {
@@ -50,12 +49,7 @@ fn bindings(layers: [(String, Option<PictureSource>); 1]) -> Pictures {
 
 fn snapshot(p: &Value, supplied: &Pictures) -> Snapshot {
     let scene = describe_with_explicit_paths(p, supplied, |_| panic!("unexpected file")).unwrap();
-    Snapshot::with_pictures(
-        &scene,
-        NonZeroU16::MIN,
-        &[(7, Arc::new(vec![0; 32]))].into(),
-    )
-    .unwrap()
+    Snapshot::new(&scene).unwrap()
 }
 
 #[test]

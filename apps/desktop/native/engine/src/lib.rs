@@ -30,7 +30,7 @@ pub use source::*;
 pub use weftcut_color::ColorDesc;
 pub use weftcut_playback::{Clock, Frame, MonoUs, Timing};
 pub use weftcut_video::{
-    compositor::OutputFormat, DecodePath, FrameDesc, PlaneLayout, Snapshot, Source,
+    compositor::OutputFormat, DecodePath, FrameDesc, PictureWindow, PlaneLayout, Snapshot, Source,
 };
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -73,7 +73,7 @@ ids! {
     SessionId: "A process-unique stage attempt.",
     ParkId: "Idempotent retirement acknowledgement for one session.",
     PlanId: "A scene quote within a producer.",
-    AdmissionId: "A single plan or decoder question within a producer.",
+    AdmissionId: "A single plan, picture or decoder question within a producer.",
     CreditId: "A concrete reservation issued by this governor.",
     OwnerId: "One incarnation of a decoder owner within a producer.",
     JobId: "One decoder operation within a producer.",

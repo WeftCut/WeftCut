@@ -894,4 +894,4 @@ fn render_divisor_keeps_partial_coverage_on_a_one_pixel_axis() {
     }
     run.stop();
 }
-mod supplied;
+pub(super) mod supplied;

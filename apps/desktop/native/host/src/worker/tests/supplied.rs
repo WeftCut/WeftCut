@@ -216,3 +216,68 @@ fn supplied_scene_requests_only_drawn_keys_after_document_refusals() {
     app.next(Kind::Parked);
     done(app, rx);
 }
+
+#[test]
+fn supplied_plan_reports_the_peak_and_requests_use_the_addressed_stage_capture() {
+    use serde_json::json;
+    let mut config = launch(Mode::Viewer);
+    config.store_bytes = 16;
+    let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
+    let red = [255, 0, 0, 255].repeat(2);
+    let green = [0, 255, 0, 255].repeat(2);
+    supply(&mut app, 1, 2, 1, &red, None);
+    supply(&mut app, 2, 2, 1, &green, None);
+    let window = worker::convert::PICTURE_WINDOW;
+    let distance = i64::from(window.lead) + i64::from(window.behind);
+    let unit = 100_000;
+    for (command, start, simultaneous) in [(1, distance, 2), (2, distance + 1, 1)] {
+        if command == 2 {
+            app.send(Retain { keys: vec![U(2)] });
+            supply(&mut app, 3, 2, 1, &red, None);
+        }
+        let mut s = title(command, if command == 1 { 1 } else { 3 });
+        let root = &mut s.project["compositions"]["timeline"];
+        root["fps"]["num"] = json!(10);
+        root["duration_us"] = json!((start + 1) * unit);
+        let layers = &mut root["tracks"][0]["layers"];
+        layers[0]["t_end_us"] = json!(unit);
+        let mut next = layers[0].clone();
+        next["id"] = json!("next");
+        next["t_start_us"] = json!(start * unit);
+        next["t_end_us"] = json!((start + 1) * unit);
+        layers.as_array_mut().unwrap().push(next);
+        let mut binding = s.pictures[0].clone();
+        binding.layer_id = "next".into();
+        binding.picture.as_mut().unwrap().key = U(2);
+        s.pictures.push(binding);
+        app.send(s);
+        let Message::Planned(p) = app.next(Kind::Planned).message else {
+            panic!()
+        };
+        assert_eq!(
+            p.scene_bytes,
+            U(simultaneous * 2 * (STILL_BYTES + WORKING_BYTES))
+        );
+        app.send(app.grant(&p));
+        if command == 2 {
+            assert_eq!(app.ended(1).reason, Reason::Replaced);
+        }
+        app.next(Kind::Ready);
+        if command == 2 {
+            app.send(Retain { keys: vec![] });
+            supply(&mut app, 2, 2, 1, &red, None);
+            let mut sample = observe(p.scope, 1);
+            sample.audible_us = I(start * unit);
+            app.send(sample);
+            let pixels = app.next(Kind::Picture).payload;
+            assert!(pixels.windows(green.len()).any(|pair| pair == green));
+            app.send(Park {
+                command: U(1),
+                target: ParkTarget::Scope(p.scope),
+            });
+            assert_eq!(app.ended(2).reason, Reason::Parked);
+            app.next(Kind::Parked);
+        }
+    }
+    done(app, rx);
+}

@@ -12,7 +12,8 @@ use std::{
 #[derive(Default)]
 pub struct Stills {
     device: Option<Device>,
-    images: HashMap<Identity, Texture>,
+    images: HashMap<FileIdentity, Texture>,
+    pub(super) pictures: HashMap<u64, super::Sample>,
 }
 
 /// A distinct source was decoded or its working picture survived a revision.
@@ -22,12 +23,6 @@ pub enum StillEvent {
     Decoded,
     /// The preceding scene supplied the converted texture.
     Reused,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) enum Identity {
-    File(FileIdentity),
-    Picture(u64, (u32, u32)),
 }
 
 // Read before decoding so a replacement racing an open cannot stamp old
@@ -246,11 +241,24 @@ fn jpeg(file: &mut (impl Read + Seek)) -> FileResult<()> {
 // decoded pixels wait for the remaining files.
 pub(super) struct Prepared {
     pub images: Stills,
-    pub sources: Vec<Option<Identity>>,
+    pub sources: Vec<Option<FileIdentity>>,
     pub decoded: HashMap<FileIdentity, image::DynamicImage>,
 }
 
 impl Stills {
+    /// Resident host pictures, including textures in transit between scenes.
+    pub fn pictures(&self) -> &HashMap<u64, super::Sample> {
+        &self.pictures
+    }
+
+    /// Discard pictures outside the receiving scene's window before handover.
+    pub fn retain_pictures(&mut self, keep: impl Fn(u64, (u32, u32)) -> bool) {
+        self.pictures.retain(|&key, sample| {
+            let texture = sample.texture();
+            keep(key, (texture.width(), texture.height()))
+        });
+    }
+
     pub(super) fn prepare(
         mut self,
         device: &Device,
@@ -260,10 +268,12 @@ impl Stills {
     ) -> Result<Option<Prepared>> {
         if self.device.as_ref().is_some_and(|old| old != device) {
             self.images.clear();
+            self.pictures.clear();
         }
         let mut images = Self {
             device: Some(device.clone()),
             images: HashMap::new(),
+            pictures: std::mem::take(&mut self.pictures),
         };
         let mut sources = Vec::with_capacity(snapshot.resources().len());
         let mut pending = Vec::new();
@@ -275,14 +285,11 @@ impl Stills {
             check_size(device, w, h)?;
             let id = match resource {
                 Resource::Image(size, path) => {
-                    Identity::File(FileIdentity::read(path, *size).map_err(|reason| {
-                        StillFailure {
-                            path: path.clone(),
-                            reason,
-                        }
-                    })?)
+                    FileIdentity::read(path, *size).map_err(|reason| StillFailure {
+                        path: path.clone(),
+                        reason,
+                    })?
                 }
-                Resource::Picture(size, key, _) => Identity::Picture(*key, *size),
                 Resource::Target(_) | Resource::White => {
                     sources.push(None);
                     continue;
@@ -291,8 +298,8 @@ impl Stills {
             if let Some(texture) = self.images.remove(&id) {
                 images.images.insert(id.clone(), texture);
                 progress(StillEvent::Reused);
-            } else if let Identity::File(file) = &id {
-                pending.push(file.clone());
+            } else {
+                pending.push(id.clone());
             }
             sources.push(Some(id));
         }
@@ -315,10 +322,10 @@ impl Stills {
             decoded,
         }))
     }
-    pub(super) fn get(&self, id: &Identity) -> Option<&Texture> {
+    pub(super) fn get(&self, id: &FileIdentity) -> Option<&Texture> {
         self.images.get(id)
     }
-    pub(super) fn insert(&mut self, id: Identity, texture: Texture) {
+    pub(super) fn insert(&mut self, id: FileIdentity, texture: Texture) {
         self.images.insert(id, texture);
     }
 }

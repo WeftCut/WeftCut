@@ -108,7 +108,8 @@ Stage binds each `layerId` once to a nullable `picture` with key, width,
 height and a nullable frame with fractional x, y, width and height. A null
 picture means skip. The reader captures the immutable store at Stage.
 The adapter first checks features and reports MissingPictures for missing
-Text decisions. Only drawn keys reach lookup. PictureExtent names a
+Text decisions. The adapter checks the keys in
+`Snapshot::pictures`, including projected intervals between grid frames. PictureExtent names a
 conflicting key and takes priority over MissingKeys, which lists every
 absent key once in ascending order. These refusals leave serving output
 intact and precede engine submission.
@@ -129,10 +130,16 @@ No other record changes the store, including rejection, denial,
 replacement and retirement.
 
 The reader thread reads one payload directly into a vector outside the
-control lock. Store, pending work and live snapshots share that allocation.
-Allow for one in-flight payload and snapshots pinning data removed from the
-store. The last reference frees the CPU bytes. The adapter thread plans
-from the capture and the producer uploads only after admission.
+control lock. The worker keeps the Stage capture on the attempt. It can
+pin data removed from the store until that attempt ends. The engine
+snapshot contains only the plan. The producer's `Governor::picture` looks
+up the addressed session's capture and answers immediately by sharing the
+stored allocation. This callback has no wire record.
+
+`worker::convert::PICTURE_WINDOW` sets the preparation lead to six root
+frames and retention to two. `Planned.sceneBytes` includes the largest
+simultaneous charge for that window. The store budget still covers all
+supplied keys.
 
 ### Worked example
 

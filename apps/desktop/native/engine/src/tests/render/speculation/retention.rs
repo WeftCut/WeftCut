@@ -17,7 +17,7 @@ impl Playback {
             assert_eq!(release.join().unwrap(), (0, true));
         }
     }
-    fn replace(&mut self, stage: Stage, pos: i64) -> FinalReport {
+    pub(super) fn replace(&mut self, stage: Stage, pos: i64) -> FinalReport {
         let mut h = self.control.stage(stage).ok().unwrap();
         h.observations
             .observe(Observation {
@@ -29,7 +29,7 @@ impl Playback {
         assert!(old.secondary.is_empty(), "{:?}", old.secondary);
         old
     }
-    fn handover(&mut self, h: StageHandle) -> FinalReport {
+    pub(super) fn handover(&mut self, h: StageHandle) -> FinalReport {
         self.session = h.control;
         self.observations = Some(h.observations);
         let old = self.end();

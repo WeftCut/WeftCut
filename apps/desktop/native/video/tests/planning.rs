@@ -735,7 +735,6 @@ fn picture_frame_changes_only_the_pivot_before_signed_scaling_and_rotation() {
         motion: Default::default(),
         snap_at_rest: false,
     };
-    let pixels = [(8, std::sync::Arc::new(vec![0; 128]))].into();
     for (frame, expected) in [
         (None, [2., 3.]),
         (
@@ -766,7 +765,7 @@ fn picture_frame_changes_only_the_pivot_before_signed_scaling_and_rotation() {
             panic!()
         };
         picture.frame = frame;
-        let snapshot = Snapshot::with_pictures(&scene, std::num::NonZeroU16::MIN, &pixels).unwrap();
+        let snapshot = Snapshot::new(&scene).unwrap();
         let params = snapshot.passes(0)[0].draws[0].params;
         assert_eq!([params.anchor[0] * 8., params.anchor[1] * 4.], expected);
         assert_eq!(params.position, [41., 31.]);
@@ -795,23 +794,15 @@ fn picture_inputs_fail_in_planning_by_key_and_cause() {
         motion: Default::default(),
         snap_at_rest: false,
     };
-    l.input = input((1, 1), None);
-    assert_eq!(
-        Snapshot::new(&s).err(),
-        Some(PlanError::MissingPictures(vec![42]))
-    );
-    let pixels = [(42, std::sync::Arc::new(vec![0; 8]))].into();
-    let plan =
-        |s: &SceneDescription| Snapshot::with_pictures(s, std::num::NonZeroU16::MIN, &pixels);
+    l.input = input((SIDE, rows), None);
+    let plan = Snapshot::new;
+    plan(&s).unwrap();
     for (size, why) in [
         ((0, 1), E::Empty),
         ((1, 0), E::Empty),
         ((SIDE + 1, 1), E::Extent),
         ((1, SIDE + 1), E::Extent),
         ((SIDE, rows + 1), E::Bytes),
-        ((SIDE, rows), E::Length),
-        ((1, 1), E::Length),
-        ((2, 2), E::Length),
     ] {
         layer(&mut s, "timeline").input = input(size, None);
         assert_eq!(
@@ -899,11 +890,14 @@ fn picture_lookup_skips_a_child_outside_the_parent_trim() {
         motion: Default::default(),
         snap_at_rest: false,
     };
-    Snapshot::resolve_pictures(&s, std::num::NonZeroU16::MIN, |_, _| panic!("trimmed")).unwrap();
+    assert!(Snapshot::new(&s).unwrap().pictures().is_empty());
     layer(&mut s, "child").interval.start -= 1;
+    let snapshot = Snapshot::new(&s).unwrap();
+    assert!(snapshot.pictures()[&7].draws().is_empty());
+    layer(&mut s, "child").interval.start = 966_667;
     assert_eq!(
-        Snapshot::new(&s).err(),
-        Some(PlanError::MissingPictures(vec![7]))
+        Snapshot::new(&s).unwrap().pictures()[&7].draws(),
+        std::slice::from_ref(&(29..30))
     );
 }
 
@@ -926,7 +920,6 @@ fn picture_snap_follows_position_including_slides_but_ignores_opacity() {
         extent: (4, 2),
         frame: None,
     };
-    let pixels = [(1, std::sync::Arc::new(vec![0; 32]))].into();
     let mut sample = |snap_at_rest, angle, offset, t| {
         transform.rotation_degrees = Animated::Constant(angle);
         layer(&mut scene, "timeline").input = LayerInput::Picture {
@@ -941,7 +934,7 @@ fn picture_snap_follows_position_including_slides_but_ignores_opacity() {
                 exit: None,
             },
         };
-        let s = Snapshot::with_pictures(&scene, std::num::NonZeroU16::MIN, &pixels).unwrap();
+        let s = Snapshot::new(&scene).unwrap();
         s.passes(t)[0].draws[0].params
     };
     for t in [100_000, 200_000, 300_000] {
@@ -992,8 +985,155 @@ fn picture_snap_ignores_motion_outside_the_layer_and_rounds_negative_ties_up() {
     };
     for (start, t, expected) in [(Exact::ZERO, 0, -1.), (exact(499_999, 2), 500_000, -2.)] {
         parent(&mut scene).source_in = start;
-        let pixels = [(1, std::sync::Arc::new(vec![0; 4]))].into();
-        let s = Snapshot::with_pictures(&scene, std::num::NonZeroU16::MIN, &pixels).unwrap();
+        let s = Snapshot::new(&scene).unwrap();
         assert_eq!(s.passes(t)[0].draws[0].params.position[0], expected);
     }
+}
+
+fn cue(id: usize, key: u64, width: u32, interval: std::ops::Range<i64>) -> Layer {
+    Layer {
+        id: format!("cue-{id}"),
+        interval,
+        input: LayerInput::Picture {
+            picture: PictureSource {
+                key,
+                extent: (width, 1),
+                frame: None,
+            },
+            transform: clip(layer(&mut video(), "timeline")).1.clone(),
+            motion: Default::default(),
+            snap_at_rest: false,
+        },
+    }
+}
+
+#[test]
+fn picture_peak_counts_only_simultaneous_keys_including_both_policy_edges() {
+    use weftcut_video::{PictureWindow, STILL_BYTES, WORKING_BYTES};
+    let cost = STILL_BYTES + WORKING_BYTES;
+    let mut scene = video();
+    let root = scene.compositions.get_mut("timeline").unwrap();
+    root.frame_rate = (10, 1);
+    root.duration_us = 300_000_000;
+    for count in [3, 300] {
+        scene.compositions.get_mut("timeline").unwrap().tracks[0].layers = (0..count)
+            .map(|i| {
+                let start = i * 1_000_000;
+                cue(i as usize, i as u64, 2, start..start + 1_000_000)
+            })
+            .collect();
+        let mut s = Snapshot::new(&scene).unwrap();
+        let canvas = s.demand().texture_bytes - 2 * cost;
+        for (lead, behind, keys) in [
+            (0, 0, 1),
+            (1, 0, 2),
+            (0, 1, 2),
+            (7, 3, 2),
+            (7, 4, 3),
+            (0, 0, 1),
+        ] {
+            let window = PictureWindow { lead, behind };
+            s.set_picture_window(window).unwrap();
+            assert_eq!(s.demand().scene_bytes, 2 * cost * keys);
+            assert_eq!(s.demand().texture_bytes, canvas + 2 * cost * keys);
+            let middle = &s.pictures()[&1];
+            for frame in 0..30 {
+                assert_eq!(
+                    middle.resident(frame, window),
+                    (10 - u64::from(lead)..20 + u64::from(behind)).contains(&frame)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn picture_union_survives_trims_rates_and_transition_captures() {
+    use weftcut_video::{PictureWindow, TextureSource, STILL_BYTES, WORKING_BYTES};
+    let mut s = nested();
+    s.compositions.get_mut("timeline").unwrap().frame_rate = (10, 1);
+    parent(&mut s).source_in = exact(100_001, 2);
+    parent(&mut s).rate = exact(1, 2);
+    let child = s.compositions.get_mut("child").unwrap();
+    child.tracks[0].layers = vec![
+        cue(0, 7, 2, 200_001..300_001),
+        cue(1, 7, 2, 0..250_001),
+        cue(2, 7, 2, 50_001..100_001),
+        cue(3, 7, 2, 400_001..450_001),
+        cue(6, 7, 2, 450_001..600_000),
+        cue(4, 8, 3, 150_000..250_000),
+        cue(5, 9, 7, 100_001..150_000),
+    ];
+    child.transitions.push(Transition {
+        from_layer: "cue-1".into(),
+        to_layer: "cue-4".into(),
+        duration_us: 100_000,
+        kind: TransitionKind::Crossfade,
+    });
+    let mut s = Snapshot::new(&s).unwrap();
+    assert_eq!(s.pictures()[&7].draws(), &[0..6, 8..10]);
+    assert_eq!(s.pictures()[&8].draws(), std::slice::from_ref(&(2..4)));
+    assert!(s.pictures()[&9].draws().is_empty());
+    for i in 0..=s.grid().last().index {
+        let passes = s.passes(s.grid().frame(i).unwrap().position_us);
+        for (&key, plan) in s.pictures() {
+            let drawn = passes
+                .iter()
+                .flat_map(|p| &p.draws)
+                .any(|d| matches!(d.source, TextureSource::Picture(k) if k == key));
+            assert_eq!(plan.resident(i, Default::default()), drawn);
+        }
+    }
+    let cost = STILL_BYTES + WORKING_BYTES;
+    assert_eq!(s.demand().picture_bytes, 5 * cost);
+    s.set_picture_window(PictureWindow {
+        lead: u32::MAX,
+        behind: u32::MAX,
+    })
+    .unwrap();
+    assert_eq!(s.demand().picture_bytes, 5 * cost);
+    assert_eq!(
+        s.demand().scene_bytes,
+        5 * cost + 3 * 320 * 240 * WORKING_BYTES
+    );
+}
+
+#[test]
+fn picture_requote_checks_canvas_overflow_without_changing_the_previous_demand() {
+    use weftcut_video::{
+        PictureWindow, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE, RGBA8_BYTES, STILL_BYTES, WORKING_BYTES,
+    };
+    let mut scene = video();
+    let root = scene.compositions.get_mut("timeline").unwrap();
+    // The two canvases cost 2^64 - 2^32 bytes. Keep that last 2^32
+    // available to distinguish the simultaneous peak from the sum.
+    root.size = (u32::MAX / 3, 1 << 30);
+    root.frame_rate = (10, 1);
+    let limit = MAX_PICTURE_SIDE;
+    let rows = MAX_PICTURE_BYTES / RGBA8_BYTES / u64::from(limit);
+    let cost = u64::from(limit) * rows * (WORKING_BYTES + STILL_BYTES);
+    let count = (1u64 << 32).div_ceil(cost);
+    root.duration_us = count as i64 * 100_000;
+    root.tracks[0].layers = (0..count)
+        .map(|i| {
+            let start = i as i64 * 100_000;
+            let mut l = cue(i as usize, i, limit, start..start + 100_000);
+            let LayerInput::Picture { picture, .. } = &mut l.input else {
+                unreachable!()
+            };
+            picture.extent.1 = rows as u32;
+            l
+        })
+        .collect();
+    let mut s = Snapshot::new(&scene).unwrap();
+    let before = s.demand().texture_bytes;
+    assert!(s
+        .set_picture_window(PictureWindow {
+            lead: count as u32,
+            behind: 0
+        })
+        .is_err());
+    assert_eq!(s.demand().texture_bytes, before);
+    assert_eq!(s.demand().scene_bytes, cost);
+    assert_eq!(s.demand().picture_bytes, cost);
 }

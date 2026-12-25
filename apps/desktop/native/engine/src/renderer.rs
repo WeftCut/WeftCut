@@ -113,6 +113,10 @@ pub(crate) trait Renderer {
     /// Start owners with the scene token. Await their acknowledgements in poll.
     /// Leave partial resources drainable on error or cancellation.
     fn configure(&mut self, setup: Setup<'_>) -> Result<(), EndReason>;
+    /// Producer access for picture uploads and eviction.
+    fn surface(&mut self) -> Option<&mut video::Surface> {
+        None
+    }
     /// Nonblocking borrow after Opened, for one bind callback.
     fn target(&self) -> Target<'_>;
     /// Nonblocking borrow of the sole completed target, only for a scheduled copy.

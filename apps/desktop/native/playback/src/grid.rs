@@ -63,6 +63,12 @@ impl Grid {
         self.frame(index.unsigned_abs()).unwrap_or(self.last)
     }
 
+    /// First frame index at or after the timestamp, or one past the last.
+    pub fn lower_bound(self, position_us: i64) -> u64 {
+        let near = self.nearest(position_us);
+        near.index + u64::from(near.position_us < position_us)
+    }
+
     /// Returns the canonical frame, or None outside the composition.
     pub fn frame(self, index: u64) -> Option<Frame> {
         if index > self.last.index {

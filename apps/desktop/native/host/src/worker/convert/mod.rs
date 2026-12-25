@@ -9,6 +9,8 @@ use weftcut_video::compositor::StillError;
 #[cfg(test)]
 mod tests;
 
+pub(super) const PICTURE_WINDOW: e::PictureWindow = e::PictureWindow { lead: 6, behind: 2 };
+
 pub(super) fn policy(p: &w::Policy) -> Result<e::Policy, w::Invalidity> {
     let timing = e::Timing::new(p.lead_frames, p.observation_expiry_us.0)
         .map_err(|err| w::Invalidity::Host(err.to_string()))?;
@@ -19,6 +21,7 @@ pub(super) fn policy(p: &w::Policy) -> Result<e::Policy, w::Invalidity> {
         p.prepare_next,
         p.gpu_timeout_ms,
     )
+    .map(|policy| policy.with_picture_window(PICTURE_WINDOW))
     .map_err(|err| w::Invalidity::Host(format!("{err:?}")))
 }
 
@@ -290,6 +293,9 @@ fn refusal(r: &e::Refusal) -> Result<w::Refusal, Violation> {
         e::Refusal::Descriptor => w::Refusal::Descriptor,
         e::Refusal::Adapter => w::Refusal::Adapter,
         e::Refusal::Other(s) => w::Refusal::Other(s.clone()),
+        e::Refusal::Picture { key, reason } => {
+            w::Refusal::Other(format!("picture {key}: {reason}"))
+        }
         e::Refusal::Still(f) => w::Refusal::Still(w::StillFailure {
             path: path(&f.path)?,
             reason: match f.reason {
@@ -347,7 +353,7 @@ fn origin(r: &e::EndReason, host: Option<w::Origin>) -> w::Origin {
     use w::Origin as O;
     match r {
         E::Source(_) | E::DecoderOwnerLost(_) => O::Decoder,
-        E::Refused(e::Refusal::Still(_) | e::Refusal::Adapter)
+        E::Refused(e::Refusal::Still(_) | e::Refusal::Picture { .. } | e::Refusal::Adapter)
         | E::Render(_)
         | E::DeviceLost(_) => O::Renderer,
         E::Refused(_) | E::AdmissionDenied(_) | E::InvalidStage(e::StageError::Grant) => {

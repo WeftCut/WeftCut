@@ -14,8 +14,6 @@ pub enum Resource {
     Target(Size),
     /// Still image at the declared natural size.
     Image(Size, PathBuf),
-    /// Host raster and its immutable top-to-bottom, tightly packed rows.
-    Picture(Size, u64, Arc<Vec<u8>>),
     /// White texel used to paint solid colours.
     White,
 }
@@ -23,7 +21,7 @@ impl Resource {
     /// Width and height in pixels.
     pub fn size(&self) -> Size {
         match self {
-            Self::Target(s) | Self::Image(s, _) | Self::Picture(s, ..) => *s,
+            Self::Target(s) | Self::Image(s, _) => *s,
             Self::White => (1, 1),
         }
     }
@@ -44,6 +42,7 @@ pub(crate) struct Layer {
 pub(crate) enum Input {
     Video(usize),
     Image(usize),
+    Picture(u64),
     Color(usize, Size, Arc<Track<Rgba8>>),
     Group(usize, Box<Scene>),
 }
@@ -61,6 +60,8 @@ pub(crate) struct Transition {
 pub enum TextureSource {
     /// Index in [crate::Snapshot::clips].
     Video(usize),
+    /// Key in [crate::Snapshot::pictures].
+    Picture(u64),
     /// Index in [crate::Snapshot::resources].
     Resource(usize),
 }
@@ -212,6 +213,7 @@ impl Scene {
         }
         let source = match &layer.input {
             Input::Video(i) => TextureSource::Video(*i),
+            Input::Picture(key) => TextureSource::Picture(*key),
             Input::Image(i) => TextureSource::Resource(*i),
             Input::Color(i, size, color) => {
                 params = DrawParams::rect(self.size, *size);

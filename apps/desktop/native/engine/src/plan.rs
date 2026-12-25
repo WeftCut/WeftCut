@@ -24,6 +24,7 @@ pub enum ConfigError {
 #[derive(Clone, Copy, Debug)]
 pub struct Policy {
     pub(crate) timing: Timing,
+    pub(crate) pictures: PictureWindow,
     pub(crate) gpu_timeout_ms: u32,
     pub(crate) cut_lookahead_us: i64,
     pub(crate) decode_ahead: bool,
@@ -49,12 +50,18 @@ impl Policy {
             return Err(ConfigError::GpuTimeout);
         }
         Ok(Self {
+            pictures: PictureWindow::default(),
             gpu_timeout_ms,
             timing,
             cut_lookahead_us,
             decode_ahead,
             prepare_next,
         })
+    }
+    /// Choose the root frame distances for requesting and retaining host pictures.
+    pub fn with_picture_window(mut self, window: PictureWindow) -> Self {
+        self.pictures = window;
+        self
     }
     /// Look-ahead interval in composition microseconds.
     pub fn cut_lookahead_us(self) -> i64 {
@@ -102,6 +109,13 @@ pub enum Refusal {
     Transport,
     /// Unsupported colour, layout or source dimensions.
     Descriptor,
+    /// A supplied picture was unavailable or its rows were invalid.
+    Picture {
+        /// Key requested from the host.
+        key: u64,
+        /// Host or validation diagnostic.
+        reason: String,
+    },
     /// A still file could not be read, decoded or accepted.
     Still(weftcut_video::compositor::StillFailure),
     /// No suitable adapter.
@@ -320,6 +334,10 @@ pub(crate) fn quote(
     id: PlanId,
     overlap: u64,
 ) -> Result<Plan, EndReason> {
+    stage
+        .snapshot
+        .set_picture_window(stage.policy.pictures)
+        .map_err(|_| StageError::Overflow)?;
     let snapshot = &stage.snapshot;
     // Reject an unrepresentable schedule before calling the host. Separating
     // input kinds can change the slot maxima, so check the final sum too.
