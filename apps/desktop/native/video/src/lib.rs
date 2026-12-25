@@ -12,7 +12,7 @@ mod scene;
 mod schedule;
 mod timing;
 
-pub use plan::PlanError;
+pub use plan::{validate_picture, PictureError, PlanError, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE};
 pub use scene::{Draw, DrawParams, Pass, Resource, TextureSource};
 
 #[cfg(feature = "wgpu")]

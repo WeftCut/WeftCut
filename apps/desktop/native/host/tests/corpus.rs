@@ -35,6 +35,7 @@ fn record(sender: &Conversation, from: Endpoint, message: Message) -> Record {
         _ => Some(sender.next_serial(from).unwrap()),
     };
     let payload = match &message {
+        Message::Supply(_) => examples::PIXELS.to_vec(),
         Message::Picture(p) if p.delivery == Delivery::Bytes => examples::PIXELS.to_vec(),
         _ => vec![],
     };

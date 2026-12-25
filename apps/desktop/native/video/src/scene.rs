@@ -14,6 +14,8 @@ pub enum Resource {
     Target(Size),
     /// Still image at the declared natural size.
     Image(Size, PathBuf),
+    /// Host raster and its immutable top-to-bottom, tightly packed rows.
+    Picture(Size, u64, Arc<Vec<u8>>),
     /// White texel used to paint solid colours.
     White,
 }
@@ -21,7 +23,7 @@ impl Resource {
     /// Width and height in pixels.
     pub fn size(&self) -> Size {
         match self {
-            Self::Target(s) | Self::Image(s, _) => *s,
+            Self::Target(s) | Self::Image(s, _) | Self::Picture(s, ..) => *s,
             Self::White => (1, 1),
         }
     }

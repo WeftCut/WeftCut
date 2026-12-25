@@ -17,6 +17,7 @@ pub const WATCH: Duration = Duration::from_secs(90);
 pub fn launch(mode: Mode) -> worker::Launch {
     worker::Launch {
         worker: U(29),
+        store_bytes: 64 << 20,
         #[cfg(windows)]
         owner: None,
         #[cfg(target_os = "macos")]
@@ -65,6 +66,7 @@ pub fn stage(n: u64, videos: usize) -> Stage {
         paths.insert(key, TS_25.to_string());
     }
     Stage {
+        pictures: vec![],
         render_divisor: std::num::NonZeroU16::MIN,
         command: U(n),
         view: U(1),
@@ -83,6 +85,64 @@ pub fn stage(n: u64, videos: usize) -> Stage {
             gpu_timeout_ms: 30_000,
         },
     }
+}
+
+pub fn title(n: u64, key: u64) -> Stage {
+    let mut s = stage(n, 1);
+    let root = &mut s.project["compositions"]["timeline"];
+    root["width"] = json!(8);
+    root["height"] = json!(6);
+    let l = &mut root["tracks"][0]["layers"][0];
+    l["params"] = json!({"kind":"Text","transform":l["params"]["transform"],"opacity":{"mode":"Static","value":1},
+        "color":{"mode":"Static","value":{"r":100,"g":100,"b":100,"a":255}}});
+    l["params"]["transform"]["position"]["x"]["value"] = json!(5);
+    l["params"]["transform"]["position"]["y"]["value"] = json!(4);
+    l["params"]["transform"]["anchor_x"]["value"] = json!(0.5);
+    l["params"]["transform"]["anchor_y"]["value"] = json!(0.25);
+    s.pictures.push(LayerPicture {
+        layer_id: "layer0".into(),
+        picture: Some(Placement {
+            width: 2,
+            height: 1,
+            key: U(key),
+            frame: Some(AnchorFrame {
+                x: serde_json::Number::from_f64(-1.5).unwrap(),
+                y: (-1).into(),
+                width: 7.into(),
+                height: 8.into(),
+            }),
+        }),
+    });
+    s
+}
+
+pub fn supply(
+    app: &mut App,
+    key: u64,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    expected: Option<SupplyError>,
+) {
+    app.writer
+        .send(
+            Supply {
+                key: U(key),
+                width,
+                height,
+            }
+            .into(),
+            pixels.to_vec(),
+        )
+        .unwrap();
+    assert_eq!(
+        app.next(Kind::Supplied).message,
+        Supplied {
+            key: U(key),
+            error: expected
+        }
+        .into()
+    );
 }
 
 pub fn observe(scope: Scope, epoch: u64) -> Observe {
@@ -139,6 +199,7 @@ impl App {
             let terminal = reader.run(input, |incoming| {
                 let record = match incoming {
                     Incoming::Message(r) | Incoming::Stale(Stale::Withdrawn, r) => r,
+                    Incoming::Drained(_) => panic!("unexpected Supply"),
                     Incoming::Stale(why, r) => {
                         panic!("unexpected {why:?} for {:?}", r.message.kind())
                     }

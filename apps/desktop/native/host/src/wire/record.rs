@@ -24,7 +24,7 @@ pub struct Record {
     pub seen: Option<U>,
     /// Kind-specific fields.
     pub message: Message,
-    /// Empty except on a byte Picture.
+    /// Empty except on Supply and byte Picture.
     pub payload: Vec<u8>,
 }
 
@@ -70,6 +70,9 @@ impl Body {
             limits,
             admitted,
         )?;
+        if prefix.supply_error(u64::MAX).is_some() {
+            return Err(Violation::Limit);
+        }
         prefix.encode(&mut bytes).map_err(|_| Violation::Limit)?;
         Ok(Header { bytes })
     }
@@ -156,6 +159,20 @@ impl Record {
         limits: Limits,
         admitted: Option<u64>,
     ) -> Result<Option<Self>, ReadError> {
+        match Self::read_bounded(r, scratch, limits, admitted, u64::MAX)? {
+            None => Ok(None),
+            Some((record, None)) => Ok(Some(record)),
+            Some((_, Some(_))) => Err(Violation::Limit.into()),
+        }
+    }
+
+    pub(crate) fn read_bounded(
+        r: &mut impl Read,
+        scratch: &mut Vec<u8>,
+        limits: Limits,
+        admitted: Option<u64>,
+        store_bytes: u64,
+    ) -> Result<Option<(Self, Option<Supplied>)>, ReadError> {
         let Some(prefix) = Prefix::read(r, limits, admitted)? else {
             return Ok(None);
         };
@@ -175,7 +192,19 @@ impl Record {
             payload: Vec::new(),
         };
         record.validate(admitted)?;
+        // Apply the original header to the conversation before answering
+        // a drained Supply, so the next command sees the correct serial.
+        if let (Message::Supply(s), Some(error)) =
+            (&record.message, prefix.supply_error(store_bytes))
+        {
+            prefix.drain(r)?;
+            let reply = Supplied {
+                key: s.key,
+                error: Some(error),
+            };
+            return Ok(Some((record, Some(reply))));
+        }
         record.payload = prefix.payload(r)?;
-        Ok(Some(record))
+        Ok(Some((record, None)))
     }
 }

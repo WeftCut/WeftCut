@@ -7,6 +7,7 @@ fn exact(n: i64, d: i64) -> Exact {
 fn video() -> SceneDescription {
     weftcut_project::describe(
         &serde_json::from_str(include_str!("snapshot.json")).unwrap(),
+        &Default::default(),
         |id| Ok(id.into()),
     )
     .unwrap()
@@ -709,4 +710,196 @@ fn render_divisor_rounds_each_target_outwards_without_changing_draws_or_sources(
             scene_bytes + u64::from(root.0 * root.1) * (WORKING_BYTES + RGBA8_BYTES)
         );
     }
+}
+
+#[test]
+fn picture_frame_changes_only_the_pivot_before_signed_scaling_and_rotation() {
+    let mut scene = video();
+    let layer = layer(&mut scene, "timeline");
+    let mut transform = clip(layer).1.clone();
+    transform.anchor = [Animated::Constant(0.25), Animated::Constant(0.75)];
+    transform.position = Position::Axes {
+        x: Animated::Constant(41.),
+        y: Animated::Constant(31.),
+    };
+    transform.scale = [Animated::Constant(3.), Animated::Constant(0.5)];
+    transform.rotation_degrees = Animated::Constant(90.);
+    transform.flipped[0] = true;
+    layer.input = LayerInput::Picture {
+        picture: PictureSource {
+            key: 8,
+            extent: (8, 4),
+            frame: None,
+        },
+        transform,
+        motion: Default::default(),
+    };
+    let pixels = [(8, std::sync::Arc::new(vec![0; 128]))].into();
+    for (frame, expected) in [
+        (None, [2., 3.]),
+        (
+            Some(AnchorFrame {
+                origin: [-2., -5.],
+                size: [16., 12.],
+            }),
+            [2., 4.],
+        ),
+        (
+            Some(AnchorFrame {
+                origin: [1.25, 0.5],
+                size: [4., 2.],
+            }),
+            [2.25, 2.],
+        ),
+        (
+            Some(AnchorFrame {
+                origin: [-8.5, 4.25],
+                size: [8., 4.],
+            }),
+            [-6.5, 7.25],
+        ),
+    ] {
+        let LayerInput::Picture { picture, .. } =
+            &mut scene.compositions.get_mut("timeline").unwrap().tracks[0].layers[0].input
+        else {
+            panic!()
+        };
+        picture.frame = frame;
+        let snapshot = Snapshot::with_pictures(&scene, std::num::NonZeroU16::MIN, &pixels).unwrap();
+        let params = snapshot.passes(0)[0].draws[0].params;
+        assert_eq!([params.anchor[0] * 8., params.anchor[1] * 4.], expected);
+        assert_eq!(params.position, [41., 31.]);
+        assert_eq!(params.extent, [-24., 2.]);
+        assert!(params.rotation[0].abs() < 1e-6);
+        assert_eq!(params.rotation[1], 1.);
+    }
+}
+
+#[test]
+fn picture_inputs_fail_in_planning_by_key_and_cause() {
+    use weftcut_video::{
+        PictureError as E, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE as SIDE, RGBA8_BYTES,
+    };
+    let rows = (MAX_PICTURE_BYTES / RGBA8_BYTES / u64::from(SIDE)) as u32;
+    let mut s = video();
+    let l = layer(&mut s, "timeline");
+    let transform = clip(l).1.clone();
+    let input = |extent, frame| LayerInput::Picture {
+        picture: PictureSource {
+            key: 42,
+            extent,
+            frame,
+        },
+        transform: transform.clone(),
+        motion: Default::default(),
+    };
+    l.input = input((1, 1), None);
+    assert_eq!(
+        Snapshot::new(&s).err(),
+        Some(PlanError::MissingPictures(vec![42]))
+    );
+    let pixels = [(42, std::sync::Arc::new(vec![0; 8]))].into();
+    let plan =
+        |s: &SceneDescription| Snapshot::with_pictures(s, std::num::NonZeroU16::MIN, &pixels);
+    for (size, why) in [
+        ((0, 1), E::Empty),
+        ((1, 0), E::Empty),
+        ((SIDE + 1, 1), E::Extent),
+        ((1, SIDE + 1), E::Extent),
+        ((SIDE, rows + 1), E::Bytes),
+        ((SIDE, rows), E::Length),
+        ((1, 1), E::Length),
+        ((2, 2), E::Length),
+    ] {
+        layer(&mut s, "timeline").input = input(size, None);
+        assert_eq!(
+            plan(&s).err(),
+            Some(PlanError::Picture(42, why)),
+            "{size:?}"
+        );
+    }
+    for (origin, size) in [
+        ([0., 0.], [1., 0.]),
+        ([0., 0.], [-1., 1.]),
+        ([f64::NAN, 0.], [1., 1.]),
+        ([0., -f64::MAX], [1., 1.]),
+        ([0., 0.], [f64::NAN, 1.]),
+        ([0., 0.], [1., f64::INFINITY]),
+    ] {
+        layer(&mut s, "timeline").input = input((1, 2), Some(AnchorFrame { origin, size }));
+        assert_eq!(plan(&s).err(), Some(PlanError::Picture(42, E::Frame)));
+    }
+    let fade = |span_us, offset| Some(Fade { span_us, offset });
+    for (entrance, exit) in [
+        (fade(1., -f64::MAX), None),
+        (None, fade(0., f64::NAN)),
+        (fade(10., f64::INFINITY), None),
+        (fade(f64::NAN, 1.), None),
+        (None, fade(f64::INFINITY, 1.)),
+        (fade(f64::NEG_INFINITY, 1.), None),
+    ] {
+        let mut bad = input((1, 2), None);
+        if let LayerInput::Picture { motion, .. } = &mut bad {
+            *motion = EdgeMotion { entrance, exit };
+        }
+        layer(&mut s, "timeline").input = bad;
+        assert!(matches!(plan(&s), Err(PlanError::Representation(_))));
+    }
+    layer(&mut s, "timeline").input = input((1, 2), None);
+    s.compositions.get_mut("timeline").unwrap().tracks[0]
+        .layers
+        .push(Layer {
+            id: "other".into(),
+            interval: 0..100_000,
+            input: input((2, 1), None),
+        });
+    assert_eq!(plan(&s).err(), Some(PlanError::Picture(42, E::Conflict)));
+}
+
+#[test]
+fn picture_fades_have_independent_spans_and_compose_during_overlap() {
+    let motion = |a, b| EdgeMotion {
+        entrance: Some(Fade {
+            span_us: a,
+            offset: 8.,
+        }),
+        exit: Some(Fade {
+            span_us: b,
+            offset: -16.,
+        }),
+    };
+    let m = motion(8., 4.);
+    assert_eq!(m.sample(4., 12.), (0.875, 1.));
+    assert_eq!(m.sample(10., 12.), (0.875, -2.));
+    assert_eq!(m.sample(4., 6.), (0.875 * 0.875, -1.));
+    assert_eq!(m.sample(0., 0.), (1., 0.));
+    assert_eq!(m.sample(-1., -3.), (1., 0.));
+    for span in [0., -1.] {
+        assert_eq!(motion(span, 4.).sample(0., 12.), (1., 0.));
+        assert_eq!(motion(8., span).sample(12., 12.), (1., 0.));
+        assert_eq!(motion(span, 4.).sample(10., 12.), (0.875, -2.));
+    }
+}
+
+#[test]
+fn picture_lookup_skips_a_child_outside_the_parent_trim() {
+    let mut s = nested();
+    let child = layer(&mut s, "child");
+    let transform = clip(child).1.clone();
+    child.interval = 1_000_000..1_500_000;
+    child.input = LayerInput::Picture {
+        picture: PictureSource {
+            key: 7,
+            extent: (2, 1),
+            frame: None,
+        },
+        transform,
+        motion: Default::default(),
+    };
+    Snapshot::resolve_pictures(&s, std::num::NonZeroU16::MIN, |_, _| panic!("trimmed")).unwrap();
+    layer(&mut s, "child").interval.start -= 1;
+    assert_eq!(
+        Snapshot::new(&s).err(),
+        Some(PlanError::MissingPictures(vec![7]))
+    );
 }

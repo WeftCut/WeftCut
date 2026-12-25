@@ -2,6 +2,7 @@
 
 mod animation;
 mod media;
+mod picture;
 mod wire;
 
 use animation::{animated, color, transform};
@@ -14,9 +15,14 @@ use std::{
 use weftcut_video::{description::*, PlanError};
 use wire::*;
 
+/// Host decisions by layer ID. A present None skips the layer.
+pub type Pictures = BTreeMap<String, Option<PictureSource>>;
+
 /// A document error or a reason to use the fallback renderer.
 #[derive(Debug)]
 pub enum Error {
+    /// Visible layers still needing a host decision, sorted by ID.
+    MissingPictures(Vec<String>),
     /// A well-formed feature, unavailable source or unsupported representation.
     Refused(String),
     /// A malformed field, broken reference or violated document invariant.
@@ -26,6 +32,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingPictures(ids) => write!(f, "missing pictures for {}", ids.join(", ")),
             Self::Refused(s) | Self::Invalid(s) => f.write_str(s),
         }
     }
@@ -140,6 +147,8 @@ fn identities(compositions: Record<'_>) -> Result<()> {
 }
 
 struct Builder<'a> {
+    pictures: &'a Pictures,
+    missing: Vec<String>,
     explicit_paths: bool,
     project: Record<'a>,
     media: BTreeMap<String, MediaSource>,
@@ -199,11 +208,6 @@ impl<'a> Builder<'a> {
             },
             _ => return Err(refused(format!("unsupported layer {id}"))),
         };
-        if p.optional("blend_mode", text)?
-            .is_some_and(|mode| mode != "Normal")
-        {
-            return Err(refused("unsupported blend_mode: expected Normal"));
-        }
         Ok(input)
     }
 
@@ -227,15 +231,51 @@ impl<'a> Builder<'a> {
                     continue;
                 }
                 let params = l.object("params")?;
-                if params.text("kind")? == "Audio" {
+                let kind = params.text("kind")?;
+                if kind == "Audio" {
                     continue;
                 }
                 let interval = l.time("t_start_us")?..l.time("t_end_us")?;
                 let effects = l.optional("effects", array)?;
-                let input = self.input(params, id)?;
+                let input = match kind {
+                    "Text" => None,
+                    _ => Some(self.input(params, id)?),
+                };
+                if params
+                    .optional("blend_mode", text)?
+                    .is_some_and(|mode| mode != "Normal")
+                {
+                    let feature = "unsupported blend_mode: expected Normal";
+                    return Err(if input.is_some() {
+                        refused(feature)
+                    } else {
+                        refused(format!("{feature} on {id}"))
+                    });
+                }
                 if effects.is_some_and(|v| !v.is_empty()) {
                     return Err(refused(format!("unsupported effects on {id}")));
                 }
+                let input = if let Some(input) = input {
+                    input
+                } else {
+                    let motion = picture::motion(
+                        params,
+                        id,
+                        interval.end.saturating_sub(interval.start) as f64,
+                    )?;
+                    match self.pictures.get(id) {
+                        None => {
+                            self.missing.push(id.to_owned());
+                            continue;
+                        }
+                        Some(None) => continue,
+                        Some(Some(picture)) => LayerInput::Picture {
+                            picture: *picture,
+                            transform: transform(params)?,
+                            motion,
+                        },
+                    }
+                };
                 visible.insert(id);
                 layers.push(Layer {
                     id: id.into(),
@@ -276,22 +316,25 @@ impl<'a> Builder<'a> {
 /// means the source is unavailable. Only an admitted renderer opens media.
 pub fn describe(
     project: &Value,
+    pictures: &Pictures,
     resolve: impl FnMut(&str) -> std::result::Result<PathBuf, String>,
 ) -> Result<SceneDescription> {
-    build_scene(project, resolve, false)
+    build_scene(project, pictures, resolve, false)
 }
 
 /// Like [describe], requiring an explicit decode_path on each used video.
 /// A missing selection is [Error::Invalid] before any path is resolved.
 pub fn describe_with_explicit_paths(
     project: &Value,
+    pictures: &Pictures,
     resolve: impl FnMut(&str) -> std::result::Result<PathBuf, String>,
 ) -> Result<SceneDescription> {
-    build_scene(project, resolve, true)
+    build_scene(project, pictures, resolve, true)
 }
 
 fn build_scene(
     project: &Value,
+    pictures: &Pictures,
     mut resolve: impl FnMut(&str) -> std::result::Result<PathBuf, String>,
     explicit_paths: bool,
 ) -> Result<SceneDescription> {
@@ -303,6 +346,8 @@ fn build_scene(
     let entries = project.object("compositions")?;
     identities(entries)?;
     let mut builder = Builder {
+        pictures,
+        missing: vec![],
         explicit_paths,
         project,
         media: BTreeMap::new(),
@@ -316,13 +361,19 @@ fn build_scene(
         let c = builder.composition(entries.object(id)?)?;
         compositions.insert(id.to_owned(), c);
     }
+    if !builder.missing.is_empty() {
+        builder.missing.sort_unstable();
+        return Err(Error::MissingPictures(builder.missing));
+    }
     let mut scene = SceneDescription {
         root: root.into(),
         compositions,
         media: builder.media,
     };
     scene.validate().map_err(|e| match e {
-        PlanError::EmptyRoot
+        PlanError::Picture(..)
+        | PlanError::MissingPictures(_)
+        | PlanError::EmptyRoot
         | PlanError::Representation(_)
         | PlanError::Depth
         | PlanError::Expansion

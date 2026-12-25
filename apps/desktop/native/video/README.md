@@ -84,11 +84,44 @@ scene on this device and save the compiled pipeline for its output format.
 ## Scene and timing
 
 The root and its reachable Groups use BT.709. Supported inputs are 8-bit
-SDR video, static PNG and JPEG overlays, animated Color layers and nested
+SDR video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
 Groups. Disabled tracks and audio do not enter the picture. Empty intervals
-clear to transparent. Text, Motif, effects, animated images, HDR and unsupported
+clear to transparent. Unsupplied Text, Motif, effects, animated images, HDR and unsupported
 time maps require fallback. Still images open only after admission and must
 match their declared dimensions.
+
+## Supplied pictures
+
+Use `LayerInput::Picture` with a `PictureSource`, the usual transform and
+`EdgeMotion::default()` for no entrance or exit. Pass a map from u64 key to
+`Arc<Vec<u8>>` to `Snapshot::with_pictures` alongside the description and
+render divisor. A key promises identical pixels and extent across stages.
+The snapshot shares immutable storage for each referenced key. It does
+not retain the map. An invalid rectangle, conflicting extents or a bad
+packed size produce `PlanError::Picture(key, cause)` before admission.
+Drawn keys without pixels produce one `PlanError::MissingPictures(keys)`.
+
+Supply tightly packed straight-alpha sRGB RGBA8, top row first, at the
+natural extent. Each dimension is 1 through 8192 and each raster is at
+most 64 MiB. The divisor leaves these dimensions alone. The still upload
+path converts Rgba8Unorm to premultiplied Rgba16Float. At unit scale,
+full opacity, zero rotation and divisor one, an integer **top left**
+lands samples on texel centres. Over transparent black the RGBA8 target
+quantises the working premultiplied channels. Opaque pixels and alpha
+round trip, transparent RGB clears, and translucent RGB approximates
+`round(channel * alpha / 255)` within one code value including half-float
+rounding. Fractional placement uses the same linear sampler as stills.
+
+`AnchorFrame` puts the pivot at `origin + anchor * size` in natural pixels
+before scale and rotation. Omit it for the whole image. Each end of a picture
+layer can specify a `Fade` with its own span in layer-local microseconds
+and signed vertical offset in composition pixels at the transparent end.
+Cubic ease-out runs from each edge towards the interior. Nonpositive spans
+do nothing. During overlap the opacity factors multiply and offsets add.
+
+`Snapshot::resolve_pictures` calls the embedder once per distinct drawn key
+in ascending order after clipping the scene. It collects missing keys in
+one planning error. `with_pictures` provides the same lookup from a map.
 
 ## Still files
 

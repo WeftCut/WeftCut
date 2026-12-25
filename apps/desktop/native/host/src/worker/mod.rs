@@ -47,6 +47,7 @@ mod adapter;
 mod callbacks;
 mod convert;
 mod ingress;
+mod pictures;
 mod sink;
 #[cfg(test)]
 mod tests;
@@ -84,6 +85,8 @@ pub struct Launch {
     pub parent: Option<Arc<weftcut_iosurface::Parent>>,
     /// Bootstrap ceilings and the worker's negotiation offer.
     pub limits: w::Limits,
+    /// Maximum packed bytes retained for future stages.
+    pub store_bytes: u64,
     /// Include in-flight records, overlapping grants and automatic receipts.
     pub allowance: Allowance,
     /// Minimum interval between progress snapshots per session. Zero forwards every callback.
@@ -165,7 +168,7 @@ enum Question {
 #[derive(Default)]
 struct Book {
     agreement: Option<w::HelloAck>,
-    packet: Option<Box<w::Stage>>,
+    packet: Option<(Box<w::Stage>, pictures::Capture)>,
     adapting: Option<(U, bool)>,
     candidate: Option<Attempt>,
     active: Option<Attempt>,
@@ -377,7 +380,7 @@ fn run_inner(
     let conversation = w::Conversation::new(config.worker, config.limits, config.offer());
     let notify = Arc::new(std::sync::OnceLock::<std::sync::Weak<Desk>>::new());
     let owner = notify.clone();
-    let (reader, writer) = transport::connect_notifying(
+    let (mut reader, writer) = transport::connect_notifying(
         output,
         w::Endpoint::Worker,
         conversation,
@@ -392,6 +395,7 @@ fn run_inner(
             }
         },
     )?;
+    reader.store_bytes = config.store_bytes;
     let desk = Arc::new(Desk {
         config,
         control,
@@ -410,7 +414,8 @@ fn run_inner(
     })?;
     let inbox = desk.clone();
     if let Err(error) = thread::Builder::new().spawn(move || {
-        let t = reader.run(input, |event| inbox.handle(event));
+        let mut store = pictures::Store::default();
+        let t = reader.run(input, |event| inbox.handle(event, &mut store));
         inbox.terminal(t);
         #[cfg(test)]
         (inbox.probe)(Point::InputEnded);

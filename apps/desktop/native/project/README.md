@@ -1,0 +1,32 @@
+# Project to playback scene
+
+Pass a schema-8 document, a borrowed `Pictures` map and a media path
+resolver to `describe`. Use `describe_with_explicit_paths` when the host
+must choose a decode path for each video. Both return a scene description
+or a typed error before any source file opens.
+
+## Text decisions
+
+For each enabled Text layer on an enabled track reachable from the root,
+put its layer ID in the map with one of the following values.
+
+- `Some(PictureSource)` names an immutable key, extent and optional anchor
+  frame. The [video snapshot](../video/README.md#supplied-pictures) takes
+  the corresponding pixels separately.
+- `None` skips a layer that draws nothing.
+
+Other map entries have no effect. Absent decisions yield
+`Error::MissingPictures` with all missing IDs sorted lexicographically.
+A shared composition contributes its layers once. Feature refusals during
+the walk take priority so the host can avoid rasterising a document that
+already needs fallback. The missing list precedes final scene validation
+and path resolution.
+
+Unsupported blends, effects, a Typewriter entrance, an unknown preset or
+a change between adjacent RGBA key values refuse even an explicit skip.
+Static values, single keys and equal key values are constant. The ordinary
+transform and opacity readers place the picture. Each fade lasts the lesser
+of 400 ms and one third of the layer interval. Slide travel uses half
+the authored font size in composition pixels. Layout, content and drawing
+belong to the host. The [shared samples](tests/textAnimation.json) check
+the engine and the editor against the same local times.

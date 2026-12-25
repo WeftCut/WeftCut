@@ -38,6 +38,7 @@ fn arguments(config: &worker::Launch) -> Vec<String> {
         ),
         ("--max-header-bytes", l.max_header_bytes.to_string()),
         ("--max-payload-bytes", l.max_payload_bytes.0.to_string()),
+        ("--store-bytes", config.store_bytes.to_string()),
         ("--lifecycle", a.lifecycle.to_string()),
         ("--progress", a.progress.to_string()),
         ("--pictures", a.pictures.to_string()),
@@ -651,4 +652,169 @@ fn withdrawn_iosurface_answer_drains_before_the_replacement_grant() {
     send(6, record.serial.unwrap().0, shutdown().into());
     next(Kind::Bye);
     worker.exit(0);
+}
+
+#[test]
+fn supplied_title_survives_denial_and_replacement_but_a_new_process_starts_empty() {
+    let red = [255, 0, 0, 255, 0, 255, 0, 255];
+    let blue = [0, 0, 255, 255, 255, 255, 0, 255];
+    let mut config = launch(Mode::Viewer);
+    config.store_bytes = red.len() as u64;
+    for _ in 0..2 {
+        config.worker.0 += 1;
+        let (child, mut app) = Process::connect(&config);
+        app.hello();
+        app.send(title(1, 11));
+        let Message::Refused(r) = app.next(Kind::Refused).message else {
+            panic!()
+        };
+        assert_eq!(r.reason, Reason::Refused(Refusal::MissingKeys(vec![U(11)])));
+        let mut previous = None;
+        for (n, key, upload, expected) in [
+            (2, 11, true, red),
+            (3, 12, true, blue),
+            (4, 12, false, blue),
+            (5, 12, false, blue),
+            (6, 11, true, red),
+        ] {
+            if upload {
+                app.send(Retain { keys: vec![] });
+                supply(&mut app, key, 2, 1, &expected, None);
+            }
+            app.send(title(n, key));
+            let Message::Planned(p) = app.next(Kind::Planned).message else {
+                panic!()
+            };
+            if n == 3 {
+                app.send(DenyPlan {
+                    scope: p.scope,
+                    command: p.command,
+                    request: p.request,
+                    plan: p.plan,
+                    reason: Denial::Bytes,
+                    detail: "busy".into(),
+                });
+                app.next(Kind::Refused);
+                assert_eq!(app.ended(n).reason, Reason::AdmissionDenied(Denial::Bytes));
+                continue;
+            }
+            app.send(app.grant(&p));
+            if let Some(old) = previous.replace(n) {
+                let counters = app.ended(old).final_counters.decoder;
+                assert_eq!(counters.stills_decoded, U(0));
+                assert_eq!(counters.stills_reused, U(u64::from(old == 5)));
+            }
+            app.next(Kind::Ready);
+            app.send(observe(p.scope, 1));
+            let r = app.next(Kind::Picture);
+            let Message::Picture(pic) = r.message else {
+                panic!()
+            };
+            let mut canvas = vec![0; 8 * 6 * 4];
+            let at = (3 * 8 + 3) * 4;
+            canvas[at..at + expected.len()].copy_from_slice(&expected);
+            assert_eq!(r.payload, canvas);
+            let t = pic.publication;
+            app.send(Release {
+                scope: p.scope,
+                epoch: t.epoch,
+                output_set: t.output_set,
+                output: t.output,
+                ticket: t.ticket,
+            });
+        }
+        app.send(shutdown());
+        assert_eq!(app.ended(6).final_counters.decoder.stills_reused, U(0));
+        assert_eq!(app.bye().fatal, None);
+        child.exit(0);
+    }
+}
+
+#[test]
+fn supplied_rows_reach_a_process_with_no_picture_payload_allowance() {
+    #[cfg(windows)]
+    let config = shared::config(Mode::Viewer);
+    #[cfg(target_os = "macos")]
+    let config = worker::Launch {
+        delivery: Delivery::SharedIosurface,
+        ..launch(Mode::Viewer)
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let config = launch(Mode::Inspection);
+    let mut config = config;
+    config.limits.max_payload_bytes = U(0);
+    config.allowance.picture_bytes = 0;
+    config.store_bytes = 8;
+    #[cfg(target_os = "macos")]
+    let (child, mut app, peer) = {
+        let name = format!("test.pictures.{}", std::process::id());
+        let inbox = weftcut_iosurface::Inbox::register(&name).unwrap();
+        let mut args = arguments(&config);
+        args.extend(["--rendezvous".into(), name]);
+        let mut child = Process::spawn(&args);
+        let mut app = App::connect(
+            child.child.stdout.take().unwrap(),
+            child.child.stdin.take().unwrap(),
+            &config,
+        );
+        app.hello();
+        let peer = inbox.receive(child.child.id(), 0).unwrap();
+        (child, app, peer)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (child, mut app) = {
+        let (child, mut app) = Process::connect(&config);
+        app.hello();
+        (child, app)
+    };
+    let scene = |n| Stage {
+        delivery: config.delivery,
+        require_hardware: config.mode == Mode::Viewer,
+        ..title(n, 42)
+    };
+    app.send(scene(1));
+    let Message::Refused(r) = app.next(Kind::Refused).message else {
+        panic!()
+    };
+    assert_eq!(r.reason, Reason::Refused(Refusal::MissingKeys(vec![U(42)])));
+    supply(&mut app, 42, 2, 1, &[255; 8], None);
+    app.send(scene(2));
+    let Message::Planned(p) = app.next(Kind::Planned).message else {
+        panic!()
+    };
+    assert_eq!(p.delivery, config.delivery);
+    #[cfg(windows)]
+    let (grant, _pool) = app.shared_grant(&p, 1);
+    #[cfg(target_os = "macos")]
+    let (_pool, grant) = {
+        let pool = weftcut_iosurface::Pool::allocate(p.width, p.height, 1).unwrap();
+        pool.send(&peer, &[5]).unwrap();
+        let grant = Grant {
+            outputs: Outputs::SharedIosurface {
+                output_set: U(1),
+                width: p.width,
+                height: p.height,
+                format: Rgba::Rgba8,
+                alpha: Premultiplied::Premultiplied,
+                reservation_ids: vec![U(5)],
+            },
+            ..app.grant(&p)
+        };
+        (pool, grant)
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let grant = app.grant(&p);
+    app.send(grant);
+    app.next(Kind::Ready);
+    app.send(observe(p.scope, 1));
+    let r = app.next(if config.mode == Mode::Viewer {
+        Kind::Picture
+    } else {
+        Kind::Inspection
+    });
+    assert!(r.payload.is_empty());
+    app.send(shutdown());
+    app.ended(2);
+    assert_eq!(app.bye().fatal, None);
+    child.exit(0);
 }

@@ -127,6 +127,14 @@ At replacement the engine cancels and drains outstanding calls, ends the spare l
 
 ## Stills
 
+For a [supplied picture](../video/README.md#supplied-pictures), put the result
+of `Snapshot::with_pictures` in the Stage. Each distinct key takes the same
+working and upload allowances as a file still. The producer shares its
+converted texture across placements and inherits it on same-device
+replacement by key and extent. An inherited texture counts towards
+`stills_reused`. Supplied bytes require no file decode. The snapshot keeps
+the CPU bytes alive independently of the converted texture.
+
 A replacement on the same device inherits the preceding scene's converted
 stills, even when canvas dimensions or output format change. The gap between
 the last old picture and the first new one includes decode, upload and

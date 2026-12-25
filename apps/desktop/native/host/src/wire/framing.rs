@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 pub struct Limits {
     /// UTF-8 JSON header.
     pub max_header_bytes: u32,
-    /// Binary payload, additionally subject to exact picture admission.
+    /// Worker Picture payload, additionally subject to exact admission.
     pub max_payload_bytes: U,
 }
 
@@ -23,7 +23,7 @@ pub struct Version {
 }
 impl Version {
     /// Current private wire.
-    pub const CURRENT: Self = Self { major: 4, minor: 0 };
+    pub const CURRENT: Self = Self { major: 5, minor: 0 };
 }
 
 /// Record failure. A clean boundary EOF is returned separately.
@@ -99,16 +99,16 @@ impl Prefix {
         let header = u32::try_from(header_len).map_err(|_| Violation::Limit)?;
         let payload = u64::try_from(payload_len).map_err(|_| Violation::Limit)?;
         if header > limits.max_header_bytes
-            || payload > limits.max_payload_bytes.0
+            || (kind != Kind::Supply && payload > limits.max_payload_bytes.0)
             || isize::try_from(header_len).is_err()
             || isize::try_from(payload_len).is_err()
         {
             return Err(Violation::Limit);
         }
-        let expected = if kind == Kind::Picture {
-            admitted
-        } else {
-            Some(0)
+        let expected = match kind {
+            Kind::Picture => admitted,
+            Kind::Supply => Some(payload),
+            _ => Some(0),
         };
         if expected != Some(payload) {
             return Err(Violation::Payload);
@@ -161,6 +161,26 @@ impl Prefix {
 
     pub fn header(&self, r: &mut impl Read, buf: &mut Vec<u8>) -> Result<(), ReadError> {
         body(r, buf, self.header_len)
+    }
+    pub fn supply_error(&self, store_bytes: u64) -> Option<SupplyError> {
+        if self.kind != Kind::Supply {
+            return None;
+        }
+        let length = self.payload_len as u64;
+        if length > weftcut_video::MAX_PICTURE_BYTES {
+            Some(SupplyError::Bytes)
+        } else if length > store_bytes {
+            Some(SupplyError::Full)
+        } else {
+            None
+        }
+    }
+    pub fn drain(&self, r: &mut impl Read) -> Result<(), ReadError> {
+        let n = self.payload_len as u64;
+        if io::copy(&mut r.take(n), &mut io::sink())? != n {
+            return Err(ReadError::Truncated);
+        }
+        Ok(())
     }
     pub fn payload(&self, r: &mut impl Read) -> Result<Vec<u8>, ReadError> {
         let mut bytes = Vec::new();

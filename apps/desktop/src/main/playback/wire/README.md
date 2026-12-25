@@ -2,13 +2,23 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 4.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 5.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
 
-Stage carries a required positive u16 `renderDivisor`. Planned supplies
-the resulting picture dimensions and storage quote for every delivery.
+Stage carries a required positive u16 `renderDivisor` and a required
+`pictures` list binding each layer ID to null or a key, width, height and
+nullable frame. Planned supplies the resulting picture dimensions and
+storage quote for every delivery.
+
+Use `link.send({ kind: 'Supply', body: { key, width, height } }, bytes)`
+to send packed rows. The per-picture ceiling applies independently of the
+negotiated Picture payload ceiling. The encoder copies the input view once into the frame.
+The worker replies with Supplied. Check its key and that its `seen` covers
+the upload. Retain takes a list of keys and has no separate receipt. See
+[retention and refusal rules](../../../../native/host/README.md#supplying-pictures).
+Only Supply from main and byte Picture from the worker carry payloads.
 
 ## Files
 

@@ -1,8 +1,8 @@
-// Protocol 4.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 5.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
-export type Field = 'U' | 'I' | 'u16' | 'u32' | 'divisor' | 'string' | 'bool' | 'project' | 'paths'
+export type Field = 'U' | 'I' | 'u16' | 'u32' | 'divisor' | 'number' | 'string' | 'bool' | 'project' | 'paths'
   | { list: Field } | { nullable: Field } | { fields: Fields }
   | { units: readonly string[], cases: Fields }
   | { tag: string, variants: Record<string, Fields> }
@@ -11,7 +11,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 type Members<F> = { -readonly [K in keyof F]: Value<F[K]> }
 type Value<T> =
   T extends 'U' | 'I' ? bigint :
-  T extends 'u16' | 'u32' | 'divisor' ? number :
+  T extends 'u16' | 'u32' | 'divisor' | 'number' ? number :
   T extends 'bool' ? boolean :
   T extends 'string' ? string :
   T extends 'project' ? Record<string, Json> :
@@ -52,7 +52,7 @@ const still = object({
   path: 'string', reason: variants({ io: 'string' }, 'decode', 'format', 'extent', 'colour', 'precision'),
 })
 const reason = variants({
-  refused: variants({ still, other: 'string' }, 'transport', 'descriptor', 'adapter'),
+  refused: variants({ still, other: 'string', missingKeys: list('U'), pictureExtent: 'U', missingPictures: list('string') }, 'transport', 'descriptor', 'adapter'),
   invalidStage: stageError, source, admissionDenied: denial, deviceLost: 'string', render: 'string',
   output: variants({ failed: 'string', deviceLost: 'string' }, 'cancelled'),
   host: 'string', protocol: 'string', decoderOwnerLost: 'U', internal: choice('panic', 'state', 'wait'),
@@ -115,6 +115,8 @@ const counters = object({
 })
 const limits = object({ maxHeaderBytes: 'u32', maxPayloadBytes: 'U' })
 const handshake = { major: 'u16', minor: 'u16', mode, features: list('string'), limits } as const
+const frame = object({ x: 'number', y: 'number', width: 'number', height: 'number' })
+const pictures = list(object({ layerId: 'string', picture: nullable(object({ key: 'U', width: 'u32', height: 'u32', frame: nullable(frame) })) }))
 const quote = { scope, command: 'U', request: 'U', plan: 'U' } as const
 const rejection = { scope, command: 'U', previousSceneUsable: 'bool' } as const
 
@@ -123,7 +125,7 @@ export const kinds = {
   Hello: [1, 'main', { ...handshake, deliveries: list(delivery) }],
   Stage: [3, 'main', {
     command: 'U', view: 'U', revision: 'U', project: 'project', paths: 'paths',
-    renderDivisor: 'divisor', delivery, output: format, requireHardware: 'bool', policy,
+    pictures, renderDivisor: 'divisor', delivery, output: format, requireHardware: 'bool', policy,
   }],
   Grant: [4, 'main', {
     ...quote, decoderThreads: 'u32', maxActiveDecoders: 'u32', allowSpare: 'bool',
@@ -141,6 +143,9 @@ export const kinds = {
     kind: choice('transport', 'protocol', 'deviceLost', 'import', 'delivery', 'presentation', 'host'),
   }],
   Shutdown: [11, 'main', { command: 'U', reason: 'string' }],
+  Supply: [12, 'main', { key: 'U', width: 'u32', height: 'u32' }],
+  Retain: [13, 'main', { keys: list('U') }],
+  Supplied: [118, 'worker', { key: 'U', error: nullable(choice('empty', 'extent', 'bytes', 'length', 'conflict', 'full')) }],
   HelloAck: [101, 'worker', { ...handshake, delivery }],
   Planned: [103, 'worker', {
     ...quote, width: 'u32', height: 'u32', rate: object({ num: 'u32', den: 'u32' }), durationUs: 'I',

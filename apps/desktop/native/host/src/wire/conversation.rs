@@ -791,11 +791,12 @@ impl Conversation {
             if self.admitted() != Some(len) {
                 return Err(Violation::Payload);
             }
-        } else if len != 0 {
+        } else if len != 0 && !matches!(r.message, Message::Supply(_)) {
             return Err(Violation::Payload);
         }
         match &r.message {
             Message::Hello(_) | Message::HelloAck(_) => return Err(Violation::Handshake),
+            Message::Supply(_) | Message::Retain(_) | Message::Supplied(_) => (),
             Message::Stage(s) => {
                 if self.shutdown.is_some()
                     || self.candidate.is_some()

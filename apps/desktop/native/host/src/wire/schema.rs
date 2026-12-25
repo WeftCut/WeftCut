@@ -164,6 +164,9 @@ vocabulary!(
     Transport,
     Descriptor,
     Still(StillFailure),
+    MissingPictures(Vec<String>),
+    MissingKeys(Vec<U>),
+    PictureExtent(U),
     Adapter,
     Other(String)
 );
@@ -373,3 +376,19 @@ object!(Counters,"Engine Counters fields. Published counts successful sink hando
     published:U,released:U,outstanding_leases:U,peak_outstanding_leases:U,abandoned_leases:U,
     output_starved_us:U,publication_wait_total_us:U,overflow:bool
 },Default);
+
+vocabulary!(
+    SupplyError,
+    "Why a Supply left the store unchanged.",
+    Empty,
+    Extent,
+    Bytes,
+    Length,
+    Conflict,
+    Full
+);
+object!(LayerPicture, "One layer binding. Null picture skips the layer.", {layer_id:String,picture:Option<Placement>});
+object!(Placement, "Natural raster extent and optional anchor reference rectangle.", {key:U,width:u32,height:u32,frame:Option<AnchorFrame>});
+object!(AnchorFrame, "Anchor rectangle in fractional raster pixels.", {
+    x:serde_json::Number,y:serde_json::Number,width:serde_json::Number,height:serde_json::Number
+});

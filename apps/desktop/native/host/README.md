@@ -25,7 +25,7 @@ allowance for two overlapping two-output HD grants.
 ```text
 weftcut-video-host --worker 29 --mode viewer --delivery bytes
   --max-header-bytes 4194304 --max-payload-bytes 8294400
-  --lifecycle 64 --progress 2 --pictures 4 --picture-bytes 33177600
+  --store-bytes 16777216 --lifecycle 64 --progress 2 --pictures 4 --picture-bytes 33177600
   --progress-us 100000 --retirement-ms 30000 --software-threads 2
   --seek-seed-us 1000000 --seek-min-us 250000 --seek-max-us 3000000
   --seek-history-weight 3
@@ -38,7 +38,8 @@ weftcut-video-host --worker 29 --mode viewer --delivery bytes
 | `--delivery` | `bytes`, Windows `shared-d3d11` or macOS viewer `shared-iosurface` |
 | `--rendezvous` | Only for `shared-iosurface`. Fresh, unpredictable bootstrap name registered by main |
 | `--max-header-bytes` | Positive u32 bootstrap and offered JSON ceiling. Include the largest project, expanded quote and reports |
-| `--max-payload-bytes` | 0 through platform isize maximum per record, positive for a viewer using bytes |
+| `--max-payload-bytes` | 0 through platform isize maximum per Picture, positive for a viewer using bytes |
+| `--store-bytes` | u64 aggregate packed Supply bytes held for future stages. Zero disables retention |
 | `--lifecycle` | 2 through 65535 FIFO records including inspection and automatic park receipts |
 | `--progress` | u16 snapshot slots including the in-flight write. Zero skips all snapshots |
 | `--pictures` | u16 queued and in-flight pictures, positive for every viewer |
@@ -86,20 +87,52 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 4.0 with the launched mode and limits, no features
+The worker offer is version 5.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
 explicitly for every used viewer video. A layer's media ID is independent
-of its path. See [describe](../project/src/lib.rs) and the
+of its path. See [project adapter](../project/README.md) and the
 [engine hosting guide](../engine/README.md) for scene, policy and quote details.
 
-Version 4 requires `renderDivisor` on Stage, a JSON integer from 1 to
-65535. This changes the closed record shape and requires a matching
-major version. Use 1 for the original size. Both modes honour it.
+Changes to the closed record shape require a matching major version.
+Stage requires a `pictures` array (empty when unused) and a `renderDivisor`
+integer from 1 to 65535. Use 1 for the original size. Both modes honour it.
 For viewer delivery allocate from Planned's `width`, `height` and
 `outputBytes`, including for shared outputs. The packed payload ceiling
 applies to a single planned byte output.
+
+### Supplying pictures
+
+Stage binds each `layerId` once to a nullable `picture` with key, width,
+height and a nullable frame with fractional x, y, width and height. A null
+picture means skip. The reader captures the immutable store at Stage.
+The adapter first checks features and reports MissingPictures for missing
+Text decisions. Only drawn keys reach lookup. PictureExtent names a
+conflicting key and takes priority over MissingKeys, which lists every
+absent key once in ascending order. These refusals leave serving output
+intact and precede engine submission.
+
+Send Supply with a requested key, width, height and the binary
+[pixel rows](../video/README.md#supplied-pictures). Wait for Supplied
+before the next upload. Other controls can continue. The per-picture
+ceiling and `--store-bytes` bound each upload for every delivery.
+
+The store starts empty. An accepted new key adds its bytes. A valid repeat
+at the same extent keeps the original. Supplied echoes the key and returns
+null on success. Empty, Extent, Bytes, Length, Conflict and Full leave the
+store unchanged. An oversized payload drains without allocation and earns
+Bytes above the picture ceiling or Full above the store budget. Length
+means the rows disagree with the declared extent. A truncated record
+breaks the stream. Retain intersects stored keys with the given list.
+No other record changes the store, including rejection, denial,
+replacement and retirement.
+
+The reader thread reads one payload directly into a vector outside the
+control lock. Store, pending work and live snapshots share that allocation.
+Allow for one in-flight payload and snapshots pinning data removed from the
+store. The last reference frees the CPU bytes. The adapter thread plans
+from the capture and the producer uploads only after admission.
 
 ### Worked example
 
@@ -111,7 +144,7 @@ Progress may interleave.
 1. Main sends Hello with worker `"29"`, mode `viewer`, deliveries
    `["bytes"]`, the launch ceilings and no features. The worker sends HelloAck.
 2. Main sends Stage command `"1"`, view `"8"`, revision `"9"`, the document
-   and paths, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
+   and paths, empty pictures, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
    `{"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
    plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves
@@ -144,7 +177,7 @@ so main sends no Release. Inspection also accepts working-format output.
 
 Launch directly from the surface owner with `--delivery shared-iosurface`
 and `--rendezvous` as described [here](../iosurface/README.md).
-Keep the picture count positive. Both payload allowances can be zero.
+Keep the picture count positive. Both output byte allowances can be zero.
 Use `shared-iosurface` throughout negotiation and Stage. Require hardware
 and RGBA8. Software and VideoToolbox inputs remain planes. There is no
 adapter LUID. After Planned, send one surface right per reservation before
@@ -171,7 +204,7 @@ worker pins its parent process once at launch. A missing or inaccessible
 parent, an ambiguous parent creation time or an unsupported platform
 fails launch with status 2 before any output. There is no PID argument.
 The picture count allowance still applies. Both `--picture-bytes` and
-`--max-payload-bytes` may be zero.
+`--max-payload-bytes` may be zero even when main supplies rasters.
 
 For the same example, change the Stage delivery to `shared-d3d11`, require
 hardware and keep software decoding or select `{"lane":"d3d11va"}`. For a viewer request

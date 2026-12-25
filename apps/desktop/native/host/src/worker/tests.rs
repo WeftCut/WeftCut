@@ -11,6 +11,7 @@ use std::{
 use weftcut_engine as e;
 mod addressing;
 mod endings;
+mod supplied;
 #[path = "../../tests/support/mod.rs"]
 pub(super) mod support;
 mod values;
@@ -313,9 +314,11 @@ fn reference(s: &Stage) -> Vec<u8> {
 }
 
 fn render(s: &Stage, audible_us: i64) -> (Vec<u8>, Option<i64>) {
-    let scene = weftcut_project::describe(&serde_json::Value::Object(s.project.clone()), |id| {
-        Ok(s.paths[id].clone().into())
-    })
+    let scene = weftcut_project::describe(
+        &serde_json::Value::Object(s.project.clone()),
+        &Default::default(),
+        |id| Ok(s.paths[id].clone().into()),
+    )
     .unwrap();
     let (producer, control, clock) = e::create(Arc::new(DecoderFactory::new(1).unwrap())).unwrap();
     let mut handle = control

@@ -160,6 +160,7 @@ fn reader_switches_limits_at_ack_and_reports_stale_without_dispatch() {
                     .unwrap();
                 events.push(None);
             }
+            Incoming::Drained(_) => panic!("unexpected Supply"),
             Incoming::Stale(why, _) => events.push(Some(why)),
         });
         assert_eq!(events, [None, Some(Stale::ParkRetired)]);
@@ -1002,6 +1003,7 @@ fn retirement_and_crossing_receipts_precede_bye_even_inside_dispatch() {
                     let reason = match event {
                         Incoming::Message(_) => None,
                         Incoming::Stale(s, _) => Some(s),
+                        Incoming::Drained(_) => panic!("unexpected Supply"),
                     };
                     notify.send(reason).unwrap();
                     seen += 1;

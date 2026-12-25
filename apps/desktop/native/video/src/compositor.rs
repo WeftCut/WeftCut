@@ -168,8 +168,25 @@ impl Compositor {
                     if let Some(texture) = compositor.stills.get(&id) {
                         texture.clone()
                     } else {
-                        let pixels = prepared.decoded.remove(&id).ok_or("missing still pixels")?;
-                        let texture = compositor.convert_image(pixels, resource)?;
+                        let texture = match &id {
+                            still::Identity::File(file) => {
+                                let pixels = prepared
+                                    .decoded
+                                    .remove(file)
+                                    .ok_or("missing still pixels")?;
+                                compositor.convert_image(
+                                    pixels.as_bytes(),
+                                    pixels.as_rgba16().is_some(),
+                                    resource,
+                                )?
+                            }
+                            still::Identity::Picture(..) => {
+                                let Resource::Picture(_, _, pixels) = resource else {
+                                    return Err("missing supplied pixels".into());
+                                };
+                                compositor.convert_image(pixels, false, resource)?
+                            }
+                        };
                         compositor.stills.insert(id, texture.clone());
                         texture
                     }
@@ -433,14 +450,14 @@ impl Compositor {
         Ok(texture)
     }
 
-    fn convert_image(&self, pixels: image::DynamicImage, resource: &Resource) -> Result<Texture> {
-        let (format, pipeline) = match &pixels {
-            image::DynamicImage::ImageRgba16(_) => (TextureFormat::Rgba16Uint, &self.gpu.image16),
-            image::DynamicImage::ImageRgba8(_) => (TextureFormat::Rgba8Unorm, &self.gpu.image),
-            _ => return Err(StillError::Precision.into()),
+    fn convert_image(&self, pixels: &[u8], wide: bool, resource: &Resource) -> Result<Texture> {
+        let (format, pipeline) = if wide {
+            (TextureFormat::Rgba16Uint, &self.gpu.image16)
+        } else {
+            (TextureFormat::Rgba8Unorm, &self.gpu.image)
         };
-        let row = pixels
-            .width()
+        let (width, height) = resource.size();
+        let row = width
             .checked_mul(
                 format
                     .block_copy_size(None)
@@ -449,21 +466,21 @@ impl Compositor {
             .ok_or("still stride overflow")?;
         let source = texture(
             self.device(),
-            pixels.width(),
-            pixels.height(),
+            width,
+            height,
             format,
             TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
         );
         self.queue().write_texture(
             source.as_image_copy(),
-            pixels.as_bytes(),
+            pixels,
             TexelCopyBufferLayout {
                 bytes_per_row: Some(row),
                 ..Default::default()
             },
             source.size(),
         );
-        drop(pixels);
+
         let to = self.resource(resource)?;
         let mut commands = self.commands();
         self.conversion(pipeline, &[self.view(&source)], self.view(&to))

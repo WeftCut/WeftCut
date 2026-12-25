@@ -6,7 +6,7 @@ use serde_json::Value;
 use weftcut_project::Error;
 use weftcut_video::{
     description::{LayerInput, MediaSource},
-    PlanError,
+    PictureError, PlanError,
 };
 
 enum Rejection {
@@ -17,6 +17,9 @@ enum Rejection {
 impl From<Error> for Rejection {
     fn from(e: Error) -> Self {
         match e {
+            Error::MissingPictures(ids) => {
+                Self::Refused(w::Reason::Refused(w::Refusal::MissingPictures(ids)))
+            }
             Error::Invalid(detail) => Self::Invalid(w::Invalidity::Project(detail)),
             Error::Refused(detail) => Self::Refused(w::Reason::Refused(w::Refusal::Other(detail))),
         }
@@ -25,11 +28,15 @@ impl From<Error> for Rejection {
 
 impl From<PlanError> for Rejection {
     fn from(e: PlanError) -> Self {
-        match e {
-            PlanError::Invalid(detail) => Error::Invalid(detail),
-            other => Error::Refused(other.to_string()),
-        }
-        .into()
+        let refusal = match e {
+            PlanError::MissingPictures(keys) => {
+                w::Refusal::MissingKeys(keys.into_iter().map(U).collect())
+            }
+            PlanError::Picture(key, PictureError::Conflict) => w::Refusal::PictureExtent(U(key)),
+            PlanError::Invalid(detail) => return Error::Invalid(detail).into(),
+            other => w::Refusal::Other(other.to_string()),
+        };
+        Self::Refused(w::Reason::Refused(refusal))
     }
 }
 
@@ -37,9 +44,26 @@ fn invalid(why: &str) -> Rejection {
     Rejection::Invalid(w::Invalidity::Host(why.into()))
 }
 
-fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary), Rejection> {
+fn compile(
+    s: w::Stage,
+    mode: &w::Mode,
+    capture: pictures::Capture,
+) -> Result<(e::Stage, convert::Dictionary), Rejection> {
     if s.delivery == w::Delivery::SharedIosurface && !s.require_hardware {
         return Err(invalid("IOSurface output requires hardware"));
+    }
+    let mut bindings = weftcut_project::Pictures::new();
+    for layer in s.pictures {
+        let picture = layer
+            .picture
+            .map(|p| weftcut_video::description::PictureSource {
+                key: p.key.0,
+                extent: (p.width, p.height),
+                frame: p.frame.map(pictures::frame),
+            });
+        if bindings.insert(layer.layer_id, picture).is_some() {
+            return Err(invalid("duplicate picture binding"));
+        }
     }
     let project = Value::Object(s.project);
     let resolve = |id: &str| {
@@ -49,8 +73,10 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
             .ok_or_else(|| format!("unresolved media {id}"))
     };
     let scene = match mode {
-        w::Mode::Viewer => weftcut_project::describe_with_explicit_paths(&project, resolve),
-        w::Mode::Inspection => weftcut_project::describe(&project, resolve),
+        w::Mode::Viewer => {
+            weftcut_project::describe_with_explicit_paths(&project, &bindings, resolve)
+        }
+        w::Mode::Inspection => weftcut_project::describe(&project, &bindings, resolve),
     }?;
     for (id, source) in &scene.media {
         if let MediaSource::Video(v) = source {
@@ -95,7 +121,13 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
         } else {
             e::AdapterPolicy::AllowSoftware
         },
-        snapshot: e::Snapshot::scaled(&scene, s.render_divisor)?,
+        snapshot: e::Snapshot::resolve_pictures(&scene, s.render_divisor, |key, extent| {
+            let (stored, bytes) = capture.get(&U(key)).ok_or(PictureError::Missing)?;
+            if *stored != extent {
+                return Err(PictureError::Conflict);
+            }
+            Ok(bytes.clone())
+        })?,
     };
     let dictionary = convert::Dictionary {
         media,
@@ -108,7 +140,7 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
 impl Desk {
     pub(super) fn adapt(&self) {
         loop {
-            let packet = {
+            let (packet, capture) = {
                 let mut b = self.lock();
                 loop {
                     if b.ending.is_some() {
@@ -131,7 +163,7 @@ impl Desk {
                 revision: packet.revision,
                 session: U(0),
             };
-            let result = compile(*packet, &self.config.mode)
+            let result = compile(*packet, &self.config.mode, capture)
                 .and_then(|(stage, dictionary)| self.submit(command, scope, stage, dictionary));
             if let Err(why) = result {
                 let previous_scene_usable = self.lock().usable();
@@ -215,7 +247,9 @@ fn stage_passes_the_required_adapter_class_to_the_engine() {
     ] {
         let mut packet = super::tests::support::stage(1, 1);
         packet.require_hardware = required;
-        let (stage, _) = compile(packet, &w::Mode::Inspection).ok().unwrap();
+        let (stage, _) = compile(packet, &w::Mode::Inspection, Default::default())
+            .ok()
+            .unwrap();
         assert_eq!(stage.adapter, expected);
     }
 }
@@ -244,7 +278,7 @@ fn suspension_requires_a_live_attempt_and_a_sent_notification() {
         book: Mutex::default(),
         changed: Condvar::new(),
     };
-    let (stage, dictionary) = compile(support::stage(1, 1), &desk.config.mode)
+    let (stage, dictionary) = compile(support::stage(1, 1), &desk.config.mode, Default::default())
         .ok()
         .unwrap();
     let scope = w::tests::S;

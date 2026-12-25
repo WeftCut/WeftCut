@@ -36,6 +36,7 @@ pub(super) fn stage(n: u64) -> Stage {
         }}
     });
     Stage {
+        pictures: vec![],
         render_divisor: std::num::NonZeroU16::MIN,
         command: U(n),
         view: U(7),
@@ -335,6 +336,79 @@ pub(super) fn records() -> Vec<Example> {
     rows.add("helloAck.empty", negotiate(&offer(), &offer()).unwrap());
     rows.add("helloAck.full", negotiate(&full, &full).unwrap());
 
+    rows.add(
+        "supply",
+        Supply {
+            key: MAX,
+            width: 2,
+            height: 1,
+        },
+    );
+    rows.add(
+        "supplied",
+        Supplied {
+            key: MAX,
+            error: None,
+        },
+    );
+    for error in SUPPLY_ERRORS {
+        rows.add(
+            format!("supplied.{}", error.variant()),
+            Supplied {
+                key: MAX,
+                error: Some(error.clone()),
+            },
+        );
+    }
+    rows.add("retain.empty", Retain { keys: vec![] });
+    rows.add(
+        "retain.full",
+        Retain {
+            keys: vec![MAX, U(1)],
+        },
+    );
+    let frame = AnchorFrame {
+        x: (-3).into(),
+        y: serde_json::Number::from_f64(0.25).unwrap(),
+        width: 7.into(),
+        height: 1.into(),
+    };
+    rows.add(
+        "stage.pictures",
+        Stage {
+            pictures: vec![
+                LayerPicture {
+                    layer_id: "title".into(),
+                    picture: Some(Placement {
+                        width: 2,
+                        height: 1,
+                        key: MAX,
+                        frame: Some(frame),
+                    }),
+                },
+                LayerPicture {
+                    layer_id: "blank".into(),
+                    picture: None,
+                },
+            ],
+            ..s.clone()
+        },
+    );
+    rows.add(
+        "stage.unframed",
+        Stage {
+            pictures: vec![LayerPicture {
+                layer_id: "tile".into(),
+                picture: Some(Placement {
+                    width: 2,
+                    height: 1,
+                    key: U(1),
+                    frame: None,
+                }),
+            }],
+            ..s.clone()
+        },
+    );
     let blank = Stage {
         paths: Default::default(),
         project: Default::default(),
@@ -673,6 +747,9 @@ fn diagnoses(rows: &mut Records, p: &Planned) {
         Refusal::Transport,
         Refusal::Descriptor,
         Refusal::Adapter,
+        Refusal::MissingPictures(vec!["title".into(), "cue".into()]),
+        Refusal::MissingKeys(vec![U(1), MAX]),
+        Refusal::PictureExtent(MAX),
         Refusal::Other("unsupported".into()),
     ] {
         refused(r.variant(), r);

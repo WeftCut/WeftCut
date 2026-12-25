@@ -31,7 +31,8 @@ fn scene(two: bool) -> Stage {
         second["layers"][0]["id"] = "second".into();
         tracks.push(second);
     }
-    let scene = weftcut_project::describe(&project, |key| Ok(key.into())).unwrap();
+    let scene =
+        weftcut_project::describe(&project, &Default::default(), |key| Ok(key.into())).unwrap();
     Stage {
         snapshot: Snapshot::new(&scene).unwrap(),
         policy: Policy::new(Timing::new(0, 1_000_000).unwrap(), 0, true, false, 10_000).unwrap(),
@@ -1433,7 +1434,7 @@ fn preparation_stage() -> Stage {
     second["t_start_us"] = 500_000.into();
     second["t_end_us"] = 1_000_000.into();
     layers.push(second);
-    let scene = weftcut_project::describe(&project, |k| Ok(k.into())).unwrap();
+    let scene = weftcut_project::describe(&project, &Default::default(), |k| Ok(k.into())).unwrap();
     let mut candidate = stage();
     candidate.snapshot = Snapshot::new(&scene).unwrap();
     candidate.policy = Policy::new(candidate.policy.timing, 500_000, false, true, 10_000).unwrap();
@@ -1742,7 +1743,13 @@ fn standalone_cancellation_is_private_to_the_token_and_its_clones() {
 
 #[test]
 fn render_divisor_quotes_picture_storage_and_keeps_the_source_slot() {
-    let description = weftcut_project::describe(&project_fixture(), |key| Ok(key.into())).unwrap();
+    let description =
+        weftcut_project::describe(
+            &project_fixture(),
+            &Default::default(),
+            |key| Ok(key.into()),
+        )
+        .unwrap();
     let quote = |divisor: u16, output| {
         let mut s = Stage {
             snapshot: Snapshot::scaled(&description, divisor.try_into().unwrap()).unwrap(),

@@ -19,7 +19,7 @@ export interface Consumer {
 }
 
 function agreement(launch: Launch, ack: Body<'HelloAck'>) {
-  // Launch::offer and main use identical 4.0 ceilings, so negotiate's minima
+  // Launch::offer and main use identical 5.0 ceilings, so negotiate's minima
   // are the launch values. Hello offers only the launched delivery.
   if (ack.mode !== launch.mode) return new WireError('mode', 'mode')
   if (ack.features.length) return new WireError('feature', 'features')
@@ -35,6 +35,7 @@ export class Link {
   private readonly launch: Launch
   private readonly queue = new Map<bigint, Buffer>()
   private bytes = 0n
+  private supply = 0n
   private nextWrite = 0n
   private live = false
   private sent = 0n
@@ -109,22 +110,23 @@ export class Link {
 
   /** Return the accepted serial, or undefined after termination.
    * A refusal throws WireError before committing the queue position. */
-  send(intent: Intent): bigint | undefined {
+  send(intent: Intent, payload?: Uint8Array): bigint | undefined {
     if (this.stopped) return undefined
     if (!this.live) throw new WireError('handshake', 'kind')
     if (this.shutdown && (intent.kind === 'Stage' || intent.kind === 'Shutdown')) throw new WireError('graph', 'kind')
     if (intent.kind === 'Stage' && intent.body.delivery !== this.launch.delivery) throw new WireError('delivery', 'delivery')
-    const serial = this.enqueue(intent)
+    const serial = this.enqueue(intent, payload)
     if (intent.kind === 'Shutdown') this.shutdown = { ...intent.body }
     this.queued?.()
     return serial
   }
 
-  private enqueue(intent: Intent | { kind: 'ProtocolError', body: Body<'ProtocolError'> }) {
+  private enqueue(intent: Intent | { kind: 'ProtocolError', body: Body<'ProtocolError'> }, payload?: Uint8Array) {
     const serial = this.sent + 1n
     if (serial >= 1n << 64n) throw new WireError('serial', 'serial')
     const header = { ...intent, worker: this.launch.worker, serial, seen: this.delivered }
-    this.append(serial, encode('main', header, this.launch.limits))
+    this.append(serial, encode('main', header, this.launch.limits, payload))
+    if (intent.kind === 'Supply') this.supply = serial
     this.sent = serial
     return serial
   }
@@ -158,6 +160,8 @@ export class Link {
     this.bytes += BigInt(bytes.length)
   }
 
+  // The supervisor reserves one whole upload separately from the control FIFO.
+  get queuedSupplyBytes() { return this.supply ? BigInt(this.queue.get(this.supply)?.length ?? 0) : 0n }
   get queuedRecords() { return this.queue.size }
   get queuedBytes() { return this.bytes }
 

@@ -10,16 +10,66 @@ use crate::description::{
     Transform as DescribedTransform, TransitionKind,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     sync::Arc,
 };
 use weftcut_eval::{Interpolate, MAX_RESIDENT_KEYFRAMES};
 use weftcut_playback::Grid;
 
+/// Maximum side of a supplied texture.
+pub const MAX_PICTURE_SIDE: u32 = 8192;
+/// Per-picture packed storage ceiling, independent of the host's aggregate budget.
+pub const MAX_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Rejection before any GPU allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureError {
+    /// The lookup has no pixels for this key. Reported as PlanError::MissingPictures.
+    Missing,
+    /// Width or height is zero.
+    Empty,
+    /// A side exceeds the texture limit.
+    Extent,
+    /// Packed size exceeds the per-picture limit.
+    Bytes,
+    /// Payload differs from the declared packed size.
+    Length,
+    /// One key was given different dimensions.
+    Conflict,
+    /// Invalid anchor rectangle.
+    Frame,
+}
+
+/// Check packed input at the process boundary and at snapshot creation.
+pub fn validate_picture(extent: Size, length: usize) -> std::result::Result<(), PictureError> {
+    if length as u64 != packed_size(extent)? {
+        return Err(PictureError::Length);
+    }
+    Ok(())
+}
+
+fn packed_size((w, h): Size) -> std::result::Result<u64, PictureError> {
+    if w.min(h) == 0 {
+        return Err(PictureError::Empty);
+    }
+    if w.max(h) > MAX_PICTURE_SIDE {
+        return Err(PictureError::Extent);
+    }
+    let expected = u64::from(w) * u64::from(h) * RGBA8_BYTES;
+    if expected > MAX_PICTURE_BYTES {
+        return Err(PictureError::Bytes);
+    }
+    Ok(expected)
+}
+
 /// A typed scene cannot be compiled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
+    /// A supplied picture cannot be staged.
+    Picture(u64, PictureError),
+    /// Drawn keys the lookup had no pixels for, ascending.
+    MissingPictures(Vec<u64>),
     /// The root timeline has no picture layers to present.
     EmptyRoot,
     /// A still layer references a video source.
@@ -36,6 +86,8 @@ pub enum PlanError {
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Picture(key, reason) => write!(f, "picture {key}: {reason:?}"),
+            Self::MissingPictures(keys) => write!(f, "missing pictures {keys:?}"),
             Self::EmptyRoot => f.write_str("no visible layers"),
             Self::Expansion => write!(
                 f,
@@ -369,6 +421,35 @@ impl SceneDescription {
                             return Err(format!("empty still dimensions for {media}").into());
                         }
                     }
+                    LayerInput::Picture {
+                        picture,
+                        transform,
+                        motion,
+                    } => {
+                        check(validate_transform(transform, picture.extent, span))?;
+                        if let Some(f) = picture.frame {
+                            for i in 0..2 {
+                                if !(f.size[i] > 0.
+                                    && f.origin[i].abs()
+                                        + f.size[i] * magnitude(&transform.anchor[i], span)
+                                        <= f64::from(f32::MAX))
+                                {
+                                    return Err(PlanError::Picture(
+                                        picture.key,
+                                        PictureError::Frame,
+                                    ));
+                                }
+                            }
+                        }
+                        for edge in [motion.entrance, motion.exit].into_iter().flatten() {
+                            if !edge.span_us.is_finite() {
+                                return Err(PlanError::Representation(format!(
+                                    "non-finite fade span on {name}"
+                                )));
+                            }
+                            check(drawable(edge.offset.abs()))?;
+                        }
+                    }
                     LayerInput::SolidColor { size, color } => {
                         check(validate_animated(color, |_| true))?;
                         if size.0.min(size.1) == 0 {
@@ -427,6 +508,7 @@ struct Builder<'a> {
     description: &'a SceneDescription,
     clips: Vec<Clip>,
     resources: Vec<Resource>,
+    pictures: BTreeMap<u64, usize>,
     images: HashMap<(&'a std::path::Path, Size), usize>,
     white: Option<usize>,
     placements: Vec<Arc<str>>,
@@ -542,6 +624,25 @@ impl<'a> Builder<'a> {
                         };
                         (Input::Image(index), Some((transform, extent)))
                     }
+                    LayerInput::Picture {
+                        picture, transform, ..
+                    } => {
+                        let key = picture.key;
+                        let extent = picture.extent;
+                        let index = if let Some(&index) = self.pictures.get(&key) {
+                            if self.resources[index].size() != extent {
+                                return Err(PlanError::Picture(key, PictureError::Conflict));
+                            }
+                            index
+                        } else {
+                            packed_size(extent).map_err(|why| PlanError::Picture(key, why))?;
+                            let index =
+                                self.allocate(Resource::Picture(extent, key, Arc::default()));
+                            self.pictures.insert(key, index);
+                            index
+                        };
+                        (Input::Image(index), Some((transform, extent)))
+                    }
                     LayerInput::SolidColor { size, color } => {
                         let white = match self.white {
                             Some(i) => i,
@@ -580,7 +681,15 @@ impl<'a> Builder<'a> {
                     self.assets
                         .transforms
                         .entry(key)
-                        .or_insert_with(|| Arc::new(Transform::compile(t.clone(), extent)))
+                        .or_insert_with(|| {
+                            let (frame, motion) = match &layer.input {
+                                LayerInput::Picture {
+                                    picture, motion, ..
+                                } => (picture.frame, *motion),
+                                _ => (None, Default::default()),
+                            };
+                            Arc::new(Transform::compile(t.clone(), extent, frame, motion))
+                        })
                         .clone()
                 });
                 indices.insert(id, scene.layers.len());
@@ -705,6 +814,28 @@ impl Snapshot {
     /// Render at the reciprocal of the divisor. Round outwards to retain
     /// the last partial pixel and keep even a one-pixel axis nonempty.
     pub fn scaled(description: &SceneDescription, divisor: std::num::NonZeroU16) -> Result<Self> {
+        Self::with_pictures(description, divisor, &BTreeMap::new())
+    }
+
+    /// Capture only referenced buffers. Later changes to the host's map
+    /// cannot affect a snapshot or a renderer built from it.
+    pub fn with_pictures(
+        description: &SceneDescription,
+        divisor: std::num::NonZeroU16,
+        pixels: &BTreeMap<u64, Arc<Vec<u8>>>,
+    ) -> Result<Self> {
+        Self::resolve_pictures(description, divisor, |key, _| {
+            pixels.get(&key).cloned().ok_or(PictureError::Missing)
+        })
+    }
+
+    /// Resolve each drawn key once after clipping and planning. A resolver
+    /// can report missing inputs together without fetching unused bindings.
+    pub fn resolve_pictures(
+        description: &SceneDescription,
+        divisor: std::num::NonZeroU16,
+        mut lookup: impl FnMut(u64, Size) -> std::result::Result<Arc<Vec<u8>>, PictureError>,
+    ) -> Result<Self> {
         let d = u32::from(divisor.get());
         let picture = |(w, h): Size| (w.div_ceil(d), h.div_ceil(d));
         let grid = description.validate()?;
@@ -712,6 +843,7 @@ impl Snapshot {
             description,
             clips: vec![],
             resources: vec![],
+            pictures: Default::default(),
             images: Default::default(),
             white: None,
             assets: Default::default(),
@@ -722,6 +854,7 @@ impl Snapshot {
         let Builder {
             mut clips,
             mut resources,
+            pictures,
             ..
         } = builder;
         let size = picture(scene.size);
@@ -737,7 +870,9 @@ impl Snapshot {
             .try_fold(0u64, |total, resource| {
                 let resource_bytes = match resource {
                     // The upload lives beside the still while it is converted.
-                    Resource::Image(..) => WORKING_BYTES + crate::STILL_BYTES,
+                    Resource::Image(..) | Resource::Picture(..) => {
+                        WORKING_BYTES + crate::STILL_BYTES
+                    }
                     Resource::Target(..) | Resource::White => WORKING_BYTES,
                 };
                 total.checked_add(area(resource.size())?.checked_mul(resource_bytes)?)
@@ -748,6 +883,24 @@ impl Snapshot {
             .checked_mul(WORKING_BYTES + RGBA8_BYTES)
             .and_then(|canvas| canvas.checked_add(scene_bytes))
             .ok_or("texture budget overflow")?;
+        let mut missing = vec![];
+        for (key, index) in pictures {
+            let Resource::Picture(size, _, data) = &mut resources[index] else {
+                unreachable!()
+            };
+            match lookup(key, *size) {
+                Ok(bytes) => {
+                    validate_picture(*size, bytes.len())
+                        .map_err(|why| PlanError::Picture(key, why))?;
+                    *data = bytes;
+                }
+                Err(PictureError::Missing) => missing.push(key),
+                Err(why) => return Err(PlanError::Picture(key, why)),
+            }
+        }
+        if !missing.is_empty() {
+            return Err(PlanError::MissingPictures(missing));
+        }
         Ok(Self {
             grid,
             size,

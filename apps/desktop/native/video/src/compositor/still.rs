@@ -24,10 +24,16 @@ pub enum StillEvent {
     Reused,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum Identity {
+    File(FileIdentity),
+    Picture(u64, (u32, u32)),
+}
+
 // Read before decoding so a replacement racing an open cannot stamp old
 // pixels with the new file's identity.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct Identity {
+pub(super) struct FileIdentity {
     path: PathBuf,
     size: (u32, u32),
     length: u64,
@@ -40,7 +46,7 @@ pub(super) struct Identity {
 
 type FileResult<T> = std::result::Result<T, StillError>;
 
-impl Identity {
+impl FileIdentity {
     fn read(path: &Path, size: (u32, u32)) -> FileResult<Self> {
         let metadata = std::fs::metadata(path)?;
         #[cfg(unix)]
@@ -241,7 +247,7 @@ fn jpeg(file: &mut (impl Read + Seek)) -> FileResult<()> {
 pub(super) struct Prepared {
     pub images: Stills,
     pub sources: Vec<Option<Identity>>,
-    pub decoded: HashMap<Identity, image::DynamicImage>,
+    pub decoded: HashMap<FileIdentity, image::DynamicImage>,
 }
 
 impl Stills {
@@ -267,19 +273,26 @@ impl Stills {
             }
             let (w, h) = resource.size();
             check_size(device, w, h)?;
-            let Resource::Image(size, path) = resource else {
-                sources.push(None);
-                continue;
+            let id = match resource {
+                Resource::Image(size, path) => {
+                    Identity::File(FileIdentity::read(path, *size).map_err(|reason| {
+                        StillFailure {
+                            path: path.clone(),
+                            reason,
+                        }
+                    })?)
+                }
+                Resource::Picture(size, key, _) => Identity::Picture(*key, *size),
+                Resource::Target(_) | Resource::White => {
+                    sources.push(None);
+                    continue;
+                }
             };
-            let id = Identity::read(path, *size).map_err(|reason| StillFailure {
-                path: path.clone(),
-                reason,
-            })?;
             if let Some(texture) = self.images.remove(&id) {
                 images.images.insert(id.clone(), texture);
                 progress(StillEvent::Reused);
-            } else {
-                pending.push(id.clone());
+            } else if let Identity::File(file) = &id {
+                pending.push(file.clone());
             }
             sources.push(Some(id));
         }

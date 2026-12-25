@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { delimiter, isAbsolute, resolve } from 'node:path'
 import { expect, test, vi, type TestContext } from 'vitest'
 import { decode, encode, Reader, type Json, type WorkerHeader } from '../wire'
+import { openSurfaces } from '../desktop/iosurface'
+import { setup } from '../governor/testing/budgets'
 import { startWorker, type Archive, type Event, type Host, type Worker } from '.'
 import { Bank, ceilings, Clock, deadlines, launch, rig, sample, spec } from './testing/scripted'
 
@@ -89,7 +91,7 @@ function replay(config: typeof launch, frames: Frame[]) {
 }
 
 async function runReal(context: TestContext, config: typeof launch, outputs: number,
-  react: (app: Worker, e: Event) => void, reader?: Reader<'worker'>) {
+  react: (app: Worker, e: Event) => void, reader?: Reader<'worker'>, governor?: Host['governor'], pullPicture?: Host['pullPicture']) {
   if (!isAbsolute(binary)) throw Error('WEFTCUT_VIDEO_HOST_BIN must be absolute')
   if (!existsSync(binary)) {
     const reason = 'weftcut-video-host missing at the default or WEFTCUT_VIDEO_HOST_BIN path'
@@ -99,13 +101,17 @@ async function runReal(context: TestContext, config: typeof launch, outputs: num
   const bank = new Bank()
   const events: Event[] = []
   const releases: bigint[] = []
+  const stages: bigint[] = []
+  const uploads: bigint[] = []
+  const retained: bigint[][] = []
   let child: ChildProcessWithoutNullStreams | undefined
   const kill = () => { child?.kill('SIGKILL') }
   context.onTestFinished(kill)
   let finish!: (value: Archive) => void
   const finished = new Promise<Archive>(resolve => { finish = resolve })
   const host: Host = {
-    binary, launch: config, env: {
+    binary, launch: config, pullPicture,
+    rendezvous: config.delivery === 'shared-iosurface' ? openSurfaces(binary) : undefined, env: {
       ...process.env, LD_LIBRARY_PATH: [resolve('resources/ffmpeg-lgpl/linux/lib'), process.env.LD_LIBRARY_PATH]
         .filter(Boolean).join(delimiter),
     },
@@ -115,13 +121,16 @@ async function runReal(context: TestContext, config: typeof launch, outputs: num
       const write = child.stdin.write.bind(child.stdin)
       vi.spyOn(child.stdin, 'write').mockImplementation((bytes: Buffer) => {
         const { header } = decode('main', bytes, ceilings)
+        if (header.kind === 'Stage') stages.push(header.body.revision)
+        if (header.kind === 'Supply') uploads.push(header.body.key)
+        if (header.kind === 'Retain') retained.push(header.body.keys)
         if (header.kind === 'Release') releases.push(header.body.ticket)
         return write(bytes)
       })
       return child
     },
     deadlines, after: new Clock().after, queue: { records: 32, bytes: 16777216n }, tailBytes: 4096n, stderr() {},
-    governor: { plan: p => bank.plan(p, config, outputs), capacity: q => bank.capacity(q) },
+    governor: governor ?? { plan: p => bank.plan(p, config, outputs), capacity: q => bank.capacity(q) },
     event(e) {
       events.push(e)
       if (e.kind === 'Settled') finish(e.archive)
@@ -138,7 +147,7 @@ async function runReal(context: TestContext, config: typeof launch, outputs: num
     expect(report.diagnosis).toBeUndefined()
     expect(report.retained).toEqual([])
     bank.check()
-    return { events, report, bank, releases }
+    return { events, report, bank, releases, uploads, retained, stages }
   } finally { kill() }
 }
 
@@ -271,4 +280,146 @@ test.for([19, 521, 1271, 1853])('interleaved viewer actions with seed %i', { tim
   expect(releases).toEqual(liveReturns)
   expect(report.attempts.map(a => a.revision)).toEqual(staged)
   expect(report.attempts.every(a => a.complete)).toBe(true)
+})
+
+test('real viewer places a supplied title and retains by sent intent through denial, replacement and relaunch',
+  { timeout: 120000 }, async context => {
+    const fixed = (value: number) => ({ mode: 'Static', value })
+    const params = {
+      kind: 'Text', content: 'Title', color: { mode: 'Static', value: { r: 255, g: 255, b: 255, a: 255 } },
+      opacity: fixed(1), transform: {
+        position: { mode: 'XY', x: fixed(5), y: fixed(4) }, anchor_x: fixed(0.5), anchor_y: fixed(0.25),
+        scale_x: fixed(1), scale_y: fixed(1), rotation_deg: fixed(0),
+      },
+    }
+    const title = { enabled: true, id: 'title', t_start_us: 0, t_end_us: 1_000_000, params }
+    const project = { schema_version: 8, root_id: 'root', compositions: { root: {
+      width: 8, height: 6, fps: { num: 30, den: 1 }, duration_us: 1_000_000, color_space: 'Bt709',
+      tracks: [{ enabled: true, layers: [title, { ...title, id: 'empty' }] }], transitions: [],
+    } } }
+    const red = Uint8Array.of(255, 0, 0, 255, 0, 255, 0, 255)
+    const blue = Uint8Array.of(0, 0, 255, 255, 255, 255, 0, 255)
+    const stage = (app: Worker, revision: bigint) => {
+      const key = revision === 1n || revision === 5n ? 11n : 12n
+      app.stage({ ...spec, project, revision, pictures: {
+        title: { key, width: 2, height: 1, frame: { x: -1.5, y: -1, width: 7, height: 8 } },
+        empty: null,
+      } })
+    }
+    const { governor, snapshot } = setup({ outputs: {
+      kind: 'bytes',
+      acquire: p => ({ kind: 'bytes', views: [new Uint8Array(Number(p.outputBytes))], lease: { release() {} } }),
+    } })
+    const before = snapshot()
+    for (const worker of [launch.worker, launch.worker + 1n]) {
+      const config = { ...launch, worker, storeBytes: BigInt(red.length) }
+      const delivered: Uint8Array[] = []
+      const charges: number[] = []
+      const { report, events, uploads, retained } = await runReal(context, config, 1, (app, e) => {
+        switch (e.kind) {
+          case 'HelloAck': return stage(app, 1n)
+          case 'Ready':
+            charges.push(snapshot().buffers.preview_bytes)
+            return app.observe(sample)
+          case 'Picture': {
+            delivered.push(e.bytes!.slice())
+            e.release()
+            const revision = e.body.scope.revision
+            return revision === 5n ? app.shutdown('done') : stage(app, revision + 1n)
+          }
+          case 'Ended':
+            if (e.body.scope.revision === 2n) return stage(app, 3n)
+            break
+          case 'Refused': if (e.body.scope.revision !== 2n || !e.body.scope.session) app.shutdown('refused'); break
+          case 'Unsent': case 'Invalid': app.shutdown('failed'); break
+        }
+      }, undefined, {
+        plan: (p, existing) => p.scope.revision === 2n ? { reason: 'bytes', detail: 'busy' } : governor.plan(p, existing),
+        capacity: q => governor.capacity(q),
+      }, async ({ key }) => key === 11n ? red : blue)
+      expect(report.bye?.reason).toBe('done')
+      expect(uploads).toEqual([11n, 12n, 11n])
+      expect(retained).toEqual([[11n], [11n], [12n], [12n], [12n], [12n], [11n], [11n]])
+      expect(report.attempts.map(a => a.finalCounters?.decoder.stillsReused)).toEqual([0n, 0n, 0n, 1n, 0n])
+      expect(report.attempts[1].planDenial?.reason).toBe('bytes')
+      const plans = events.filter(e => e.kind === 'Planned').map(e => e.body)
+      expect(plans[0].sceneBytes).toBeGreaterThan(0n)
+      expect(charges).toEqual(plans.filter(p => p.scope.revision !== 2n).map(p =>
+        Number(p.sceneBytes + p.targetBytes + p.outputBytes)))
+      expect(snapshot()).toEqual(before)
+      expect(delivered).toEqual([red, blue, blue, red].map(pixels => {
+        const expected = new Uint8Array(8 * 6 * 4)
+        expected.set(pixels, (3 * 8 + 3) * 4)
+        return expected
+      }))
+    }
+  })
+
+function titles(revision: bigint) {
+  const fixture = structuredClone(project)
+  const root = (fixture.compositions as Record<string, { tracks: { layers: { params: Record<string, Json> }[] }[] }>).timeline
+  const base = root.tracks[0].layers[0]
+  const layers = ['last', 'first', 'middle'].map((id, index) => ({
+    ...base, id, enabled: revision !== 2n,
+    effects: revision === 1n && !index ? [{}] : [],
+    params: { kind: 'Text', content: id, transform: base.params.transform, opacity: base.params.opacity,
+      color: { mode: 'Static', value: { r: 255, g: 255, b: 255, a: 255 } } },
+  }))
+  root.tracks[0].layers = [
+    { ...base, params: { kind: 'Color', width: 320, height: 240, color: layers[0].params.color } }, ...layers,
+  ]
+  const input = (key: bigint) => ({ key, width: 2, height: 1 })
+  return { ...spec, project: fixture, revision, pictures: { last: input(91n), first: input(2n), middle: input(12n) } }
+}
+
+test('the real worker refuses effects, skips hidden titles and requests three visible keys only once', { timeout: 120000 }, async context => {
+  const pulled: bigint[] = []
+  const counts: number[] = []
+  const sent = vi.fn()
+  const visible = titles(3n)
+  const { report, events, uploads, stages } = await runReal(context, { ...launch, storeBytes: 24n }, 1, (app, e) => {
+    if (e.kind === 'HelloAck') app.stage(titles(1n), sent)
+    if (e.kind === 'Refused') {
+      counts.push(pulled.length)
+      if (e.body.scope.revision === 1n) app.stage(titles(2n), sent)
+      else app.shutdown('unexpected refusal')
+    }
+    if (e.kind === 'Ready') {
+      counts.push(pulled.length)
+      if (counts.length === 4) app.shutdown('done')
+      else app.stage(visible, sent)
+    }
+    if (e.kind === 'Unsent' || e.kind === 'Invalid') app.shutdown('unexpected rejection')
+  }, undefined, undefined, async input => {
+    pulled.push(input.key)
+    return new Uint8Array(8)
+  })
+  expect(report.bye?.reason).toBe('done')
+  expect(events.filter(e => e.kind === 'Refused')).toMatchObject([
+    { body: { reason: { refused: { other: expect.stringContaining('effects') } } } },
+  ])
+  expect(counts).toEqual([0, 0, 3, 3])
+  expect(pulled).toEqual([2n, 12n, 91n])
+  expect(uploads).toEqual(pulled)
+  expect(stages).toEqual([1n, 2n, 3n, 3n, 3n])
+  expect(sent).toHaveBeenCalledTimes(4)
+  expect(report.attempts.map(a => a.revision)).toEqual([1n, 2n, 3n, 3n])
+})
+
+test('the real worker quotes supplied titles with no Picture payload allowance', { timeout: 120000 }, async context => {
+  const delivery: Host['launch']['delivery'] = process.platform === 'win32' ? 'shared-d3d11' : process.platform === 'darwin' ? 'shared-iosurface' : 'bytes'
+  const config: Host['launch'] = { ...launch, mode: delivery === 'bytes' ? 'inspection' as const : 'viewer' as const,
+    delivery, storeBytes: 24n, maxPayloadBytes: 0n, pictureBytes: 0n }
+  const { report, events, uploads, stages } = await runReal(context, config, 1, (app, e) => {
+    if (e.kind === 'HelloAck') app.stage({ ...titles(3n), requireHardware: config.mode === 'viewer' })
+    if (e.kind === 'Ended') app.shutdown('quoted')
+    if (e.kind === 'Unsent' || e.kind === 'Invalid' || (e.kind === 'Refused' && !e.body.scope.session)) app.shutdown('unexpected')
+  }, undefined, {
+    plan: () => ({ reason: 'bytes', detail: 'quote only' }),
+    capacity: () => [],
+  }, () => new Uint8Array(8))
+  expect(report.bye?.reason).toBe('quoted')
+  expect(events.filter(e => e.kind === 'Planned')).toMatchObject([{ body: { delivery } }])
+  expect(uploads).toEqual([2n, 12n, 91n])
+  expect(stages).toEqual([3n, 3n])
 })

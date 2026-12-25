@@ -102,6 +102,7 @@ export class Reader<E extends Endpoint> {
   }
 
   private storage(header: Header, size: bigint) {
+    if (header.kind === 'Supply') return Buffer.alloc(Number(size))
     if (header.kind !== 'Picture') return new WireError('payload', 'payloadBytes')
     const target = this.receiver.picture?.(header, size) ?? null
     if (target instanceof WireError) return target

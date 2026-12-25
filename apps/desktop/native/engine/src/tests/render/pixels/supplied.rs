@@ -1,0 +1,162 @@
+use super::*;
+use std::{collections::BTreeMap, num::NonZeroU16};
+use weftcut_video::{STILL_BYTES, WORKING_BYTES};
+
+fn raster(key: u64, x: f64) -> Layer {
+    let mut t = transform();
+    t.position = Position::Axes {
+        x: Animated::Constant(x),
+        y: Animated::Constant(0.),
+    };
+    Layer {
+        id: format!("tile-{x}"),
+        interval: 0..10 * PERIOD,
+        input: LayerInput::Picture {
+            picture: PictureSource {
+                key,
+                extent: (2, 2),
+                frame: None,
+            },
+            transform: t,
+            motion: Default::default(),
+        },
+    }
+}
+
+fn supplied(layers: Vec<Layer>, pixels: &BTreeMap<u64, Arc<Vec<u8>>>, divisor: u16) -> Stage {
+    let mut scene = description(nv12(), &[]);
+    scene.compositions.get_mut("root").unwrap().tracks = vec![Track { layers }];
+    Stage {
+        snapshot: Snapshot::with_pictures(&scene, NonZeroU16::new(divisor).unwrap(), pixels)
+            .unwrap(),
+        ..super::layers(&[80])
+    }
+}
+
+#[test]
+fn supplied_matches_png_under_filtering_and_at_texel_centres() {
+    let files = Stills::new();
+    let run = Run::new();
+    for (key, alpha) in [(1, 255), (2, 128)] {
+        let raw = vec![
+            255,
+            0,
+            30,
+            alpha,
+            0,
+            255,
+            10,
+            alpha,
+            100,
+            50,
+            255,
+            alpha,
+            5,
+            90,
+            7,
+            if alpha == 255 { 255 } else { 0 },
+        ];
+        let mut s = description(nv12(), &[]);
+        files.add(
+            &mut s,
+            "tile",
+            RgbaImage::from_raw(2, 2, raw.clone()).unwrap(),
+        );
+        let mut p = raster(key, 1.);
+        let LayerInput::Picture { transform: t, .. } = &mut p.input else {
+            panic!()
+        };
+        t.position = Position::Axes {
+            x: Animated::Constant(1.25),
+            y: Animated::Constant(0.5),
+        };
+        t.rotation_degrees = Animated::Constant(19.);
+        t.scale = [Animated::Constant(1.25), Animated::Constant(0.75)];
+        t.opacity = Animated::Constant(0.7);
+        let mut file = still("tile", 0., 1.);
+        file.input = LayerInput::StillImage {
+            media: "tile".into(),
+            transform: t.clone(),
+        };
+        s.compositions
+            .get_mut("root")
+            .unwrap()
+            .tracks
+            .push(track(file));
+        let _file = run.start(candidate(s, OutputFormat::Rgba8));
+        let reference = run.picture().bytes;
+        assert!(reference.iter().any(|&v| v != 0));
+        let mut pixels = [(key, Arc::new(raw.clone()))].into();
+        let _fractional = run.start(supplied(vec![p], &pixels, 1));
+        assert_eq!(run.picture().bytes, reference);
+        let exact = supplied(vec![raster(key, 1.)], &pixels, 1);
+        pixels.clear();
+        let _exact = run.start(exact);
+        let mut expected = vec![0; 64];
+        for (i, rgba) in raw.as_chunks::<4>().0.iter().enumerate() {
+            let at = ((i / 2) * 4 + i % 2 + 1) * 4;
+            for channel in 0..3 {
+                expected[at + channel] =
+                    ((u16::from(rgba[channel]) * u16::from(rgba[3]) + 127) / 255) as u8;
+            }
+            expected[at + 3] = rgba[3];
+        }
+        assert_eq!(run.picture().bytes, expected);
+    }
+    run.stop();
+}
+
+#[test]
+fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let mut pixels: BTreeMap<_, _> =
+        [(1, Arc::new(red.repeat(4))), (2, Arc::new(blue.repeat(4)))].into();
+    let quote = |mut stage: Stage| {
+        plan::quote(
+            &mut stage,
+            None,
+            &Factory(false),
+            PlanId::new(1).unwrap(),
+            0,
+        )
+        .unwrap()
+        .scene_bytes
+    };
+    let one = 4 * (STILL_BYTES + WORKING_BYTES);
+    let pair = || vec![raster(1, 0.), raster(1, 2.)];
+    assert_eq!(quote(supplied(pair(), &pixels, 2)), one);
+    assert_eq!(
+        quote(supplied(vec![raster(1, 0.), raster(2, 2.)], &pixels, 1)),
+        2 * one
+    );
+    let first = supplied(pair(), &pixels, 1);
+    assert_eq!(first.snapshot.resources().len(), 1);
+    let run = Run::new();
+    let _h = run.start(first);
+    Arc::make_mut(pixels.get_mut(&1).unwrap()).fill(0);
+    let first = run.picture();
+    assert_eq!(&first.bytes[..16], red.repeat(4));
+    // Poison the replacement upload to distinguish texture reuse from a second conversion.
+    let _h = run.start(supplied(pair(), &pixels, 1));
+    assert_eq!(run.end().counters.decoder.stills_reused, 0);
+    assert_eq!(run.picture().bytes, first.bytes);
+    let other = supplied(vec![raster(2, 2.)], &pixels, 1);
+    assert_eq!(other.snapshot.demand().scene_bytes, one);
+    let _h = run.start(other);
+    assert_eq!(run.end().counters.decoder.stills_reused, 1);
+    assert_eq!(&run.picture().bytes[8..16], blue.repeat(2));
+    let _h = run.start(supplied(pair(), &pixels, 1));
+    assert_eq!(run.end().counters.decoder.stills_reused, 0);
+    assert_eq!(run.picture().bytes, [0; 64]);
+    // The same key at another extent is another texture, never the old one resampled.
+    let mut small = raster(1, 0.);
+    let LayerInput::Picture { picture, .. } = &mut small.input else {
+        panic!()
+    };
+    picture.extent = (1, 1);
+    pixels.insert(1, Arc::new(vec![0, 255, 0, 255]));
+    let _h = run.start(supplied(vec![small], &pixels, 1));
+    assert_eq!(&run.picture().bytes[..8], [0, 255, 0, 255, 0, 0, 0, 0]);
+    run.stop();
+}

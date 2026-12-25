@@ -7,7 +7,7 @@ fn project() -> Value {
 }
 
 fn plan(project: &Value) -> Result<Snapshot, String> {
-    let description = weftcut_project::describe(project, |key| Ok(key.into()))
+    let description = weftcut_project::describe(project, &Default::default(), |key| Ok(key.into()))
         .map_err(|error| error.to_string())?;
     Snapshot::new(&description).map_err(|e| e.to_string())
 }
@@ -67,7 +67,10 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
         *p.pointer_mut(path).unwrap() = value;
         assert!(plan(&p).is_err(), "{path}");
     }
-    assert!(weftcut_project::describe(&project(), |_| Err("offline".into())).is_err());
+    assert!(
+        weftcut_project::describe(&project(), &Default::default(), |_| Err("offline".into()))
+            .is_err()
+    );
 }
 
 /// As ffprobe reports them.

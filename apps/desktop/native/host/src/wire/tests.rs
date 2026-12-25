@@ -24,6 +24,7 @@ pub(crate) fn offer() -> Hello {
 
 pub(crate) fn stage() -> Stage {
     Stage {
+        pictures: vec![],
         render_divisor: std::num::NonZeroU16::MIN,
         command: U(2),
         view: S.view,
@@ -652,4 +653,98 @@ fn render_divisor_is_a_required_positive_u16() {
     }
     json["renderDivisor"] = u16::MAX.into();
     assert!(Message::decode(Kind::Stage, json).is_ok());
+}
+
+#[test]
+fn supplied_rows_are_independent_of_viewer_admission_and_oversize_is_drained() {
+    let mut r = record(
+        Supply {
+            key: U(42),
+            width: 2,
+            height: 1,
+        },
+        1,
+    );
+    r.payload = vec![1, 2, 3, 4, 5, 6, 7, 8];
+    let next = record(Retain { keys: vec![U(42)] }, 2);
+    let raw = bytes(&r);
+    let limits = Limits {
+        max_payload_bytes: U(0),
+        ..LIMITS
+    };
+    let mut encoded = vec![];
+    r.write(&mut encoded, limits, Some(0)).unwrap();
+    assert_eq!(encoded, raw);
+    for (length, store, why) in [
+        (8, 8, None),
+        (8, 7, Some(SupplyError::Full)),
+        (
+            weftcut_video::MAX_PICTURE_BYTES + 1,
+            7,
+            Some(SupplyError::Bytes),
+        ),
+        (
+            weftcut_video::MAX_PICTURE_BYTES + 1,
+            u64::MAX,
+            Some(SupplyError::Bytes),
+        ),
+    ] {
+        use std::io::Read;
+        let mut header = raw[..raw.len() - 8].to_vec();
+        header[16..24].copy_from_slice(&length.to_le_bytes());
+        let rest = bytes(&next);
+        let mut input = header
+            .as_slice()
+            .chain(std::io::repeat(12).take(length))
+            .chain(rest.as_slice());
+        let (got, reply) = Record::read_bounded(&mut input, &mut vec![], limits, Some(0), store)
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.message, r.message);
+        assert_eq!(
+            reply,
+            why.map(|error| Supplied {
+                key: U(42),
+                error: Some(error)
+            })
+        );
+        if reply.is_some() {
+            assert!(got.payload.is_empty());
+        } else {
+            assert_eq!(got.payload, [12; 8]);
+        }
+        assert_eq!(
+            Record::read(&mut input, &mut vec![], limits, None).unwrap(),
+            Some(next.clone())
+        );
+    }
+    assert!(matches!(
+        Record::read_bounded(&mut &raw[..raw.len() - 1], &mut vec![], limits, None, 7),
+        Err(ReadError::Truncated)
+    ));
+    let prefix =
+        |length| Prefix::checked(Version::CURRENT, Kind::Supply, 1, length, limits, None).unwrap();
+    let max = weftcut_video::MAX_PICTURE_BYTES as usize;
+    assert_eq!(prefix(max).supply_error(u64::MAX), None);
+    r.payload = vec![0; max + 1];
+    assert!(matches!(
+        r.write(&mut std::io::sink(), limits, None),
+        Err(WriteError::Invalid(Violation::Limit))
+    ));
+    use std::io::Read;
+    let mut header = raw[..raw.len() - 8].to_vec();
+    header[16..24].copy_from_slice(&((max + 1) as u64).to_le_bytes());
+    assert!(matches!(
+        Record::read(
+            &mut header.as_slice().chain(std::io::repeat(0)),
+            &mut vec![],
+            limits,
+            None
+        ),
+        Err(ReadError::Protocol(Violation::Limit))
+    ));
+    assert_eq!(
+        prefix(max + 1).supply_error(u64::MAX),
+        Some(SupplyError::Bytes)
+    );
 }

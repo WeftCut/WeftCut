@@ -42,7 +42,7 @@ a scripted clock and recorded stdout.
   Each sent Stage runs to Ready, rejection or Ended. Each distinct Park
   runs to Parked. Repeated calls leave that deadline unchanged. Shutdown
   runs from send to Bye. Bye starts the exit deadline.
-- `queue.records` and `queue.bytes` bound the wire FIFO after each send.
+- `queue.records` and `queue.bytes` bound queued control records after each send.
   Bytes include framing. Budget Node's writable buffer separately. Send
   only the observations you want delivered. Every accepted one is FIFO.
 - `stderr(line, truncated)` receives UTF-8 lines without line endings,
@@ -53,11 +53,44 @@ a scripted clock and recorded stdout.
 - Use bigint for 64-bit identities, serials, times and byte counts. Slot and
   output indices, dimensions and counts are numbers. Pass plain JSON for
   the project. Treat specs, launch values, loan descriptors, event bodies
-  and questions as immutable. Keep callbacks synchronous and nonblocking.
+  and questions as immutable. Keep callbacks nonblocking. Only `pullPicture` can return a Promise.
   Events can issue intentions and return pictures immediately. Governors,
   lease releases and the scheduler must be nonthrowing and must not reenter
   the worker. Handle sink errors in the host, including returning any
   picture whose readers are finished.
+
+## Host pictures
+
+Choose `launch.storeBytes` for the sum of distinct packed inputs in a
+spec. The default is zero. The queue has room for one bounded Supply
+record separately from `host.queue`. Size the control queue for the Retain
+and Stage headers and any other outstanding controls. The output ceiling
+`launch.maxPayloadBytes` applies only to Picture.
+
+Pass bindings with each `stage(spec)`. The optional `spec.pictures` maps
+layer IDs to null for an empty layer or to `{ key, width, height, frame? }`.
+Keep each key (u64 bigint) stable for the same immutable pixels and extent.
+Implement `host.pullPicture({ key, width, height }, signal)` to return a
+`Uint8Array` of [packed rows](../../../../native/video/README.md#supplied-pictures)
+or null when unavailable. Either result can be a Promise. Honour the
+AbortSignal to stop obsolete work. Main releases the input after encoding.
+
+The optional frame is the rectangle the layer's anchor refers to, in
+raster pixels. See [placement](../../../../native/video/README.md#supplied-pictures).
+
+The ledger sends Retain for all distinct bound keys before Stage, including
+an empty list to clear an enabled store. Only a MissingKeys refusal requests
+pixels. The ledger hides that refusal, pulls each requested key in order,
+waits for Supplied before the next pull and retries the same spec once.
+A second MissingKeys fails the worker. No cache of held keys survives or
+needs resetting on launch.
+
+Controls remain available during pulls and uploads. Each pull gets the
+graph deadline. A timeout, unavailable result, wrong length or refused
+upload reports `Unsent` with the key and leaves the serving stage intact.
+An unacknowledged upload still runs the worker's graph watchdog. A newer
+spec cancels the old pull, discards late answers and waits for any queued
+upload receipt before starting its own Stage.
 
 ## Intentions and events
 
@@ -104,7 +137,7 @@ before `startWorker` returns.
    alive for the exit interval, the supervisor requests SIGKILL. Neither
    signal releases resources. Use Failure to stop waiting for an operation.
 7. After confirmed exit and pipe drain, `Exit` gives the status classification
-   and `Settled` delivers the only archive. It records each sent attempt's
+   and `Settled` delivers the only archive. It records each public attempt's
    first terminal event, including a downstream Fault or process failure.
    `complete` means final counters arrived. Otherwise the last progress, if
    any, is incomplete evidence. Process evidence includes exit, Bye, first

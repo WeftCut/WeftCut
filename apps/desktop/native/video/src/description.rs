@@ -78,6 +78,15 @@ pub enum LayerInput {
         /// Layer geometry and opacity.
         transform: Transform,
     },
+    /// An immutable host raster with per-placement geometry and motion.
+    Picture {
+        /// The same key promises the same extent and pixels across stages.
+        picture: PictureSource,
+        /// Layer geometry and opacity.
+        transform: Transform,
+        /// Additional fade and vertical travel at the layer edges.
+        motion: EdgeMotion,
+    },
     /// Fill a rectangle at the canvas origin with an animated byte colour.
     SolidColor {
         /// Rectangle width and height in pixels.
@@ -235,4 +244,62 @@ pub struct SourceColor {
     pub primaries: Primaries,
     /// True for full-range code values.
     pub full_range: bool,
+}
+
+/// Placement of an embedder's straight sRGB RGBA8 raster.
+#[derive(Clone, Copy)]
+pub struct PictureSource {
+    /// Embedder identity, independent of the media namespace.
+    pub key: u64,
+    /// Natural pixel dimensions.
+    pub extent: (u32, u32),
+    /// Anchor reference rectangle. None uses the whole raster.
+    pub frame: Option<AnchorFrame>,
+}
+
+/// A rectangle in raster pixels. It need not intersect the raster.
+#[derive(Clone, Copy)]
+pub struct AnchorFrame {
+    /// Left and top relative to the first pixel's top left.
+    pub origin: [f64; 2],
+    /// Positive width and height.
+    pub size: [f64; 2],
+}
+
+/// A cubic ease-out fade measured from the transparent endpoint.
+/// The signed vertical offset decays to zero as opacity reaches one.
+#[derive(Clone, Copy)]
+pub struct Fade {
+    /// Layer-local microseconds. A nonpositive span disables this endpoint.
+    pub span_us: f64,
+    /// Displacement in composition pixels at the transparent endpoint.
+    pub offset: f64,
+}
+
+/// Independently timed entrance and exit fades.
+#[derive(Clone, Copy, Default)]
+pub struct EdgeMotion {
+    /// Plays from the layer start.
+    pub entrance: Option<Fade>,
+    /// Plays into the layer end.
+    pub exit: Option<Fade>,
+}
+
+impl EdgeMotion {
+    /// Opacity multiplier and composition-space y offset at local microseconds.
+    pub fn sample(self, local: f64, duration: f64) -> (f64, f64) {
+        if duration <= 0. {
+            return (1., 0.);
+        }
+        let mut opacity = 1.;
+        let mut dy = 0.;
+        for (fade, time) in [(self.entrance, local), (self.exit, duration - local)] {
+            if let Some(edge) = fade.filter(|f| f.span_us > 0.) {
+                let remaining = (1. - (time / edge.span_us).clamp(0., 1.)).powi(3);
+                opacity *= 1. - remaining;
+                dy += remaining * edge.offset;
+            }
+        }
+        (opacity, dy)
+    }
 }

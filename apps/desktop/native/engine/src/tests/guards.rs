@@ -300,7 +300,9 @@ fn foreground_cannot_reissue_a_held_foreground_credit() {
 #[test]
 fn graphics_only_plans_require_zero_decoder_limits() {
     use weftcut_video::description::{Animated, LayerInput, Rgba8};
-    let mut scene = weftcut_project::describe(&project_fixture(), |k| Ok(k.into())).unwrap();
+    let mut scene =
+        weftcut_project::describe(&project_fixture(), &Default::default(), |k| Ok(k.into()))
+            .unwrap();
     let root = scene.compositions.get_mut(&scene.root).unwrap();
     root.tracks[0].layers[0].input = LayerInput::SolidColor {
         size: root.size,

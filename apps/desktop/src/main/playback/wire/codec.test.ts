@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { decode, encode, WireError } from './codec'
+import { decode, encode, maxSupplyBytes, readPrefix, WireError } from './codec'
 import { kinds, type Field } from './model'
 import { corpus, frame, json, limits, object, outsideProject, withJson, type Example } from './testing/corpus'
 
@@ -25,7 +25,7 @@ test('obsolete transport fields and the old protocol major are rejected in both 
     const old = 'delivery' in fields ? 'transport' : 'transports'
     reject(row, JSON.stringify({ ...fields, [old]: 'planes' }), old)
     const obsolete = Buffer.from(row.frame)
-    obsolete.writeUInt16LE(3, 4)
+    obsolete.writeUInt16LE(4, 4)
     expect(() => decode(row.from, obsolete, limits)).toThrowError(expect.objectContaining({ violation: 'version' }))
   }
 })
@@ -113,7 +113,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":4', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":5', '"major":' + raw), 'major')
   }
 })
 
@@ -178,4 +178,18 @@ test('render divisors are positive u16 values on both encode and decode', () => 
     expect(() => decode('main', withJson(base, json(base).replace('"renderDivisor":1', '"renderDivisor":' + renderDivisor)), limits))
       .toThrowError(failure)
   }
+})
+
+test('Supply ignores the Picture ceiling on both codecs and has its own ceiling', () => {
+  const zero = { ...limits, maxPayloadBytes: 0n }
+  const supply = frame('supply')
+  const { header, payload } = decode('main', supply, zero)
+  expect(encode('main', header, zero, payload)).toEqual(supply)
+  expect(() => decode('worker', frame('picture.bytes'), zero)).toThrowError(expect.objectContaining({ violation: 'limit' }))
+  const prefix = Buffer.from(supply)
+  prefix.writeBigUInt64LE(maxSupplyBytes, 16)
+  expect(readPrefix('main', prefix, zero).payloadBytes).toBe(maxSupplyBytes)
+  prefix.writeBigUInt64LE(maxSupplyBytes + 1n, 16)
+  expect(() => readPrefix('main', prefix, { ...limits, maxPayloadBytes: maxSupplyBytes + 1n }))
+    .toThrowError(expect.objectContaining({ violation: 'limit', path: 'payloadBytes' }))
 })

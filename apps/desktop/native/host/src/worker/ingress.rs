@@ -5,20 +5,27 @@ use transport::Incoming;
 use w::Message as M;
 
 impl Desk {
-    pub(super) fn handle(&self, event: Incoming) {
+    pub(super) fn handle(&self, event: Incoming, store: &mut pictures::Store) {
         #[cfg(target_os = "macos")]
         if let Incoming::Stale(w::Stale::Withdrawn, ref record) = event {
             if let M::Grant(g) = &record.message {
                 drop(self.surface_rights(&g.outputs));
             }
         }
-        let Incoming::Message(r) = event else { return };
+        let r = match event {
+            Incoming::Message(r) => r,
+            Incoming::Drained(reply) => {
+                let _ = self.send(reply);
+                return;
+            }
+            Incoming::Stale(..) => return,
+        };
         let arrival = self.clock.now_us();
         #[cfg(test)]
         let kind = r.message.kind();
         #[cfg(test)]
         (self.probe)(Point::Before(kind));
-        if let Err(v) = self.dispatch(r.message, arrival) {
+        if let Err(v) = self.dispatch(r.message, arrival, r.payload, store) {
             self.stop(Ending::Protocol(v))
         }
         #[cfg(test)]
@@ -104,17 +111,29 @@ impl Desk {
         Ok(())
     }
 
-    fn dispatch(&self, m: M, arrival: u64) -> Result<(), w::Violation> {
+    fn dispatch(
+        &self,
+        m: M,
+        arrival: u64,
+        payload: Vec<u8>,
+        store: &mut pictures::Store,
+    ) -> Result<(), w::Violation> {
         match m {
             M::Hello(h) => {
                 let ack = w::negotiate(&h, &self.config.offer())?;
                 self.lock().agreement = Some(ack.clone());
                 let _ = self.send(ack);
             }
+            M::Supply(s) => {
+                let error = store.supply(&s, payload, self.config.store_bytes).err();
+                let _ = self.send(w::Supplied { key: s.key, error });
+            }
+            M::Retain(r) => store.retain(r.keys),
             M::Stage(s) => {
+                let capture = store.capture();
                 let mut b = self.lock();
                 b.adapting = Some((s.command, false));
-                b.packet = Some(s);
+                b.packet = Some((s, capture));
                 self.changed.notify_all();
             }
             M::Grant(g) => self.grant(&g)?,

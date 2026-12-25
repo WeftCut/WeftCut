@@ -9,7 +9,7 @@ function args(l: Launch, rendezvous?: Host['rendezvous']) {
     worker: l.worker, mode: l.mode, delivery: l.delivery,
     ...(rendezvous && { rendezvous: rendezvous.name }),
     'max-header-bytes': l.maxHeaderBytes, 'max-payload-bytes': l.maxPayloadBytes,
-    lifecycle: l.lifecycle, progress: l.progress, pictures: l.pictures, 'picture-bytes': l.pictureBytes,
+    'store-bytes': l.storeBytes ?? 0n, lifecycle: l.lifecycle, progress: l.progress, pictures: l.pictures, 'picture-bytes': l.pictureBytes,
     'progress-us': l.progressUs, 'retirement-ms': l.retirementMs, 'software-threads': l.softwareThreads,
     'seek-seed-us': l.seekSeedUs, 'seek-min-us': l.seekMinUs, 'seek-max-us': l.seekMaxUs,
     'seek-history-weight': l.seekHistoryWeight,
@@ -129,20 +129,19 @@ export function startWorker(host: Host): Worker {
   const ledger = new Ledger(host, {
     watch,
     usable: () => !diagnosis && !bye && !exit,
-    send(intent) {
+    send(intent, payload) {
       if (!link || diagnosis || exit) return
       if (host.sampleOnBackpressure && intent.kind === 'Observe' && (link.queuedRecords || child?.stdin.writableNeedDrain)) return
       try {
-        const serial = link.send(intent)
-        const records = link.queuedRecords
-        const bytes = link.queuedBytes
+        const serial = link.send(intent, payload)
+        const upload = link.queuedSupplyBytes
+        const records = link.queuedRecords - Number(upload > 0n)
+        const bytes = link.queuedBytes - upload
         if (records > host.queue.records || bytes > host.queue.bytes) fail({ kind: 'queue', records, bytes })
         return serial
       } catch (error) {
-        if (intent.kind === 'Stage' && error instanceof WireError) {
-          const { view, revision } = intent.body
-          host.event({ kind: 'Unsent', view, revision, error })
-        } else fail({ kind: 'send', error: errorOf(error) })
+        if (error instanceof WireError && (intent.kind === 'Stage' || intent.kind === 'Supply' || intent.kind === 'Retain')) throw error
+        fail({ kind: 'send', error: errorOf(error) })
       }
     },
   })
@@ -161,6 +160,7 @@ export function startWorker(host: Host): Worker {
   function gone(result: Exit) {
     if (exit) return
     exit = result
+    ledger.cancelPull()
     host.rendezvous?.close()
     cancelAll()
     if (guarded) hook('release')

@@ -11,6 +11,7 @@ export interface Launch extends Pick<WireLaunch, 'onPictureRead'> {
   progress: number
   pictures: number
   pictureBytes: bigint
+  storeBytes?: bigint
   progressUs: bigint
   retirementMs: bigint
   softwareThreads: number
@@ -57,7 +58,12 @@ export interface Governor {
   capacity(question: Body<'Capacity'>): Lease[] | Denial
 }
 
-export type Spec = Omit<Body<'Stage'>, 'command' | 'delivery' | 'policy'> & {
+export type SuppliedPicture = Body<'Supply'> & {
+  frame?: NonNullable<Body<'Stage'>['pictures'][number]['picture']>['frame']
+}
+
+export type Spec = Omit<Body<'Stage'>, 'command' | 'delivery' | 'policy' | 'pictures'> & {
+  pictures?: Readonly<Record<string, SuppliedPicture | null>>
   policy: Omit<Body<'Stage'>['policy'], 'gpuTimeoutMs'> & { gpuTimeoutMs: bigint }
 }
 export interface Worker {
@@ -106,7 +112,7 @@ export type Event =
   | Message<'SourceFailed' | 'Planned' | 'Ready' | 'Invalid' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
   | (Message<'Refused' | 'Ended'> & { planDenial?: Denial })
   | { kind: 'Picture', body: Body<'Picture'>, release(): void, bytes?: Uint8Array }
-  | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError }
+  | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError, picture?: { key: bigint, error: Body<'Supplied'>['error'] | 'unavailable' | 'timeout' } }
   | { kind: 'GuardError', hook: 'guard' | 'release', error: Error }
   | Failed
   | { kind: 'Exit', exit: Exit }
@@ -116,6 +122,8 @@ export interface Host {
   binary: string
   env: NodeJS.ProcessEnv
   launch: Launch
+  /** Called once per requested key. Discard work when the signal aborts. */
+  pullPicture?(picture: Readonly<Body<'Supply'>>, signal: AbortSignal): Uint8Array | null | Promise<Uint8Array | null>
   rendezvous?: { name: string, accept(pid: number): void, close(): void }
   spawn?(file: string, args: string[], options: { env: NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }): Child
   guard?(pid: number): boolean | void

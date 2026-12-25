@@ -95,6 +95,7 @@ impl Arguments {
         {
             return Err("byte viewer needs nonzero payload allowances".into());
         }
+        let store_bytes = self.number("--store-bytes")?;
         let progress_us = self.number("--progress-us")?;
         let retirement = Duration::from_millis(self.number::<u32>("--retirement-ms")?.into());
         if retirement.is_zero() {
@@ -137,6 +138,7 @@ impl Arguments {
                 delivery,
                 limits,
                 allowance,
+                store_bytes,
                 progress_us,
                 retirement,
                 on_stuck: || std::process::exit(i32::from(EXPIRED)),

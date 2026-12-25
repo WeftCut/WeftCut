@@ -21,7 +21,7 @@ function string(v: unknown, path: string) {
 }
 
 // JSON.parse rounds tokens such as 1.00000000000000001 to integers.
-// Only project numbers may use fractional or exponent notation.
+// Only frame coordinates and project numbers may use fractional or exponent notation.
 class FloatToken {
   constructor(readonly value: number) {}
 }
@@ -71,6 +71,10 @@ function fields(shape: Record<string, Field>, value: unknown, path: string, writ
 function convert(field: Field, value: unknown, path: string, writing: boolean): unknown {
   switch (field) {
     case 'U': case 'I': return decimal(value, path, field === 'I', writing)
+    case 'number': {
+      const n = value instanceof FloatToken ? value.value : value
+      return Number.isFinite(n) ? n : invalid(path)
+    }
     case 'divisor': case 'u16': case 'u32':
       if (typeof value !== 'number' || !Number.isInteger(value) || value < (field === 'divisor' ? 1 : 0)
         || value >= (field === 'u32' ? 2 ** 32 : 2 ** 16)) invalid(path)
@@ -110,7 +114,7 @@ function convert(field: Field, value: unknown, path: string, writing: boolean): 
 }
 
 export const prefixSize = 24
-export const version = { major: 4, minor: 0 } as const
+export const version = { major: 5, minor: 0 } as const
 
 export interface Prefix<K extends Kind = Kind> {
   kind: K
@@ -123,14 +127,18 @@ function known(name: string): name is Kind {
 }
 const byCode = new Map<number, Kind>(Object.keys(kinds).filter(known).map(k => [kinds[k][0], k]))
 
+// Must match weftcut_video::MAX_PICTURE_BYTES even when Picture uses shared delivery.
+export const maxSupplyBytes = 64n * 1024n * 1024n
+
 function check(from: Endpoint, prefix: Prefix, limits: Limits) {
   const { kind, headerBytes, payloadBytes } = prefix
   if (!known(kind)) throw new WireError('kind', 'kind')
   const sender = kinds[kind][1]
   if (sender !== 'either' && sender !== from) throw new WireError('direction', 'kind')
   if (headerBytes > limits.maxHeaderBytes || headerBytes > 0xffffffff) throw new WireError('limit', 'headerBytes')
-  if (payloadBytes > limits.maxPayloadBytes || payloadBytes > 0x7fffffffffffffffn) throw new WireError('limit', 'payloadBytes')
-  if (kind !== 'Picture' && payloadBytes !== 0n) throw new WireError('payload', 'payloadBytes')
+  const ceiling = kind === 'Supply' ? maxSupplyBytes : limits.maxPayloadBytes
+  if (payloadBytes > ceiling || payloadBytes > 0x7fffffffffffffffn) throw new WireError('limit', 'payloadBytes')
+  if (kind !== 'Picture' && kind !== 'Supply' && payloadBytes !== 0n) throw new WireError('payload', 'payloadBytes')
 }
 
 export function readPrefix<E extends Endpoint>(from: E, bytes: Buffer, limits: Limits): Prefix<From<E>>

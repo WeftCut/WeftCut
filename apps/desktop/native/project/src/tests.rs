@@ -12,7 +12,7 @@ fn video_packet_decode_path_reaches_the_source_and_absence_is_software() {
     let mut packet = project();
     packet["media_pool"]["bars"]["decode_path"] =
         json!({"lane":"vaapi","device":"/dev/dri/renderD128"});
-    let described = describe(&packet, |_| Ok("source.mp4".into())).unwrap();
+    let described = describe(&packet, &Default::default(), |_| Ok("source.mp4".into())).unwrap();
     let MediaSource::Video(source) = &described.media["bars"] else {
         panic!("expected video source")
     };
@@ -27,7 +27,7 @@ fn video_packet_decode_path_reaches_the_source_and_absence_is_software() {
         .as_object_mut()
         .unwrap()
         .remove("decode_path");
-    let described = describe(&packet, |_| Ok("source.mp4".into())).unwrap();
+    let described = describe(&packet, &Default::default(), |_| Ok("source.mp4".into())).unwrap();
     let MediaSource::Video(source) = &described.media["bars"] else {
         panic!("expected video source")
     };
@@ -42,7 +42,7 @@ fn unknown_decode_path_is_a_project_refusal() {
 }
 
 fn refused(project: &Value, path: &str) {
-    let error = describe(project, |_| Ok("source.png".into()))
+    let error = describe(project, &Default::default(), |_| Ok("source.png".into()))
         .err()
         .unwrap();
     assert!(matches!(error, Error::Refused(_)), "{path}: {error}");
@@ -51,7 +51,7 @@ fn refused(project: &Value, path: &str) {
 #[test]
 fn unknown_visual_layer_kind_is_a_refusal() {
     let mut p = project();
-    p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["kind"] = json!("Text");
+    p["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["kind"] = json!("Unknown");
     refused(&p, "unknown visual layer kind");
 }
 
@@ -88,7 +88,8 @@ fn ffprobe_colour_names_are_typed_once_and_an_unknown_matrix_is_refused() {
     use weftcut_video::description::{Matrix, MediaSource, Primaries};
 
     fn colour(project: &Value) -> (Matrix, Primaries) {
-        let description = describe(project, |_| Ok("source.mp4".into())).unwrap();
+        let description =
+            describe(project, &Default::default(), |_| Ok("source.mp4".into())).unwrap();
         let MediaSource::Video(source) = &description.media["bars"] else {
             panic!("expected a video source");
         };
@@ -158,7 +159,9 @@ fn animated_still_is_a_refusal() {
 #[test]
 fn still_that_is_not_png_or_jpeg_is_a_refusal() {
     let p = image_project();
-    let error = describe(&p, |_| Ok("source.gif".into())).err().unwrap();
+    let error = describe(&p, &Default::default(), |_| Ok("source.gif".into()))
+        .err()
+        .unwrap();
     assert!(matches!(error, Error::Refused(_)), "still format: {error}");
 }
 
@@ -196,7 +199,9 @@ fn still_layer_whose_media_is_not_a_picture_is_a_refusal() {
 fn a_broken_packet_is_an_error_not_a_refusal() {
     let mut p = project();
     p.as_object_mut().unwrap().remove("root_id");
-    let error = describe(&p, |_| Ok("source.png".into())).err().unwrap();
+    let error = describe(&p, &Default::default(), |_| Ok("source.png".into()))
+        .err()
+        .unwrap();
     assert!(matches!(error, Error::Invalid(_)), "broken packet: {error}");
 }
 
@@ -207,7 +212,7 @@ fn params(p: &mut Value) -> &mut Value {
 fn invalid(p: &Value) {
     assert!(
         matches!(
-            describe(p, |_| Ok("source.png".into())),
+            describe(p, &Default::default(), |_| Ok("source.png".into())),
             Err(Error::Invalid(_))
         ),
         "expected Invalid for {p}"
@@ -226,7 +231,7 @@ fn untagged_proxy_uses_original_dimensions_and_jpeg_range_respects_tags() {
         let item = &mut p["media_pool"]["bars"];
         item["preview_extent"] = json!({"width":1920,"height":1080});
         item["metadata"]["video"] = json!({"width":960,"height":540,"pix_fmt":"yuvj420p","color_transfer":"iec61966-2-1","color_range":range});
-        let scene = describe(&p, |_| Ok("source.mp4".into())).unwrap();
+        let scene = describe(&p, &Default::default(), |_| Ok("source.mp4".into())).unwrap();
         let MediaSource::Video(source) = &scene.media["bars"] else {
             panic!()
         };
@@ -253,7 +258,7 @@ fn group_autofit_can_leave_only_the_empty_skeleton() {
     g.as_object_mut().unwrap().remove("media");
     g["kind"] = json!("CompositionRef");
     g["composition"] = json!("child");
-    let result = describe(&p, |_| Ok("unused".into()));
+    let result = describe(&p, &Default::default(), |_| Ok("unused".into()));
     assert!(result.is_ok(), "transparent group");
     let scene = result.unwrap();
     assert_eq!(scene.compositions["child"].duration_us, 0);
@@ -269,7 +274,7 @@ fn initial_path_preserves_the_static_position() {
     let mut p = project();
     params(&mut p)["transform"]["position"] =
         json!({"mode":"Path","path":{"nodes":[node()]},"progress":{"mode":"Static","value":0}});
-    let s = describe(&p, |_| Ok("source.mp4".into())).expect("initial path");
+    let s = describe(&p, &Default::default(), |_| Ok("source.mp4".into())).expect("initial path");
     let snapshot = weftcut_video::Snapshot::new(&s).unwrap();
     assert_eq!(snapshot.passes(0)[0].draws[0].params.position, [37., 9.]);
 }
@@ -318,7 +323,7 @@ fn every_time_uses_canonical_wire_integers() {
     pa["opacity"]["value"][0]["time_fraction"] = json!({"num":1,"den":4});
     pa["fade_in_us"] = json!(3);
     pa["fade_phase"] = json!({"in":{"num":3,"den":4},"out":{"num":0,"den":1}});
-    let scene = describe(&p, |_| Ok("clip.mp4".into())).unwrap();
+    let scene = describe(&p, &Default::default(), |_| Ok("clip.mp4".into())).unwrap();
     let weftcut_video::description::LayerInput::VideoClip { transform, .. } =
         &scene.compositions["timeline"].tracks[0].layers[0].input
     else {
@@ -379,7 +384,7 @@ fn duplicate_enabled_ids_are_invalid_before_resolution() {
                 .push(copy["tracks"][0].clone());
         }
         let mut calls = 0;
-        let result = describe(&p, |_| {
+        let result = describe(&p, &Default::default(), |_| {
             calls += 1;
             Ok("source.mp4".into())
         });
@@ -404,10 +409,11 @@ fn document_mutations_always_return_a_typed_outcome() {
         ];
         *copy.pointer_mut(path).unwrap() =
             replacements[*seed as usize % replacements.len()].clone();
-        match describe(&copy, |_| Ok("source.mp4".into())) {
+        match describe(&copy, &Default::default(), |_| Ok("source.mp4".into())) {
             Ok(s) => {
                 let _ = weftcut_video::Snapshot::new(&s);
             }
+            Err(Error::MissingPictures(ids)) => assert!(!ids.is_empty()),
             Err(Error::Invalid(e) | Error::Refused(e)) => assert!(!e.is_empty()),
         }
         if let Some(m) = part.as_object() {
@@ -473,11 +479,11 @@ enum Outcome {
 }
 
 fn check(p: &Value, expected: Outcome, case: &str) {
-    let result = describe(p, |_| Ok("source.png".into()));
+    let result = describe(p, &Default::default(), |_| Ok("source.png".into()));
     let actual = match &result {
         Ok(_) => Outcome::Accepted,
         Err(Error::Invalid(_)) => Outcome::Invalid,
-        Err(Error::Refused(_)) => Outcome::Refused,
+        Err(Error::Refused(_) | Error::MissingPictures(_)) => Outcome::Refused,
     };
     assert_eq!(actual, expected, "{case} {:?}", result.err());
 }
@@ -504,7 +510,7 @@ fn hidden_participants_leave_only_the_enabled_picture() {
         for (i, v) in enabled.into_iter().enumerate() {
             layers[i]["enabled"] = json!(v);
         }
-        let scene = describe(&p, |_| Ok("source.mp4".into()));
+        let scene = describe(&p, &Default::default(), |_| Ok("source.mp4".into()));
         assert!(scene.is_ok(), "enabled {enabled:?}");
         let scene = scene.unwrap();
         let both = enabled.into_iter().all(|v| v);
@@ -535,7 +541,7 @@ fn a_disabled_track_contributes_no_draw_or_media_resolution() {
         .unwrap()
         .push(overlay);
     let mut resolved = vec![];
-    let scene = describe(&p, |id| {
+    let scene = describe(&p, &Default::default(), |id| {
         resolved.push(id.to_owned());
         Ok(id.into())
     })
@@ -833,12 +839,12 @@ fn explicit_decode_paths_apply_only_to_used_video() {
     let item = &mut packet["media_pool"]["bars"];
     item.as_object_mut().unwrap().remove("decode_path");
     assert!(matches!(
-        crate::describe_with_explicit_paths(&packet, |_| panic!("resolved before validation")),
+        crate::describe_with_explicit_paths(&packet, &Default::default(), |_| panic!("resolved before validation")),
         Err(Error::Invalid(s)) if s.contains("decode_path")
     ));
     packet["media_pool"]["unused"] = packet["media_pool"]["bars"].clone();
     packet["media_pool"]["bars"]["decode_path"] = json!({"lane":"sw"});
-    let scene = crate::describe_with_explicit_paths(&packet, |id| {
+    let scene = crate::describe_with_explicit_paths(&packet, &Default::default(), |id| {
         assert_eq!(id, "bars");
         Ok("video.mp4".into())
     })
@@ -849,5 +855,9 @@ fn explicit_decode_paths_apply_only_to_used_video() {
         .as_object_mut()
         .unwrap()
         .remove("decode_path");
-    crate::describe_with_explicit_paths(&still, |_| Ok("still.png".into())).unwrap();
+    crate::describe_with_explicit_paths(&still, &Default::default(), |_| Ok("still.png".into()))
+        .unwrap();
 }
+
+#[path = "picture_tests.rs"]
+mod pictures;

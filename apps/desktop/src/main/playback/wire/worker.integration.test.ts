@@ -14,7 +14,7 @@ function args({ worker, mode, delivery, limits }: Launch) {
   return [
     '--worker', String(worker), '--mode', mode, '--delivery', delivery,
     '--max-header-bytes', String(limits.maxHeaderBytes), '--max-payload-bytes', String(limits.maxPayloadBytes),
-    '--lifecycle', '64', '--progress', '2', '--pictures', '4', '--picture-bytes', '33177600',
+    '--store-bytes', '0', '--lifecycle', '64', '--progress', '2', '--pictures', '4', '--picture-bytes', '33177600',
     '--progress-us', '100000', '--retirement-ms', '30000', '--software-threads', '1',
     '--seek-seed-us', '1000000', '--seek-min-us', '250000', '--seek-max-us', '3000000', '--seek-history-weight', '3',
   ]
@@ -27,7 +27,7 @@ function stage(command: bigint): Message<'Stage'> {
     metadata: { video: { width: 192, height: 144, pix_fmt: 'yuv420p' } },
   } }
   return { kind: 'Stage', body: {
-    command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
+    pictures: [], command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
     delivery: 'bytes', renderDivisor: 1, output: 'rgba8', requireHardware: false,
     policy: {
       leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,

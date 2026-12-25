@@ -37,7 +37,8 @@ vocabulary!(FAILURES, SourceFailureKind: Io, Decode, Negotiation, Surface, Descr
 vocabulary!(STAGE_ERRORS, StageError: Overflow, Extent, Allocation, Grant);
 vocabulary!(Invalidity: Project, Host, Engine);
 vocabulary!(StillError: Io, Decode, Format, Extent, Colour, Precision);
-vocabulary!(Refusal: Transport, Descriptor, Still, Adapter, Other);
+vocabulary!(Refusal: Transport, Descriptor, Still, MissingPictures, MissingKeys, PictureExtent, Adapter, Other);
+vocabulary!(SUPPLY_ERRORS, SupplyError: Empty, Extent, Bytes, Length, Conflict, Full);
 vocabulary!(SinkError: Cancelled, Failed, DeviceLost);
 vocabulary!(INTERNAL, InternalFailure: Panic, State, Wait);
 vocabulary!(Reason: Parked, Replaced, Shutdown, HostGone, Refused, InvalidStage, Source,
@@ -113,6 +114,17 @@ fn every_kind_variant_and_member_shape_has_an_example() {
         };
     }
 
+    members(bodies!(Supply));
+    members(bodies!(Supplied));
+    members(bodies!(Retain));
+    members(bodies!(Stage));
+    members(bodies!(Stage).flat_map(|s| &s.pictures));
+    members(
+        bodies!(Stage)
+            .flat_map(|s| &s.pictures)
+            .filter_map(|b| b.picture.as_ref()),
+    );
+    covers(bodies!(Supplied).filter_map(|s| s.error.as_ref()));
     members(bodies!(Hello));
     members(bodies!(HelloAck));
     members(bodies!(Planned));

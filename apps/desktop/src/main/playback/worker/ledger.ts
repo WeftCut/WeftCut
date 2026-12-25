@@ -1,8 +1,20 @@
 import { WireError, type Body, type Header, type Intent, type Message, type Scope, type WorkerHeader } from '../wire'
-import type { Attempt, Failed, Host, Spec, Worker } from './contract'
+import { maxSupplyBytes } from '../wire/codec'
+import type { Attempt, Event, Failed, Host, Spec, Worker } from './contract'
 import { check, Resources, same, type Binding } from './resources'
 
+interface Pending {
+  spec: Spec
+  sent?: () => void
+  bindings: Body<'Stage'>['pictures']
+  inputs: Map<bigint, Body<'Supply'>>
+  requests?: Body<'Supply'>[]
+}
+
+type Unsent = Extract<Event, { kind: 'Unsent' }>
+
 interface Scene {
+  probe?: Pending
   log: Attempt
   output: Spec['output']
   hardware: boolean
@@ -21,7 +33,7 @@ interface Receipt {
 }
 
 export interface Port {
-  send(intent: Intent): bigint | undefined
+  send(intent: Intent, payload?: Uint8Array): bigint | undefined
   watch(operation: 'stage' | 'park' | 'shutdown', command: bigint): () => void
   usable(): boolean
 }
@@ -39,7 +51,9 @@ export class Ledger implements Worker {
   private failure?: Failed
   private negotiated = false
   private closing?: Body<'Shutdown'>
-  private pending?: { spec: Spec, sent?: () => void }
+  private pending?: Pending
+  private pulling?: () => void
+  private uploading?: { owner: Pending, header: Body<'Supply'>, serial: bigint, cancel(): void }
   private candidate?: Scene
   private serving?: Scene
   private readonly parks = new Map<bigint, Receipt>()
@@ -49,8 +63,8 @@ export class Ledger implements Worker {
     this.resources = new Resources(host, intent => this.send(intent))
   }
 
-  private send(intent: Intent) {
-    const serial = this.port.send(intent)
+  private send(intent: Intent, payload?: Uint8Array) {
+    const serial = this.port.send(intent, payload)
     // Every accepted send sees all deliveries through this callback.
     if (serial !== undefined) this.resources.acknowledged()
     return serial
@@ -60,30 +74,129 @@ export class Ledger implements Worker {
 
   stage(spec: Spec, sent?: () => void) {
     if (!this.open()) return false
-    this.pending = { spec, sent }
+    this.cancelPull()
+    const inputs = new Map<bigint, Body<'Supply'>>()
+    const bindings = Object.entries(spec.pictures ?? {}).map(([layerId, raster]) => {
+      if (!raster) return { layerId, picture: null }
+      const { key, width, height, frame } = raster
+      const input = { key, width, height }
+      inputs.set(key, input)
+      return { layerId, picture: { ...input, frame: frame ?? null } }
+    })
+    this.pending = { spec, sent, inputs, bindings }
     if (this.candidate && !this.candidate.log.terminal) this.requestPark(this.candidate)
+    return this.flush()
+  }
+
+  private unsent(p: Pending, error: WireError, picture?: Unsent['picture']): false {
+    this.pending = undefined
+    const { view, revision } = p.spec
+    this.host.event({ kind: 'Unsent', view, revision, error, picture })
+    return false
+  }
+
+  cancelPull() {
+    this.pulling?.()
+    this.pulling = undefined
+  }
+
+  private missing(body: Body<'Refused'>, keys: bigint[]) {
+    const c = this.match(body)
+    const p = c.probe
+    check(p && !body.scope.session && keys.length, 'answer', 'missingKeys')
+    p.requests = keys.map((key, i) => {
+      const input = p.inputs.get(key)
+      check(input && (!i || keys[i - 1] < key), 'answer', 'missingKeys')
+      return input
+    }).reverse()
+    this.finish(c, body.scope)
+    this.attempts.pop()
+    if (!this.parks.size) this.pending = p
+    return this.flush()
+  }
+
+  private pull(p: Pending, header: Body<'Supply'>) {
+    const { key, width, height } = header
+    const expected = BigInt(width) * BigInt(height) * 4n
+    const reject = (error: NonNullable<Unsent['picture']>['error'], cause = new WireError('payload', 'pictures.' + key)) =>
+      this.unsent(p, cause, { key, error })
+    if (expected > maxSupplyBytes) return reject('bytes')
+    if (expected > (this.host.launch.storeBytes ?? 0n)) return reject('full')
+
+    const request = new AbortController()
+    const cancel = this.host.after(this.host.deadlines.graph, () => {
+      this.cancelPull()
+      reject('timeout')
+    })
+    this.pulling = () => { cancel(); request.abort() }
+    const finish = (bytes: Uint8Array | null) => {
+      if (request.signal.aborted) return
+      cancel()
+      this.pulling = undefined
+      if (!bytes) return reject('unavailable')
+      if (BigInt(bytes.byteLength) !== expected) return reject('length')
+      try {
+        const serial = this.send({ kind: 'Supply', body: header }, bytes)
+        if (serial !== undefined) {
+          this.uploading = { owner: p, header, serial, cancel: this.port.watch('stage', this.stageId + 1n) }
+        }
+      } catch (error) {
+        if (!(error instanceof WireError)) throw error
+        return reject('bytes', error)
+      }
+    }
+    let result
+    try { result = this.host.pullPicture?.(header, request.signal) ?? null }
+    catch { result = null }
+    if (result instanceof Uint8Array || result === null) finish(result)
+    else result.then(finish, () => finish(null))
+    return this.port.usable()
+  }
+
+  private supplied(result: Body<'Supplied'>, seen: bigint) {
+    const upload = this.uploading
+    check(upload && upload.header.key === result.key && upload.serial <= seen, 'answer', 'supplied')
+    upload.cancel()
+    this.uploading = undefined
+    if (result.error && this.pending === upload.owner) {
+      return this.unsent(upload.owner, new WireError('payload', 'pictures.' + result.key), result)
+    }
     return this.flush()
   }
 
   private flush() {
     if (!this.port.usable()) return false
-    if (!this.negotiated || !this.pending || this.candidate || this.parks.size || this.closing) return true
-    const { spec: { policy, ...spec }, sent } = this.pending
-    this.pending = undefined
+    const p = this.pending
+    if (!this.negotiated || !p || this.pulling || this.uploading || this.candidate || this.parks.size || this.closing) return true
+    const request = p.requests?.pop()
+    if (request) return this.pull(p, request)
+    const { spec: { policy, pictures: _pictures, ...spec }, sent } = p
     const { view, revision, output, requireHardware } = spec
-    const command = ++this.stageId
-    if (this.send({ kind: 'Stage', body: {
-      ...spec, command, delivery: this.host.launch.delivery, policy: { ...policy, gpuTimeoutMs: Number(policy.gpuTimeoutMs) },
-    } }) === undefined) return false
+    const command = this.stageId + 1n
+    try {
+      if (this.host.launch.storeBytes || p.inputs.size) {
+        if (this.send({ kind: 'Retain', body: { keys: [...p.inputs.keys()] } }) === undefined) return false
+      }
+      if (this.send({ kind: 'Stage', body: {
+        ...spec, pictures: p.bindings, command, delivery: this.host.launch.delivery,
+        policy: { ...policy, gpuTimeoutMs: Number(policy.gpuTimeoutMs) },
+      } }) === undefined) return false
+    } catch (error) {
+      if (!(error instanceof WireError)) throw error
+      return this.unsent(p, error)
+    }
+    this.pending = undefined
+    this.stageId = command
     const log: Attempt = { command, view, revision, complete: false, terminal: this.failure }
     this.attempts.push(log)
-    this.candidate = { log, hardware: requireHardware, output, cancel: this.port.watch('stage', command) }
-    sent?.()
+    this.candidate = { probe: p.requests ? undefined : p, log, hardware: requireHardware, output, cancel: this.port.watch('stage', command) }
+    if (!p.requests) sent?.()
     return this.port.usable()
   }
 
   park() {
     if (!this.open()) return false
+    this.cancelPull()
     this.pending = undefined
     if (this.candidate) this.requestPark(this.candidate)
     if (this.serving) this.requestPark(this.serving)
@@ -117,6 +230,7 @@ export class Ledger implements Worker {
 
   shutdown(reason: string) {
     if (!this.open()) return false
+    this.cancelPull()
     this.pending = undefined
     this.closing = { reason, command: 1n }
     if (this.negotiated) this.stop()
@@ -168,6 +282,7 @@ export class Ledger implements Worker {
     this.set = r.outputSet
     c.set = r.outputSet
     this.candidate = undefined
+    c.probe = undefined
     this.serving = c
   }
 
@@ -246,10 +361,14 @@ export class Ledger implements Worker {
     const due = Array.from(this.parks.values()).find(p => p.due && p.serial <= h.seen)?.due
     if (due) check(h.kind === 'Parked' && h.body.command === due.command, 'graph', 'batch')
     switch (h.kind) {
+      case 'Supplied': return this.supplied(h.body, h.seen)
       case 'Planned': this.planned(h.body); break
       case 'Ready': this.ready(h.body); break
       case 'Invalid': this.reject(h); break
       case 'Refused': {
+        const reason = h.body.reason
+        if (typeof reason === 'object' && 'refused' in reason && typeof reason.refused === 'object'
+          && 'missingKeys' in reason.refused) return this.missing(h.body, reason.refused.missingKeys)
         const planDenial = this.reject(h)
         if (!this.failure) this.host.event({ kind: h.kind, body: h.body, planDenial })
         return this.flush()
@@ -287,6 +406,7 @@ export class Ledger implements Worker {
   }
 
   failed(event: Failed) {
+    this.cancelPull()
     this.failure = event
     this.pending = undefined
     for (const scene of [this.serving, this.candidate]) if (scene) scene.log.terminal ??= event
@@ -296,6 +416,7 @@ export class Ledger implements Worker {
     this.resources.close(this.candidate?.binding)
     this.resources.close(this.serving?.binding)
     this.candidate = this.serving = undefined
+    this.uploading = undefined
     this.parks.clear()
     return this.resources.finish()
   }
