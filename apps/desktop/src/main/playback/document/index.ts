@@ -9,6 +9,8 @@ import { projectPicture, type Projection } from './project'
 
 export type * from './contract'
 
+export class PictureRefusal extends Error {}
+
 type Attempt = {
   revision: bigint
   projection: Projection
@@ -119,7 +121,9 @@ class View {
       this.stage(attempt, prepared)
     }).catch(error => {
       this.reconcile()
-      if (this.current(attempt)) this.fail(attempt, error instanceof Error ? error : Error(String(error)))
+      if (!this.current(attempt)) return
+      if (error instanceof PictureRefusal) this.pictureRefused(error.message)
+      else this.fail(attempt, error instanceof Error ? error : Error(String(error)))
     })
   }
 
@@ -146,7 +150,7 @@ class View {
     const { view } = this
     const { revision } = attempt
     const accepted = process.worker!.stage({
-      view, revision, project, paths, renderDivisor, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
+      view, revision, project, paths, pictures: prepared.pictures, renderDivisor, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
     }, () => {
       process.owner = attempt
       if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision, degrade: prepared.degrade })
@@ -277,6 +281,22 @@ class View {
     this.begin(projectPicture(this.latest, this.divisor()), ++this.revision)
   }
 
+  pictureRefused(reason: string) {
+    const attempt = this.desired
+    if (!attempt) return
+    attempt.abort.abort()
+    this.process?.worker?.park()
+    this.host.event({ kind: 'refused', view: this.view, revision: attempt.revision, reason: { refused: { other: reason } } })
+  }
+
+  fontsChanged() {
+    const attempt = this.desired
+    this.reconcile()
+    if (!attempt || this.desired !== attempt) return
+    if (!attempt.scope && attempt.prepared) this.process?.worker?.park()
+    this.begin(attempt.projection, attempt.revision)
+  }
+
   capacityChanged(onRetry?: () => void) {
     this.reconcile()
     const attempt = this.desired
@@ -321,6 +341,8 @@ export function createDocument(host: DocumentHost): DocumentAttachment {
       }
       active?.park(value)
     },
+    fontsChanged() { active?.fontsChanged() },
+    pictureRefused(reason) { active?.pictureRefused(reason) },
     capacityChanged(onRetry) { active?.capacityChanged(onRetry) },
     observe(sample) { return active?.observe(sample) ?? false },
   }

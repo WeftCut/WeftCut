@@ -423,3 +423,30 @@ test('the real worker quotes supplied titles with no Picture payload allowance',
   expect(uploads).toEqual([2n, 12n, 91n])
   expect(stages).toEqual([3n, 3n])
 })
+
+test('the real adapter refuses time-varying text before requesting any absent key', { timeout: 120000 }, async context => {
+  const scenarios = ['Typewriter', 'animated color']
+  const pull = vi.fn(() => new Uint8Array(8))
+  function stage(app: Worker, i: number) {
+    const scene = titles(3n + BigInt(i))
+    const root = (scene.project.compositions as Record<string, { tracks: { layers: { params: Record<string, Json> }[] }[] }>).timeline
+    const p = root.tracks[0].layers.at(-1)!.params
+    if (i === 0) p.intro = 'Typewriter'
+    else p.color = {
+      mode: 'Keyframed', extrapolate: { before: 'Hold', after: 'Hold' },
+      value: [50, 175].map((a, j) => ({ id: 'key' + j, t_us: j * 100_000, value: { r: 5, g: 7, b: 9, a },
+        segment: { kind: 'Linear' }, continuity: 'Broken', in: { mode: 'Free', x: 1, y: 1 }, out: { mode: 'Free', x: 0, y: 0 } })),
+    }
+    app.stage(scene)
+  }
+  const { events, uploads } = await runReal(context, { ...launch, storeBytes: 24n }, 1, (app, event) => {
+    if (event.kind === 'HelloAck') stage(app, 0)
+    if (event.kind === 'Refused' && event.body.scope.revision === 3n) stage(app, 1)
+    else if (['Refused', 'Unsent', 'Invalid', 'Ready'].includes(event.kind)) app.shutdown('done')
+  }, undefined, undefined, pull)
+  expect(events.filter(e => e.kind === 'Refused')).toMatchObject(scenarios.map(name => ({
+    body: { reason: { refused: { other: expect.stringContaining(name) } } },
+  })))
+  expect(pull).not.toHaveBeenCalled()
+  expect(uploads).toEqual([])
+})

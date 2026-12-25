@@ -425,6 +425,7 @@ impl SceneDescription {
                         picture,
                         transform,
                         motion,
+                        ..
                     } => {
                         check(validate_transform(transform, picture.extent, span))?;
                         if let Some(f) = picture.frame {
@@ -682,13 +683,16 @@ impl<'a> Builder<'a> {
                         .transforms
                         .entry(key)
                         .or_insert_with(|| {
-                            let (frame, motion) = match &layer.input {
+                            let (frame, motion, snap) = match &layer.input {
                                 LayerInput::Picture {
-                                    picture, motion, ..
-                                } => (picture.frame, *motion),
-                                _ => (None, Default::default()),
+                                    picture,
+                                    motion,
+                                    snap_at_rest,
+                                    ..
+                                } => (picture.frame, *motion, *snap_at_rest),
+                                _ => (None, Default::default(), false),
                             };
-                            Arc::new(Transform::compile(t.clone(), extent, frame, motion))
+                            Arc::new(Transform::compile(t.clone(), extent, frame, motion, snap))
                         })
                         .clone()
                 });

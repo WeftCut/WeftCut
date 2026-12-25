@@ -25,6 +25,10 @@ async function connect(bridge: ClockBridge) {
     screen = presentation.createPresentation(bridge.yielded, bridge.availability!, stages)
     viewer = createViewer(bridge.summary, stages)
     receivePictures(viewer.arrive)
+    if (bridge.text) {
+      const { serveText } = await import('./text')
+      bridge.text(serveText(bridge.answerText!))
+    }
   }
   bridge.connect(message => {
     clock.control(message)

@@ -257,6 +257,9 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       if (page) contents.ipc.on(viewerIpc.release, (event, id: ViewerRelease) => {
         if (current(event) && typeof id === 'string') host.acknowledge?.(id)
       })
+      if (page) contents.ipc.on(viewerIpc.text, (event, answer: unknown) => {
+        if (current(event)) host.textAnswer!(answer)
+      })
       if (page && request) contents.ipc.on('decodeSession:cmd', (event, session: string, command: { type?: string }) => {
         if (current(event) && command?.type === 'request') request?.(session)
       })

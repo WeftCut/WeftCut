@@ -733,6 +733,7 @@ fn picture_frame_changes_only_the_pivot_before_signed_scaling_and_rotation() {
         },
         transform,
         motion: Default::default(),
+        snap_at_rest: false,
     };
     let pixels = [(8, std::sync::Arc::new(vec![0; 128]))].into();
     for (frame, expected) in [
@@ -792,6 +793,7 @@ fn picture_inputs_fail_in_planning_by_key_and_cause() {
         },
         transform: transform.clone(),
         motion: Default::default(),
+        snap_at_rest: false,
     };
     l.input = input((1, 1), None);
     assert_eq!(
@@ -895,6 +897,7 @@ fn picture_lookup_skips_a_child_outside_the_parent_trim() {
         },
         transform,
         motion: Default::default(),
+        snap_at_rest: false,
     };
     Snapshot::resolve_pictures(&s, std::num::NonZeroU16::MIN, |_, _| panic!("trimmed")).unwrap();
     layer(&mut s, "child").interval.start -= 1;
@@ -902,4 +905,95 @@ fn picture_lookup_skips_a_child_outside_the_parent_trim() {
         Snapshot::new(&s).err(),
         Some(PlanError::MissingPictures(vec![7]))
     );
+}
+
+#[test]
+fn picture_snap_follows_position_including_slides_but_ignores_opacity() {
+    let mut scene = video();
+    let l = layer(&mut scene, "timeline");
+    let mut transform = clip(l).1.clone();
+    transform.anchor = [Animated::Constant(0.25), Animated::Constant(0.375)];
+    transform.scale[0] = Animated::Constant(1.5);
+    transform.position = Position::Axes {
+        x: Animated::Keyframed(
+            vec![key(100_000., 4.125), key(300_000., 6.125)],
+            Extrapolation::HOLD,
+        ),
+        y: Animated::Constant(-1.875),
+    };
+    let picture = PictureSource {
+        key: 1,
+        extent: (4, 2),
+        frame: None,
+    };
+    let pixels = [(1, std::sync::Arc::new(vec![0; 32]))].into();
+    let mut sample = |snap_at_rest, angle, offset, t| {
+        transform.rotation_degrees = Animated::Constant(angle);
+        layer(&mut scene, "timeline").input = LayerInput::Picture {
+            picture,
+            transform: transform.clone(),
+            snap_at_rest,
+            motion: EdgeMotion {
+                entrance: Some(Fade {
+                    offset,
+                    span_us: 200_000.,
+                }),
+                exit: None,
+            },
+        };
+        let s = Snapshot::with_pictures(&scene, std::num::NonZeroU16::MIN, &pixels).unwrap();
+        s.passes(t)[0].draws[0].params
+    };
+    for t in [100_000, 200_000, 300_000] {
+        assert_eq!(sample(true, 0., 0., t), sample(false, 0., 0., t));
+    }
+    assert_eq!(sample(true, 0., 5., 0), sample(false, 0., 5., 0));
+    assert_eq!(sample(true, 15., 0., 0), sample(false, 15., 0., 0));
+    assert_eq!(sample(false, 0., 0., 0).position, [4.125, -1.875]);
+    for (time, left) in [(0, 3.), (400_000, 5.)] {
+        let d = sample(true, 360., 0., time);
+        assert_eq!(d.position, [left, -3.]);
+        assert_eq!(d.rotation, [1., 0.]);
+        assert_eq!(d.anchor, [0.; 2]);
+    }
+}
+
+#[test]
+fn picture_snap_ignores_motion_outside_the_layer_and_rounds_negative_ties_up() {
+    let mut scene = nested();
+    parent(&mut scene).rate = exact(1, 2);
+    let l = layer(&mut scene, "child");
+    let mut transform = clip(l).1.clone();
+    transform.anchor = [Animated::Constant(0.), Animated::Constant(0.)];
+    transform.position = Position::Axes {
+        x: Animated::Keyframed(
+            vec![
+                key(0., -1.5),
+                key(1., -1.5),
+                key(499_998., -2.5),
+                key(500_000., -2.5),
+            ],
+            Extrapolation {
+                before: Extrapolate::Loop,
+                after: Extrapolate::Loop,
+            },
+        ),
+        y: Animated::Constant(0.),
+    };
+    l.input = LayerInput::Picture {
+        picture: PictureSource {
+            key: 1,
+            extent: (1, 1),
+            frame: None,
+        },
+        transform,
+        snap_at_rest: true,
+        motion: Default::default(),
+    };
+    for (start, t, expected) in [(Exact::ZERO, 0, -1.), (exact(499_999, 2), 500_000, -2.)] {
+        parent(&mut scene).source_in = start;
+        let pixels = [(1, std::sync::Arc::new(vec![0; 4]))].into();
+        let s = Snapshot::with_pictures(&scene, std::num::NonZeroU16::MIN, &pixels).unwrap();
+        assert_eq!(s.passes(t)[0].draws[0].params.position[0], expected);
+    }
 }

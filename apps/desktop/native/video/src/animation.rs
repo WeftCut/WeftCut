@@ -105,6 +105,7 @@ pub(crate) struct Transform {
     extent: [f64; 2],
     frame: Option<AnchorFrame>,
     motion: EdgeMotion,
+    snap_at_rest: bool,
     fade: [f64; 2],
     crop: [f32; 4],
 }
@@ -115,6 +116,7 @@ impl Transform {
         size: (u32, u32),
         frame: Option<AnchorFrame>,
         motion: EdgeMotion,
+        snap_at_rest: bool,
     ) -> Self {
         let extent = |px: u32, flipped: bool| {
             if flipped {
@@ -126,6 +128,7 @@ impl Transform {
         Self {
             frame,
             motion,
+            snap_at_rest,
             position: value.position.into(),
             anchor: value.anchor.map(Into::into),
             scale: value.scale.map(Into::into),
@@ -142,24 +145,46 @@ impl Transform {
 
     pub fn sample(&self, canvas: (u32, u32), t: f64, span: f64) -> super::DrawParams {
         let pos = self.position.at(t);
-        let (sin, cos) = self.rotation.at(t).to_radians().sin_cos();
+        let degrees = self.rotation.at(t);
+        let (sin, cos) = degrees.to_radians().sin_cos();
         let fade = |us: f64, d: f64| if d > 0. { (us / d).clamp(0., 1.) } else { 1. };
         let (opacity, dy) = self.motion.sample(t, span);
         let alpha =
             self.opacity.at(t) * opacity * fade(t, self.fade[0]) * fade(span - t, self.fade[1]);
-        super::DrawParams {
-            anchor: std::array::from_fn(|i| {
-                let fraction = self.anchor[i].at(t);
-                self.frame.map_or(fraction, |f| {
-                    (f.origin[i] + fraction * f.size[i]) / self.extent[i].abs()
-                }) as f32
-            }),
-            position: [pos.x as f32, (pos.y + dy) as f32],
-            extent: std::array::from_fn(|i| (self.scale[i].at(t) * self.extent[i]) as f32),
+        let anchor: [f64; 2] = std::array::from_fn(|i| {
+            let fraction = self.anchor[i].at(t);
+            self.frame.map_or(fraction, |f| {
+                (f.origin[i] + fraction * f.size[i]) / self.extent[i].abs()
+            })
+        });
+        let position = [pos.x, pos.y + dy];
+        let extent: [f64; 2] = std::array::from_fn(|i| self.scale[i].at(t) * self.extent[i]);
+        let stationary = |time| {
+            let p = self.position.at(time);
+            [p.x, p.y + self.motion.sample(time, span).1] == position
+        };
+        let mut draw = super::DrawParams {
+            anchor: anchor.map(|v| v as f32),
+            position: position.map(|v| v as f32),
+            extent: extent.map(|v| v as f32),
             rotation: [cos as f32, sin as f32],
             alpha: alpha.clamp(0., 1.) as f32,
             crop: self.crop,
             ..super::DrawParams::rect(canvas, canvas)
+        };
+        // Sample both sides in layer time so a seek and continuous playback agree.
+        if self.snap_at_rest
+            && degrees % 360. == 0.
+            && stationary((t - 1.).max(0.))
+            && stationary((t + 1.).min(span))
+        {
+            // Rebase at the rounded corner before narrowing. Reconstructing a fractional
+            // pivot in the shader would put samples off their texel centres.
+            draw.anchor = [0.; 2];
+            draw.rotation = [1., 0.];
+            draw.position =
+                std::array::from_fn(|i| (position[i] - anchor[i] * extent[i] + 0.5).floor() as f32);
         }
+        draw
     }
 }

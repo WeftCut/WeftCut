@@ -15,8 +15,13 @@ use std::{
 use weftcut_video::{description::*, PlanError};
 use wire::*;
 
-/// Host decisions by layer ID. A present None skips the layer.
-pub type Pictures = BTreeMap<String, Option<PictureSource>>;
+#[derive(Clone, Default)]
+pub struct Pictures {
+    /// Host decisions by layer ID. A present None skips the layer.
+    pub layers: BTreeMap<String, Option<PictureSource>>,
+    /// Round stationary, unrotated text to composition pixels.
+    pub snap_at_rest: bool,
+}
 
 /// A document error or a reason to use the fallback renderer.
 #[derive(Debug)]
@@ -263,7 +268,7 @@ impl<'a> Builder<'a> {
                         id,
                         interval.end.saturating_sub(interval.start) as f64,
                     )?;
-                    match self.pictures.get(id) {
+                    match self.pictures.layers.get(id) {
                         None => {
                             self.missing.push(id.to_owned());
                             continue;
@@ -273,6 +278,7 @@ impl<'a> Builder<'a> {
                             picture: *picture,
                             transform: transform(params)?,
                             motion,
+                            snap_at_rest: self.pictures.snap_at_rest,
                         },
                     }
                 };

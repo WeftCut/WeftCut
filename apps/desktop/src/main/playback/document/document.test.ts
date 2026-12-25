@@ -1370,3 +1370,62 @@ test('a failed hardware decoder stays on planes during a further reduction and a
   expect(events.at(-1)).toMatchObject({ kind: 'denied', reason })
   expect(w.stages).toHaveLength(3)
 })
+
+test('picture refusal cancels the current preparation and has no target while parked', async () => {
+  let pending!: AbortSignal
+  const { doc, events, flush, stages } = setup({ pictures: async (_, signal) => {
+    pending = signal
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve(undefined)))
+  } })
+  await flush()
+  doc.pictureRefused('TextPageGone')
+  expect(pending.aborted).toBe(true)
+  await flush()
+  expect(stages()).toEqual([])
+  expect(events.at(-1)).toMatchObject({ kind: 'refused' })
+  doc.availability('monitor')
+  doc.pictureRefused('TextPageGone')
+  doc.fontsChanged()
+  expect(events.at(-1)).toMatchObject({ kind: 'parked' })
+})
+
+test('cancellation as the provider returns stops assembly', async () => {
+  const controller = new AbortController()
+  const { host, p } = setup({ pictures: async () => { controller.abort(); return {} } })
+  const preparation = new Preparation(host, new Set())
+  await expect(preparation.prepare(projectPicture(p, 1), controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+})
+
+test('a font notification consumes a queued edit once and never retries the superseded projection', async () => {
+  const { script, doc, events, flush, workers } = setup()
+  await flush()
+  const worker = workers[0]
+  worker.serve()
+  const prior = worker.last.revision
+  script.edit(p => { root(p).width += 2 })
+  doc.fontsChanged()
+  expect(events.at(-1)).toMatchObject({ kind: 'preparing', revision: prior + 1n })
+  await flush()
+  expect(events.filter(e => e.kind === 'preparing')).toHaveLength(2)
+  expect(worker.stages.map(s => s.revision)).toEqual([prior, prior + 1n])
+  expect(worker.park).not.toHaveBeenCalled()
+})
+
+test('font invalidation during preparation keeps the serving worker until a successor is staged', async () => {
+  const { host, doc, workers, flush } = setup()
+  await flush()
+  const worker = workers[0]
+  worker.serve()
+  const pending: AbortSignal[] = []
+  host.pictures = async (_, signal) => {
+    pending.push(signal)
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve(undefined)))
+  }
+  doc.fontsChanged()
+  await flush()
+  doc.fontsChanged()
+  await flush()
+  expect(pending.map(s => s.aborted)).toEqual([true, false])
+  expect(worker.park).not.toHaveBeenCalled()
+  doc.detach()
+})

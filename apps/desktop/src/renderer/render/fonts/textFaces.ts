@@ -72,7 +72,7 @@ function drawableLeaves(text: TextFontRequest): string[] {
 
 /// The catalog face of each leaf of the layer's family list that resolves, in
 /// list order. Bundled leaves are not in the catalog.
-function resolvedFaces(text: TextFontRequest, index: FontIndex): FaceIndexEntry[] {
+export function resolvedFaces(text: TextFontRequest, index: FontIndex): FaceIndexEntry[] {
   const out: FaceIndexEntry[] = [];
   for (const leaf of drawableLeaves(text)) {
     if (isBundledFamily(leaf)) continue;

@@ -12,6 +12,7 @@ import { json, playbackLog, type Log } from './log'
 import { pageClock } from './playhead'
 import { inspection, viewer } from './policy'
 import type { SurfaceChannel } from './iosurface'
+import { createTextPictures } from './text'
 import { createViewer, type ViewerPage } from './viewer'
 
 export interface Desktop {
@@ -67,6 +68,8 @@ export function createPlayback(desktop: Desktop) {
   let disabled = false
   let quitting = false
   let attached: ProjectSource | undefined
+  const text = desktop.viewer && createTextPictures(message => desktop.viewer!.send(message),
+    () => document.fontsChanged(), reason => document.pictureRefused(reason))
   const clock = pageClock(message => {
     try { desktop.control(message) }
     catch { log.line('Editor document unavailable', true) }
@@ -95,6 +98,7 @@ export function createPlayback(desktop: Desktop) {
     retryBytes = false
     attached = undefined
     document.detach()
+    text?.clear()
   }
 
   function attach() {
@@ -118,6 +122,7 @@ export function createPlayback(desktop: Desktop) {
   }
 
   const document = createDocument({
+    pictures: text?.prepare,
     mode: page ? 'viewer' : inspection.mode,
     get delivery() { return delivery },
     requireHardware: inspection.requireHardware,
@@ -151,7 +156,7 @@ export function createPlayback(desktop: Desktop) {
       let binding: bigint | undefined
       let replaced = false
       return (desktop.start ?? startWorker)({
-        ...desktop.process, rendezvous: channel,
+        ...desktop.process, rendezvous: channel, pullPicture: text?.pullPicture,
         launch: { ...(page ? viewer.launch(delivery) : inspection.launch), ...options, delivery, worker },
         sampleOnBackpressure: true,
         deadlines: inspection.deadlines, queue: page ? viewer.queue : inspection.queue, tailBytes: inspection.tailBytes,
@@ -207,7 +212,7 @@ export function createPlayback(desktop: Desktop) {
     event(event) {
       log.document(event)
       if (event.kind !== 'parked') desktop.documentEvent?.(event)
-      if (event.kind === 'resumed') return
+      if (!watching || event.kind === 'resumed') return
       if ('view' in event) {
         const scope = { view: String(event.view), revision: String(event.revision) }
         if (event.kind === 'preparing' || event.kind === 'parked') current?.reset()
@@ -245,8 +250,10 @@ export function createPlayback(desktop: Desktop) {
       watching = true
       attach()
     },
+    textAnswer: text?.receive,
     editorGone() {
       watching = false
+      text?.gone()
       detach()
       document.availability('available')
       page?.gone()

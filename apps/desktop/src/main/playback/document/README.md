@@ -60,6 +60,13 @@ during launch and shutdown. A replacement can overlap a retiring process.
 Keep each launch's reservations until the supervisor releases them.
 See the [governor's decoder credits by source kind](../governor/README.md#decoder-credits).
 
+An optional `pictures` provider receives the projected compositions and the
+attempt signal. The prepared stage keeps the bindings across decoder retries.
+A `PictureRefusal` during preparation or `pictureRefused` during a pull parks
+the worker and reports the reason. Invalidate affected descriptions before
+calling `fontsChanged()`. This prepares the current revision again, keeping
+the last submitted frame visible until the next opening delivers.
+
 ## Delivery
 
 A revision starts at `preparing`. `staged` means the supervisor sent Stage.

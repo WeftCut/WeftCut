@@ -112,6 +112,16 @@ round trip, transparent RGB clears, and translucent RGB approximates
 `round(channel * alpha / 255)` within one code value including half-float
 rounding. Fractional placement uses the same linear sampler as stills.
 
+Set `snap_at_rest` to false for authored placement. When true, a whole
+turn (including zero) with stationary position rounds the transformed
+quad origin to the nearest composition pixel, half toward positive
+infinity. The draw uses that corner as its pivot. Position includes edge
+travel and must be equal at the sample and one local microsecond to
+either side, limited to the layer span. This gives identical placement on
+seek and playback. The editor compares with its last composite instead,
+so it can round a seek into a slide and leave the first stopped frame
+unsnapped. Scale and opacity changes alone allow snapping.
+
 `AnchorFrame` puts the pivot at `origin + anchor * size` in natural pixels
 before scale and rotation. Omit it for the whole image. Each end of a picture
 layer can specify a `Fade` with its own span in layer-local microseconds

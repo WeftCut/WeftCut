@@ -10,6 +10,18 @@
 import { faceAlias } from "../../../shared/fonts/resolve";
 import type { FaceRef } from "../../../shared/fonts/types";
 
+let observers: WeakMap<FontFaceSet, () => void> | undefined;
+
+export function observeRegistrations(faceSet: FontFaceSet, changed: () => void): void {
+  observers ??= new WeakMap();
+  observers.set(faceSet, changed);
+}
+
+export function bundledRegistration(faceSet: FontFaceSet, families: string[]) {
+  const pending = families.map(family => registrations.get(faceSet)?.get(family));
+  if (pending.every(value => value !== undefined)) return Promise.all(pending);
+}
+
 const registrations = new WeakMap<FontFaceSet, Map<string, Promise<void>>>();
 
 /// Bundled fonts, registered under their own family names (family → bytes).
@@ -42,6 +54,7 @@ export async function loadFontsIntoFaceSet(
       return pending;
     }),
   );
+  observers?.get(faceSet)?.();
 }
 
 /// A catalog face to register, and where its bytes come from: IPC on the main
@@ -60,6 +73,15 @@ interface CatalogFace {
 }
 
 const catalogFaces = new WeakMap<FontFaceSet, Map<string, CatalogFace>>();
+
+// Failed slots are removed for retry. Keep their outcome until the next
+// sync so a later reader can distinguish failure from a pending registration.
+const failedFaces = new WeakMap<FontFaceSet, Set<string>>();
+
+export function hasFailedFace(faceSet: FontFaceSet, refs: readonly FaceRef[]): boolean {
+  const failed = failedFaces.get(faceSet);
+  return refs.some(ref => failed?.has(ref.sha256));
+}
 
 /// The FontFace descriptors of a catalog face: its weight (a variable face's
 /// `wght` range as "min max", so the browser sets the axis to the asked
@@ -83,6 +105,7 @@ export async function syncFaces(faceSet: FontFaceSet, faces: readonly FaceLoad[]
     catalogFaces.set(faceSet, registered);
   }
   const entries = registered;
+  failedFaces.delete(faceSet);
   const wanted = new Set(faces.map(f => f.ref.sha256));
   for (const [sha, entry] of entries) {
     if (wanted.has(sha)) continue;
@@ -109,7 +132,12 @@ export async function syncFaces(faceSet: FontFaceSet, faces: readonly FaceLoad[]
             return false;
           }
         })().then(ok => {
-          if (!ok && entries.get(ref.sha256) === slot) entries.delete(ref.sha256);
+          if (!ok && entries.get(ref.sha256) === slot) {
+            const failed = failedFaces.get(faceSet) ?? new Set<string>();
+            failed.add(ref.sha256);
+            failedFaces.set(faceSet, failed);
+            entries.delete(ref.sha256);
+          }
           return ok;
         });
         entries.set(ref.sha256, slot);
@@ -118,6 +146,7 @@ export async function syncFaces(faceSet: FontFaceSet, faces: readonly FaceLoad[]
       return (await entry.settled) ? null : ref.sha256;
     }),
   );
+  observers?.get(faceSet)?.();
   return results.filter((sha): sha is string => sha !== null);
 }
 

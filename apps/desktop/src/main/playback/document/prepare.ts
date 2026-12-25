@@ -86,6 +86,8 @@ export class Preparation {
       return { id, path, item, video }
     })))
     signal.throwIfAborted()
+    const pictures = await this.host.pictures?.(document.compositions, signal)
+    signal.throwIfAborted()
     const assemble = (degrade?: Degradation): Prepared => {
       const dropped = new Set(degrade?.layerIds)
       const paths: Record<string, string> = {}
@@ -119,7 +121,7 @@ export class Preparation {
         params.media = alias
       }
       return {
-        renderDivisor, project: { ...document, compositions, media_pool: pool } as unknown as Spec['project'], paths,
+        pictures, renderDivisor, project: { ...document, compositions, media_pool: pool } as unknown as Spec['project'], paths,
         degrade,
         reduce: decision => {
           const moved = decision.layerIds.filter(id => active.get(id)?.decodePath.lane === 'd3d11va')
@@ -139,6 +141,7 @@ export class Preparation {
 }
 
 export type Prepared = {
+  pictures?: Spec['pictures']
   renderDivisor: number
   project: Spec['project']
   paths: Record<string, string>

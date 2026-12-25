@@ -1,20 +1,24 @@
+import { getEventListeners } from 'node:events'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from '../../../shared/keyframe'
 import { MIB } from '../../../shared/performance-settings'
 import { previewDecoderMiB } from '../../previewGpuBudget'
-import { rootComposition } from '../../state/model'
+import { textParamsDefault } from '../../state/mutations/add'
+import { maxPictureSide } from './text'
+import { rootComposition, type TextParams } from '../../state/model'
 import * as attachment from '../document'
 import type { DocumentEvent } from '../document'
 import { Script, stagedVideos, timeline } from '../document/testing/fixture'
 import { accepted, setup } from '../governor/testing/budgets'
 import { WireError } from '../wire'
-import { version } from '../wire/codec'
+import { maxSupplyBytes, version } from '../wire/codec'
 import type { Host } from '../worker'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { capacity, ended, inspection as published, picture, plan, ready, refused, sample } from '../worker/testing/scripted'
 import { createPlayback, type Desktop } from '.'
 import { installation, inspection, viewer } from './policy'
 import { proxyFiles } from './files'
-import type { Control, Open } from '../../../shared/nativeViewer'
+import type { Control, Open, TextCommand } from '../../../shared/nativeViewer'
 import { device } from './testing/device'
 
 beforeEach(() => { vi.useFakeTimers() })
@@ -1776,3 +1780,379 @@ test.each(['bytes', 'resource'] as const)('a degraded %s denial stays quiet and 
   expect(worker.stages).toHaveLength(4)
   expect(lanes()).toEqual(['d3d11va', 'd3d11va'])
 })
+
+function titles(send?: (message: TextCommand) => void) {
+  const requests: TextCommand[] = []
+  const f = fixture({ viewer: { gpu: null, luid: null, send(message) {
+    if (message.kind === 'describe' || message.kind === 'raster' || message.kind === 'forget') {
+      requests.push(message)
+      send?.(message)
+    }
+  }, texture: vi.fn() } })
+  const { project, app } = f
+  const root = rootComposition(project.project)
+  const base = root.tracks[0].layers[0]
+  const make = (id: string, content: string) => ({ ...base, id, params: textParamsDefault(content, root) })
+  const child = Object.values(project.project.compositions).find(c => c !== root)!
+  child.tracks[0].layers = [make('inside', 'Tide')]
+  root.tracks[0].layers = [make('first', 'Tide'), make('next', 'Moon'), { ...make('off', 'Wind'), enabled: false }]
+  root.tracks[1].layers = [make('hidden', 'Rain')]
+  root.transitions = []
+  const title = (p: typeof project.project) => rootComposition(p).tracks[0].layers[0].params as TextParams
+  const descriptions = () => requests.filter(r => r.kind === 'describe')
+  const pulls = () => requests.filter(r => r.kind === 'raster')
+  async function reply(picture: unknown, id = descriptions().at(-1)!.id) {
+    app.textAnswer!({ kind: 'description', id, picture })
+    await flush()
+  }
+  app.editorLoaded()
+  return { ...f, requests, descriptions, pulls, reply, title }
+}
+
+const tile = { key: 'a', width: 2, height: 1, frame: { x: -0.25, y: 1, width: 2.5, height: 3 } }
+
+test('the reachable texts share both description and worker key, then only the edited title changes', async () => {
+  const { app, project, title, workers, launches, reply, descriptions, pulls, control, requests } = titles()
+  await flush()
+  expect(descriptions().map(r => r.text.content)).toEqual(['Tide'])
+  const first = descriptions()[0]
+  await reply(tile)
+  await reply(null)
+  const worker = workers[0]
+  const get = (id: string) => worker.last.pictures![id]!
+  const key = get('first').key
+  expect(launches[0].launch.storeBytes).toBe(viewer.storeBytes)
+  expect(worker.last.pictures).toEqual({ first: { ...tile, key }, inside: { ...tile, key }, next: null })
+  expect(pulls()).toEqual([])
+  const pending = launches[0].pullPicture!(get('inside'), new AbortController().signal)
+  expect(pulls()).toEqual([{ kind: 'raster', id: expect.any(String), description: first.id }])
+  const bytes = new Uint8Array(tile.width * tile.height * 4)
+  app.textAnswer!({ id: pulls()[0].id, kind: 'pixels', bytes })
+  expect(await pending).toBe(bytes)
+  worker.serve()
+  requests.length = 0
+  project.edit(p => {
+    const t = title(p)
+    t.intro = 'SlideDown'
+    t.outro = 'FadeOut'
+    t.opacity = { mode: 'Static', value: 0.3 }
+    t.transform.rotation_deg = { mode: 'Static', value: 15 }
+    rootComposition(p).tracks[0].layers[0].t_end_us++
+  })
+  await flush()
+  expect(worker.stages).toHaveLength(2)
+  expect(get('first').key).toBe(key)
+  expect(requests).toEqual([])
+  worker.serve()
+  for (const [i, patch] of [{ content: 'Mist' }, { letter_spacing: 2 }, { box_w: 100 }].entries()) {
+    project.edit(p => Object.assign(title(p), patch))
+    await flush()
+    expect(descriptions()).toHaveLength(i + 1)
+    expect(descriptions()[i].text).toMatchObject(patch)
+    await reply({ ...tile, key: 'edit' + i })
+    expect(get('first').key).not.toBe(get('inside').key)
+    expect(get('inside').key).toBe(key)
+    worker.serve()
+  }
+  const revision = worker.last.revision
+  const old = get('first').key
+  const fonts = { kind: 'fonts', ids: [descriptions().at(-1)!.id] }
+  app.textAnswer!(fonts)
+  await flush()
+  expect(descriptions()).toHaveLength(4)
+  await reply({ ...tile, key: 'new face' })
+  expect(get('first').key).not.toBe(old)
+  expect(worker.last.revision).toBe(revision)
+  worker.serve()
+  app.textAnswer!(fonts)
+  await flush()
+  expect(descriptions()).toHaveLength(4)
+  expect(worker.park).not.toHaveBeenCalled()
+  expect(workers).toHaveLength(1)
+  expect(control.mock.calls.flat().map(m => m.kind)).not.toContain('clear')
+})
+
+test('a constant keyed fill describes its ink and empty keys refuse without a page request', async () => {
+  const { project, title, descriptions, events, workers, reply } = titles()
+  await flush()
+  await reply(tile)
+  await reply(null)
+  workers[0].serve()
+  const value = { r: 7, g: 35, b: 85, a: 120 }
+  project.edit(p => {
+    title(p).color = { mode: 'Keyframed', extrapolate: HOLD_EXTRAPOLATION,
+      value: [{ id: 'ink', t_us: 0, value, segment: { kind: 'Linear' },
+        continuity: 'Broken', in: inIdentity(), out: outIdentity() }] }
+  })
+  await flush()
+  expect(descriptions().at(-1)?.text.color).toEqual(value)
+  await reply({ ...tile, key: 'ink' })
+  workers[0].serve()
+  project.edit(p => {
+    title(p).color = { mode: 'Keyframed', extrapolate: HOLD_EXTRAPOLATION, value: [] }
+  })
+  await flush()
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextColor' } } })
+  expect(descriptions()).toHaveLength(3)
+})
+
+test('a lost page during send refuses without leaving a pending request', async () => {
+  const { events, requests, launches } = titles(() => { throw Error('detached') })
+  await flush()
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextUnavailable' } } })
+  expect(requests.map(r => r.kind)).toEqual(['describe', 'forget'])
+  expect(launches).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('a font change retires a pending stage and its pull before requesting a new layout', async () => {
+  const { app, workers, requests, descriptions, launches, pulls, reply, events } = titles()
+  await flush()
+  await reply(tile)
+  await reply(null)
+  const worker = workers[0]
+  const revision = worker.last.revision
+  const pull = launches[0].pullPicture!
+  const controller = new AbortController()
+  worker.park.mockImplementation(() => { controller.abort(); return true })
+  const unknown = pull({ key: 0n, width: 2, height: 1 }, controller.signal)
+  expect(pulls()).toEqual([])
+  expect(await unknown).toBeNull()
+  const pending = pull(worker.last.pictures!.first!, controller.signal)
+  app.textAnswer!({ kind: 'fonts', ids: [descriptions()[0].id] })
+  await flush()
+  expect(worker.park).toHaveBeenCalledOnce()
+  expect(await pending).toBeNull()
+  expect(requests.at(-1)).toMatchObject({ kind: 'describe', text: { content: 'Tide' } })
+  app.textAnswer!({ kind: 'pixels', id: pulls()[0].id, bytes: new Uint8Array(8) })
+  await reply({ ...tile, key: 'changed' })
+  expect(worker.stages.map(s => s.revision)).toEqual([revision, revision])
+  expect(events.map(e => e.kind)).not.toContain('refused')
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('only a matching description can complete preparation', async () => {
+  const { app, events, descriptions, requests, launches } = titles()
+  await flush()
+  const id = descriptions()[0].id
+  for (const answer of [null, { kind: 'fonts', ids: 5 }, { kind: 'fonts', ids: [id] }]) app.textAnswer!(answer)
+  app.textAnswer!({ kind: 'unavailable', id, picture: tile })
+  await flush()
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextUnavailable' } } })
+  expect(requests.at(-1)).toEqual({ kind: 'forget', ids: [id] })
+  expect(launches).toEqual([])
+})
+
+test('supersession, duplicate answers, reload and silence never complete another request', async () => {
+  const { app, events, workers, requests, project, title, descriptions, reply, control } = titles()
+  await flush()
+  const first = descriptions()[0]
+  project.edit(p => { title(p).content = 'Snow' })
+  await flush()
+  expect(requests).toContainEqual({ kind: 'forget', ids: [first.id] })
+  const second = descriptions().at(-1)!
+  expect(second.text.content).toBe('Snow')
+  await reply(tile, first.id)
+  expect(descriptions()).toHaveLength(2)
+  await reply(tile, second.id)
+  const third = descriptions().at(-1)!
+  await reply(null, second.id)
+  expect(descriptions()).toHaveLength(3)
+  control.mockClear()
+  app.editorGone()
+  expect(control).not.toHaveBeenCalled()
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextPageGone' } } })
+  app.editorLoaded()
+  await flush()
+  await reply(tile, third.id)
+  expect(descriptions()).toHaveLength(4)
+  await vi.advanceTimersByTimeAsync(viewer.textDeadlineMs)
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextTimeout' } } })
+  await reply(tile)
+  expect(workers).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+test('the store charges distinct keys before stage, including separate placements with a shared key', async () => {
+  const { workers, pulls, events, reply, project, title } = titles()
+  const full = { ...tile, width: maxPictureSide, height: Number(viewer.storeBytes / 4n) / maxPictureSide }
+  await flush()
+  await reply(full)
+  await reply({ ...full, frame: { ...tile.frame, x: 50 } })
+  const worker = workers[0]
+  expect(worker.last.pictures!.next).toEqual({ ...worker.last.pictures!.first, frame: { ...tile.frame, x: 50 } })
+  worker.serve()
+  project.edit(p => { title(p).content = 'Beach' })
+  await flush()
+  await reply({ ...tile, key: 'extra' })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextStore' } } })
+  expect(pulls()).toEqual([])
+  expect(worker.stages).toHaveLength(1)
+  expect(worker.park).toHaveBeenCalledOnce()
+})
+
+test.each([
+  ['TextKey', { key: 1 }], ['TextKey', { key: '' }],
+  ['TextExtent', { width: 0 }], ['TextExtent', { height: -1 }], ['TextExtent', { width: 1.5 }],
+  ['TextExtent', { width: maxPictureSide + 1 }], ['TextExtent', { height: maxPictureSide + 1 }],
+  ['TextExtent', { width: maxPictureSide, height: Number(maxSupplyBytes / 4n) / maxPictureSide + 1 }],
+  ['TextFrame', { frame: undefined }], ['TextFrame', { frame: { ...tile.frame, x: NaN } }],
+  ['TextFrame', { frame: { ...tile.frame, y: Infinity } }], ['TextFrame', { frame: { ...tile.frame, width: Infinity } }],
+  ['TextFrame', { frame: { ...tile.frame, height: Infinity } }], ['TextFrame', { frame: { ...tile.frame, width: 0 } }],
+  ['TextFrame', { frame: { ...tile.frame, height: -1 } }],
+])('invalid page data refuses %s for %j before launch', async (other, patch) => {
+  const { reply, events, launches } = titles()
+  await flush()
+  await reply({ ...tile, ...patch })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other } } })
+  expect(launches).toEqual([])
+})
+
+test.each([{ width: 1 }, { height: 3 }])('conflicting extents for one key refuse before stage %j', async patch => {
+  const { reply, events, launches } = titles()
+  await flush()
+  await reply(tile)
+  await reply({ ...tile, ...patch })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextConflict' } } })
+  expect(launches).toEqual([])
+})
+
+test('a font refresh cannot resize a key already resident on the worker', async () => {
+  const { app, descriptions, reply, events, workers } = titles()
+  await flush()
+  await reply(tile)
+  await reply(null)
+  workers[0].serve()
+  app.textAnswer!({ kind: 'fonts', ids: [descriptions()[0].id] })
+  await flush()
+  await reply({ ...tile, height: 3 })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextConflict' } } })
+  expect(workers[0].stages).toHaveLength(1)
+})
+
+test.each(['short', 'wrong type', 'silent', 'aborted', 'unavailable'] as const)('a %s raster reply never supplies pixels', async mode => {
+  const { app, events, reply, launches, workers, pulls } = titles()
+  await flush()
+  await reply(tile)
+  await reply(null)
+  const controller = new AbortController()
+  const result = launches[0].pullPicture!(workers[0].last.pictures!.first!, controller.signal)
+  const id = pulls()[0].id
+  if (mode === 'silent') await vi.advanceTimersByTimeAsync(viewer.textDeadlineMs)
+  if (mode === 'aborted') controller.abort()
+  app.textAnswer!({ id, kind: mode === 'unavailable' ? 'unavailable' : 'pixels', bytes: mode === 'short' ? new Uint8Array(7)
+    : mode === 'wrong type' ? new Uint8ClampedArray(8) : new Uint8Array(8) })
+  expect(await result).toBeNull()
+  if (mode === 'aborted') expect(events.at(-1)?.kind).toBe('staged')
+  else expect(events.at(-1)).toMatchObject({ kind: 'refused',
+    reason: { refused: { other: mode === 'silent' ? 'TextTimeout' : 'TextPixels' } } })
+})
+
+test('inspection leaves text decisions to the adapter without contacting a page', async () => {
+  const { project, app, launches, workers } = fixture()
+  const root = rootComposition(project.project)
+  root.tracks[0].layers[0].params = textParamsDefault('Frost', root)
+  app.editorLoaded()
+  await flush()
+  expect(app.textAnswer).toBeUndefined()
+  expect(launches[0].pullPicture).toBeUndefined()
+  expect(workers[0].last.pictures).toBeUndefined()
+})
+
+test('a failed face refuses immediately and leaves no request for page loss to refuse again', async () => {
+  const { app, descriptions, events, requests, launches } = titles()
+  await flush()
+  const { id } = descriptions()[0]
+  app.textAnswer!({ kind: 'faceUnavailable', id })
+  await flush()
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextFaceUnavailable' } } })
+  expect(requests.at(-1)).toEqual({ kind: 'forget', ids: [id] })
+  expect(launches).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
+  app.editorGone()
+  expect(events.filter(e => e.kind === 'refused')).toHaveLength(1)
+})
+
+test('retired titles release their page styles and keys and need a fresh description on return', async () => {
+  const { project, requests, pulls, descriptions, launches, workers, reply } = titles()
+  await flush()
+  await reply(tile)
+  await reply({ ...tile, key: 'b' })
+  const worker = workers[0]
+  const moon = worker.last.pictures!.next!
+  worker.serve()
+  project.edit(p => { rootComposition(p).tracks[0].layers[1].enabled = false })
+  await flush()
+  expect(requests.at(-1)).toEqual({ kind: 'forget', ids: [descriptions()[1].id] })
+  const retired = launches[0].pullPicture!(moon, new AbortController().signal)
+  expect(pulls()).toEqual([])
+  expect(await retired).toBeNull()
+  worker.serve()
+  project.edit(p => { rootComposition(p).tracks[0].layers[1].enabled = true })
+  await flush()
+  expect(descriptions().map(r => r.text.content)).toEqual(['Tide', 'Moon', 'Moon'])
+  await reply({ ...tile, key: 'b' })
+  expect(worker.last.pictures!.next!.key).not.toBe(moon.key)
+})
+
+test('changing projects releases all page styles, bindings and interned keys', async () => {
+  const { app, requests, pulls, descriptions, launches, workers, reply } = titles()
+  await flush()
+  await reply(tile)
+  await reply(null)
+  const old = workers[0].last.pictures!.first!
+  workers[0].serve()
+  app.workspaceChanging()
+  expect(requests.at(-1)).toEqual({ kind: 'forget', ids: descriptions().map(r => r.id) })
+  const retired = launches[0].pullPicture!(old, new AbortController().signal)
+  expect(pulls()).toEqual([])
+  expect(await retired).toBeNull()
+  app.workspaceOpened()
+  await flush()
+  expect(descriptions()).toHaveLength(3)
+  await reply(tile)
+  await reply(null)
+  expect(workers[1].last.pictures!.first!.key).not.toBe(old.key)
+})
+
+test('an answer followed immediately by detach cannot continue or seed the next project', async () => {
+  const { app, descriptions, requests } = titles()
+  await flush()
+  const id = descriptions()[0].id
+  app.textAnswer!({ kind: 'description', id, picture: tile })
+  app.workspaceChanging()
+  await flush()
+  expect(requests).toEqual([descriptions()[0], { kind: 'forget', ids: [id] }])
+})
+
+test.each(['answer', 'failure', 'cancel after invalid answer'])(
+  'an older pull and a new description settle independently on %s', async mode => {
+    const { app, project, title, workers, launches, reply, pulls, requests, events } = titles()
+    await flush()
+    await reply(tile)
+    await reply(null)
+    const worker = workers[0]
+    const { launch } = launches[0]
+    worker.send({ kind: 'HelloAck', body: { ...version, features: [], mode: launch.mode, delivery: 'bytes', limits: launch } })
+    worker.serve()
+    const controller = new AbortController()
+    const pull = launches[0].pullPicture!(worker.last.pictures!.first!, controller.signal)
+    const id = pulls()[0].id
+    project.edit(p => { title(p).content = 'Swell' })
+    await flush()
+    expect(requests.at(-1)).toMatchObject({ kind: 'describe', text: { content: 'Swell' } })
+    const bytes = new Uint8Array(8)
+    if (mode === 'answer') app.textAnswer!({ kind: 'pixels', id, bytes })
+    else {
+      if (mode === 'cancel after invalid answer') app.textAnswer!({ kind: 'unavailable', id })
+      controller.abort()
+      if (mode === 'failure') worker.send({ kind: 'Failure', reason: { kind: 'boundary' } })
+    }
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([])
+    expect(await pull).toBe(mode === 'answer' ? bytes : null)
+    await reply({ ...tile, key: 'fresh' })
+    expect(workers.at(-1)!.last.pictures!.first!.key).not.toBe(worker.stages[0].pictures!.first!.key)
+    expect(workers).toHaveLength(mode === 'failure' ? 2 : 1)
+    expect(events.map(e => e.kind)).not.toContain('refused')
+    expect(vi.getTimerCount()).toBe(0)
+  })

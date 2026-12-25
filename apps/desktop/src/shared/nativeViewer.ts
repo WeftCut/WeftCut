@@ -1,8 +1,11 @@
+import type { RasterText } from './rasterText'
+
 export const viewerIpc = {
   argument: '--weftcut-native-viewer',
   clockArgument: '--weftcut-native-clock',
   message: 'nativeViewer:message',
   release: 'nativeViewer:release',
+  text: 'nativeViewer:text',
   yielded: 'nativeViewer:yielded',
   availability: 'nativeViewer:availability',
   observe: 'nativeViewer:observe',
@@ -78,7 +81,26 @@ export type ViewRevision = Pick<Opening, 'view' | 'revision'>
 export type Control = Open
   | { kind: 'preparing', scope?: ViewRevision }
   | { kind: 'clear', reason?: ViewEnd, makeRoom?: ViewRevision & { firstMs: number } }
-export type ViewerMessage = Control | { kind: 'picture', picture: PictureIdentity, bytes: Uint8Array }
+
+export interface TextDescription {
+  key: string
+  width: number
+  height: number
+  frame: { x: number, y: number, width: number, height: number }
+}
+
+export type TextCommand =
+  | { kind: 'describe', id: string, text: RasterText }
+  | { kind: 'raster', id: string, description: string }
+  | { kind: 'forget', ids: string[] }
+
+export type TextAnswer =
+  | { kind: 'description', id: string, picture: TextDescription | null }
+  | { kind: 'pixels', id: string, bytes: Uint8Array }
+  | { kind: 'unavailable' | 'faceUnavailable', id: string }
+  | { kind: 'fonts', ids: string[] }
+
+export type ViewerMessage = Control | TextCommand | { kind: 'picture', picture: PictureIdentity, bytes: Uint8Array }
 export type TextureTag = { type: typeof viewerIpc.texture, picture: PictureIdentity }
 export type ViewerRelease = PictureIdentity['id']
 
@@ -100,6 +122,8 @@ declare global {
 export interface ClockBridge {
   connect(control: (message: Control) => void): void
   observe(sample: Observation): void
+  text?(receive: (command: TextCommand) => void): void
+  answerText?(answer: TextAnswer): void
   availability?(value: Availability): void
   yielded?(scope: ViewRevision): void
   preloadStages?(): StageSnapshot<PreloadStage>

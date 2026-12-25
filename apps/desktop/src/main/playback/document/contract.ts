@@ -29,6 +29,7 @@ export type DocumentEvent =
   | Extract<Event, { kind: 'Picture' | 'Inspection' | 'Settled' }>
 
 export interface DocumentHost {
+  pictures?(compositions: import('./project').Projection['compositions'], signal: AbortSignal): Promise<Spec['pictures']>
   mode: Launch['mode']
   delivery: Launch['delivery']
   /** Shared delivery always requires hardware. */
@@ -55,6 +56,8 @@ export interface DocumentAttachment {
   reset(): void
   setRenderDivisor(divisor: number): void
   availability(value: Availability): void
+  fontsChanged(): void
+  pictureRefused(reason: string): void
   capacityChanged(onRetry?: () => void): void
   observe(sample: Parameters<Worker['observe']>[0]): boolean
 }

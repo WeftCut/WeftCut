@@ -112,6 +112,10 @@ const outputs = leadFrames + 1
 const generations = 2
 const pictures = outputs * generations
 export const viewer = {
+  // Allow one maximum-size title or several caption sheets.
+  storeBytes: BigInt(64 * MIB),
+  // Includes registration in progress. A failed face answers immediately.
+  textDeadlineMs: 10_000,
   policy: { ...inspection.policy, leadFrames },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
   page: {
@@ -137,6 +141,6 @@ export const viewer = {
   queue: { ...inspection.queue, records: inspection.queue.records + pictures },
   launch(delivery: Launch['delivery']) {
     const maxPayloadBytes = delivery === 'bytes' ? this.maxPayloadBytes : 0n
-    return { ...inspection.launch, pictures, maxPayloadBytes, pictureBytes: maxPayloadBytes * BigInt(pictures) }
+    return { ...inspection.launch, storeBytes: this.storeBytes, pictures, maxPayloadBytes, pictureBytes: maxPayloadBytes * BigInt(pictures) }
   },
 }

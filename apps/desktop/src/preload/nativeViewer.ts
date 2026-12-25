@@ -2,7 +2,7 @@
 import type { contextBridge, ipcRenderer, SharedTextureImported } from 'electron'
 import {
   pictureNow, pictureRing, viewerIpc, type BitmapDelivery, type ClockBridge, type Control, type Observation,
-  type PictureIdentity, type PreloadStage, type TextureTag, type ViewerMessage, type ViewerRelease,
+  type PictureIdentity, type PreloadStage, type TextCommand, type TextureTag, type ViewerMessage, type ViewerRelease,
 } from '../shared/nativeViewer'
 import type { SlotReader } from './slotReader'
 
@@ -97,6 +97,8 @@ export function installViewer(
   const viewer = args.includes(viewerIpc.argument)
   if (!viewer && !args.includes(viewerIpc.clockArgument)) return slots
   let control: ((message: Control) => void) | undefined
+  let text: Parameters<NonNullable<ClockBridge['text']>>[0] | undefined
+  let waiting: Exclude<TextCommand, { kind: 'forget' }> | undefined
   let port: MessagePort | undefined
   let received: (() => void) | undefined
   let departing = false
@@ -128,6 +130,12 @@ export function installViewer(
   if (viewer) {
     const send = latest((args: Parameters<NonNullable<ClockBridge['summary']>>) => ipc.invoke(viewerIpc.summary, ...args))
     if (stages) api.preloadStages = () => stages.snapshot()
+    api.text = receive => {
+      text = receive
+      if (waiting) receive(waiting)
+      waiting = undefined
+    }
+    api.answerText = answer => { if (!departing) ipc.send(viewerIpc.text, answer) }
     api.availability = value => { if (!departing) ipc.send(viewerIpc.availability, value) }
     api.yielded = scope => { if (!departing) ipc.send(viewerIpc.yielded, scope) }
     api.summary = (...args) => { void send(args) }
@@ -135,7 +143,12 @@ export function installViewer(
   bridge.exposeInMainWorld('__weftcutClock', api)
   ipc.on(viewerIpc.message, (_, message: ViewerMessage) => {
     if (message.kind === 'picture') void receiver?.bytes(message.picture, message.bytes)
-    else {
+    else if (message.kind === 'describe' || message.kind === 'raster' || message.kind === 'forget') {
+      // Until the first description is answered, main has no raster to pull.
+      if (text) text(message)
+      else if (message.kind !== 'forget') waiting = message
+      else if (waiting && message.ids.includes(waiting.id)) waiting = undefined
+    } else {
       current = message
       control?.(message)
     }

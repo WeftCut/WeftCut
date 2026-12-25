@@ -290,3 +290,34 @@ test('a fresh record per preload arrival replaces the oldest on every wrap', asy
   expect(overwritten).toBe(count - pictureLimit)
   expect(rows).toEqual(Array.from({ length: pictureLimit }, (_, i) => overwritten + i))
 })
+
+test('only a viewer relays text, independently of clock controls, including a request before page startup', () => {
+  const clock = install([viewerIpc.clockArgument]).bridge
+  expect(clock.text).toBeUndefined()
+  expect(clock.answerText).toBeUndefined()
+  const { ipc, bridge, addEventListener } = install([viewerIpc.argument])
+  const message = ipc.on.mock.calls[0][1]
+  const receive = vi.fn()
+  const describe = { kind: 'describe', id: '7', text: { content: 'Frost' } }
+  message({}, describe)
+  message({}, { kind: 'preparing' })
+  message({}, { kind: 'forget', ids: ['6'] })
+  bridge.text!(receive)
+  expect(receive).toHaveBeenCalledExactlyOnceWith(describe)
+  const raster = { kind: 'raster', id: '8', description: '7' }
+  message({}, raster)
+  expect(receive).toHaveBeenLastCalledWith(raster)
+  const answer = { kind: 'pixels' as const, id: '8', bytes: Uint8Array.of(1, 2, 3, 4) }
+  bridge.answerText!(answer)
+  expect(ipc.send).toHaveBeenCalledExactlyOnceWith(viewerIpc.text, answer)
+  addEventListener.mock.calls[0][1]()
+  bridge.answerText!(answer)
+  expect(ipc.send).toHaveBeenCalledOnce()
+  const cancelled = install([viewerIpc.argument])
+  const deliver = cancelled.ipc.on.mock.calls[0][1]
+  deliver({}, describe)
+  deliver({}, { kind: 'forget', ids: ['7'] })
+  const start = vi.fn()
+  cancelled.bridge.text!(start)
+  expect(start).not.toHaveBeenCalled()
+})

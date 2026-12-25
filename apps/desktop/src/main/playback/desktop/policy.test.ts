@@ -39,6 +39,12 @@ test('invalid viewer leads fail at launch and only E2E viewer modes read the ove
   }
 })
 
+test('the page picture limit matches the library', async () => {
+  const { maxPictureSide } = await import('./text')
+  const source = readFileSync('native/video/src/plan.rs', 'utf8')
+  expect(source).toContain('pub const MAX_PICTURE_SIDE: u32 = ' + maxPictureSide + ';')
+})
+
 test('the software range follows the worker factory and its media limit', async () => {
   const { threadLimits } = await policy('viewer')
   const factory = readFileSync('native/host/src/decoder.rs', 'utf8')

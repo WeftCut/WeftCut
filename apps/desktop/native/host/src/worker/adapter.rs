@@ -52,7 +52,10 @@ fn compile(
     if s.delivery == w::Delivery::SharedIosurface && !s.require_hardware {
         return Err(invalid("IOSurface output requires hardware"));
     }
-    let mut bindings = weftcut_project::Pictures::new();
+    let mut bindings = weftcut_project::Pictures {
+        snap_at_rest: true,
+        ..Default::default()
+    };
     for layer in s.pictures {
         let picture = layer
             .picture
@@ -61,7 +64,7 @@ fn compile(
                 extent: (p.width, p.height),
                 frame: p.frame.map(pictures::frame),
             });
-        if bindings.insert(layer.layer_id, picture).is_some() {
+        if bindings.layers.insert(layer.layer_id, picture).is_some() {
             return Err(invalid("duplicate picture binding"));
         }
     }

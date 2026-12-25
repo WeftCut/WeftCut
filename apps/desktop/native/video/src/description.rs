@@ -86,6 +86,8 @@ pub enum LayerInput {
         transform: Transform,
         /// Additional fade and vertical travel at the layer edges.
         motion: EdgeMotion,
+        /// Round the unrotated quad origin to canvas pixels while position is stationary.
+        snap_at_rest: bool,
     },
     /// Fill a rectangle at the canvas origin with an animated byte colour.
     SolidColor {

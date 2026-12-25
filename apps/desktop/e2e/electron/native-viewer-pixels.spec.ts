@@ -4,11 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { copyFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
+import { TEXT_ANIM_US } from '../../src/shared/textAnimation'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import type { Degradation } from '../../src/main/playback/worker'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { expectedDelivery, interiorTolerance } from './helpers/nativeViewer'
+import { expectedDelivery, interiorTolerance, textCanvasSwitches } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
@@ -70,6 +71,49 @@ async function author(page: Page, parentFolder: string) {
   }))
   await invokeCmd(page, 'update_layer_param_track', { layerId: group.layer_id, paramKey: 'opacity',
     track: { mode: 'Keyframed', value, extrapolate: { before: 'Hold', after: 'Hold' } } })
+  async function title(tStartUs: number, content: string, patch: object) {
+    const trackId = await invokeCmd<string>(page, 'add_track')
+    const layerId = await invokeCmd<string>(page, 'add_text_layer', { trackId, tStartUs, durationUs: 2_000_000, content })
+    await invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'Text', font_size_px: 17, ...patch } })
+    return layerId
+  }
+  for (const [name, box] of [
+    ['auto', {}], ['wrapped', { box_w: 80.25 }], ['fixed', { box_w: 86.25, box_h: 60.75 }],
+  ] as const) {
+    const { tStartUs } = await place('titles ' + name, media[0])
+    for (const [i, align] of ['Left', 'Center', 'Right'].entries()) {
+      for (const [j, valign] of ['Top', 'Middle', 'Bottom'].entries()) {
+        await title(tStartUs, name === 'wrapped' ? 'Moon shore' : 'Foam\n星', {
+          ...box, align, valign, x: 53.19 + 106 * i, y: 40.21 + 80 * j, anchor_x: 0.47, anchor_y: 0.52,
+          outline_width: 1.25, shadow: { color: { r: 5, g: 15, b: 45, a: 165 }, offset_x: 2, offset_y: 1, blur: 1 },
+        })
+      }
+    }
+  }
+  const nested = await place('nested title', media[0])
+  const caption = await title(nested.tStartUs, 'Silver tide over the dunes', {
+    font_size_px: 54, box_w: 146, box_h: 52, x: 160.23, y: 112.19, align: 'Right', valign: 'Bottom',
+  })
+  await invokeCmd(page, 'groups_create', { layerIds: [caption] })
+  for (const pts of [TEXT_ANIM_US / 2, 500_000, 2_000_000 - TEXT_ANIM_US / 2]) {
+    await place('clean plate', media[0], pts)
+  }
+  for (const [name, patch, pts] of [
+    ['rotation', { rotation_deg: 17 }], ['scale', {}], ['travel', {}],
+    ...['FadeIn', 'SlideUp', 'SlideDown'].map(intro => [intro, { intro }, TEXT_ANIM_US / 2] as const),
+    ...['FadeOut', 'SlideUp', 'SlideDown'].map(outro => [outro, { outro }, 2_000_000 - TEXT_ANIM_US / 2] as const),
+  ] as const) {
+    const { tStartUs } = await place('filtered title ' + name, media[0], pts)
+    const layerId = await title(tStartUs, ' Moon ', {
+      x: 40.0625, y: 100.0625, anchor_x: 0, anchor_y: 0, font_size_px: 32, ...patch,
+    })
+    if (name === 'scale') for (const paramKey of ['scale_x', 'scale_y']) {
+      await invokeCmd(page, 'update_layer_param_track', { layerId, paramKey, track: { mode: 'Static', value: 2 } })
+    }
+    if (name === 'travel') await invokeCmd(page, 'update_layer_param_track', { layerId, paramKey: 'x',
+      track: { mode: 'Keyframed', value: value.map((key, i) => ({ ...key, id: randomUUID(), value: 20.0625 + 60 * i })),
+        extrapolate: { before: 'Hold', after: 'Hold' } } })
+  }
   await invokeCmd(page, 'project_save')
   return scenes
 }
@@ -111,10 +155,18 @@ function onEdge(x: number, y: number) {
   return Math.abs(Math.max(u, v)) <= (c + s) / 2
 }
 
-function compare(name: string, a: PNG, b: PNG) {
+function compare(name: string, a: PNG, b: PNG, plate?: PNG) {
   const interior = [0, 0, 0, 0], edge = [0, 0, 0, 0]
+  // Include the bilinear footprint beside each glyph, keeping the rest
+  // of the video at the interior tolerance.
+  const ink = new Set<number>()
+  if (plate) for (let i = 0; i < a.data.length; i += 4) {
+    if (a.data.subarray(i, i + 4).equals(plate.data.subarray(i, i + 4))) continue
+    for (const dy of [-a.width, 0, a.width]) for (const dx of [-1, 0, 1]) ink.add(i + 4 * (dx + dy))
+  }
   for (let i = 0; i < a.data.length; i += 4) {
-    const maxima = name === 'rotation' && onEdge(i / 4 % a.width, Math.floor(i / 4 / a.width)) ? edge : interior
+    const rotated = name === 'rotation' && onEdge(i / 4 % a.width, Math.floor(i / 4 / a.width))
+    const maxima = rotated || ink.has(i) ? edge : interior
     for (let ch = 0; ch < 4; ch++) {
       const code = (p: PNG) => ch === 3 ? p.data[i + ch] : Math.round(p.data[i + ch] * p.data[i + 3] / 255)
       maxima[ch] = Math.max(maxima[ch], Math.abs(code(a) - code(b)))
@@ -129,16 +181,28 @@ test('software decode of one saved project agrees across the entire captured RGB
   test.setTimeout(1_800_000)
   const env = { WEFTCUT_FORCE_HW_LANE: 'software' }
   const parent = tmpDir('viewer-scenes-')
-  const reference = await launchApp({ env: { ...env, WEFTCUT_NATIVE_VIDEO: '' } })
+  const reference = await launchApp({ chromiumSwitches: textCanvasSwitches, env: { ...env, WEFTCUT_NATIVE_VIDEO: '' } })
   const frames = new Map<Scene, PNG>()
+  const plates = new Map<number, PNG>()
   try {
     const scenes = await author(reference.page, parent)
     expect(await reference.page.evaluate(() => 'nativeVideoScreen' in window.__weftcutTest!)).toBe(false)
     for (const scene of scenes) frames.set(scene, await capture(reference.page, scene, false))
+    for (const [scene, frame] of frames) if (scene.name === 'clean plate') plates.set(scene.pts, frame)
+    for (const [scene, frame] of frames) {
+      if (!scene.name.includes('title')) continue
+      const plate = plates.get(scene.pts)!
+      const cells = scene.name.startsWith('titles ') ? 3 : 1
+      for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) {
+        expect(frame.data.some((v, i) => Math.floor((i >> 2) % frame.width * cells / frame.width) === x
+          && Math.floor((i >> 2) * cells / (frame.width * frame.height)) === y
+          && Math.abs(v - plate.data[i]) > interiorTolerance), scene.name + ' ' + x + ',' + y).toBe(true)
+      }
+    }
     await invokeCmd(reference.page, 'project_close')
   } finally { await reference.app.close() }
 
-  const { app, page } = await launchApp({ env })
+  const { app, page } = await launchApp({ chromiumSwitches: textCanvasSwitches, env })
   try {
     await waitForHook(page, 'nativeVideoScreen')
     await newProject(page, { parentFolder: parent, name: 'Empty', canvas })
@@ -168,7 +232,7 @@ test('software decode of one saved project agrees across the entire captured RGB
       const lanes = events.findLast(e => e.kind === 'Planned' && e.scope?.view === picture.view
         && e.scope.revision === picture.revision)?.lanes
       expect(new Set(lanes)).toEqual(new Set(['sw']))
-      compare(scene.name, expected, actual)
+      compare(scene.name, expected, actual, scene.name.startsWith('filtered title ') ? plates.get(scene.pts) : undefined)
     }
   } finally { await app.close() }
 })

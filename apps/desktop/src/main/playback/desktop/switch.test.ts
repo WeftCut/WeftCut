@@ -96,7 +96,7 @@ test('packaging and the switch gate the module, subscriptions and launches befor
     editor.removeAllListeners()
     editor.ipc.removeAllListeners()
     await boot(false, mode)
-    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release, viewerIpc.availability, viewerIpc.yielded])
+    expect(editor.ipc.eventNames()).toEqual([viewerIpc.observe, viewerIpc.summary, viewerIpc.release, viewerIpc.text, viewerIpc.availability, viewerIpc.yielded])
     expect(editor.send).toHaveBeenCalledWith(viewerIpc.message, {
       kind: 'preparing', scope: { view: expect.any(String), revision: expect.any(String) },
     })
@@ -1034,5 +1034,29 @@ test('the Mac viewer sends the selected RGBA surface to the page and waits for C
   allReferencesReleased!()
   expect(close).toHaveBeenCalledOnce()
   expect(release).toHaveBeenCalledOnce()
+  editor.emit('destroyed')
+})
+
+test('only the current editor frame can answer a text request', async () => {
+  const project = new Script(timeline().p)
+  const { editor, frame, worker } = await platformEditor('copy', vi.fn(), device(), 'win32', project)
+  const senderFrame = {}
+  frame.mockReturnValue(senderFrame)
+  const { textParamsDefault } = await import('../../state/mutations/add')
+  project.edit(p => {
+    const root = rootComposition(p)
+    root.tracks[0].layers[0].params = textParamsDefault('Cove', root)
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  const [channel, command] = editor.send.mock.calls.at(-1)!
+  expect(channel).toBe(viewerIpc.message)
+  expect(command).toMatchObject({ kind: 'describe', text: { content: 'Cove' } })
+  const answer = { kind: 'description', id: command.id, picture: null }
+  editor.ipc.emit(viewerIpc.text, { senderFrame: {} }, answer)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(worker.stages).toHaveLength(1)
+  editor.ipc.emit(viewerIpc.text, { senderFrame }, answer)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(Object.values(worker.last.pictures!)).toEqual([null])
   editor.emit('destroyed')
 })

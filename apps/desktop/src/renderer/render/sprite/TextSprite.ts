@@ -6,6 +6,7 @@
 
 import { CanvasTextMetrics, Text, TextStyle, type Container, type TextStyleFontWeight } from "pixi.js";
 
+import type { RasterText } from "../../../shared/rasterText";
 import type { FontIndex } from "../../../shared/fonts/types";
 import { renderFamilyStack } from "../fonts/textFaces";
 import type { ResolvedTextView } from "../resolveView";
@@ -106,7 +107,7 @@ function anchorAxis(block: number, box: number | null, frac: number, anchor: num
 /// Everything the applied `TextStyle` needs except the size, which shrink-to-fit
 /// searches for against one of these.
 interface StyleInput {
-  view: ResolvedTextView;
+  view: RasterText;
   /// `renderFamilyStack` of the view.
   fontFamily: string;
   align: keyof typeof ALIGN_FRAC;
@@ -181,6 +182,62 @@ function textStyleFor(i: StyleInput, px: number): TextStyle {
         }
       : {}),
   });
+}
+
+export function textLayoutInput(view: RasterText) {
+  const align = pixiAlign(view.align);
+  const valign = view.valign;
+  // The renderer half of the (null, set) triple defense: box_h without a
+  // box_w is not a mode, so it degenerates to Auto width instead of blanking
+  // the frame. The other two halves refuse it upstream — an edge-drag gesture
+  // backfills box_w in the same commit, and MCP rejects the patch — so this
+  // only ever fires on a hand-edited project. Same posture as `anchorOr`.
+  const boxW = boxAxis(view.box_w);
+  const boxH = boxW === null ? null : boxAxis(view.box_h);
+  const lineHeight = finiteOr0(view.line_height);
+  const letterSpacing = finiteOr0(view.letter_spacing);
+  return { view, align, valign, boxW, boxH, lineHeight, letterSpacing };
+}
+
+export function textLayout(input: ReturnType<typeof textLayoutInput>, fonts: FontIndex) {
+  const { view, align, boxW, boxH, lineHeight, letterSpacing } = input;
+  let fit: TextFit;
+  const si: StyleInput = { view, fontFamily: renderFamilyStack(view, fonts), align, boxW, lineHeight, letterSpacing };
+  // Shrink belongs to Fixed alone, with no exceptions to remember: Auto
+  // height narrower than one glyph overflows HORIZONTALLY instead of
+  // shrinking, which is what keeps a caption at exactly the size its style
+  // asked for. Outside Fixed the authored size IS what renders, and there is
+  // no second dimension for the block to fail to fit. ADR 0049.
+  let style: TextStyle | null = null;
+  if (boxW !== null && boxH !== null) {
+    // Probe styles are kept so the WINNER can be the style that renders:
+    // `TextStyle.styleKey` is per-instance (`uid-tick`), so a freshly minted
+    // style at the same size would miss `CanvasTextMetrics`'s measurement
+    // cache and make Pixi measure the chosen size all over again on render.
+    const probes = new Map<number, TextStyle>();
+    fit = fitFontSize({
+      authoredPx: view.font_size_px,
+      boxW,
+      boxH,
+      measure: (px) => {
+        const s = textStyleFor(si, px);
+        probes.set(px, s);
+        // No explicit wrap argument: the style says `wordWrap: true`, and
+        // reading it from there is what keeps this cache key identical to
+        // the one `Text.updateBounds` computes for the same style.
+        const m = CanvasTextMetrics.measureText(view.content, s);
+        return { w: m.width, h: m.height };
+      },
+    });
+    style = probes.get(fit.effectivePx) ?? null;
+  } else {
+    fit = {
+      authoredPx: view.font_size_px,
+      effectivePx: view.font_size_px,
+      overflowing: false,
+    };
+  }
+  return { style: style ?? textStyleFor(si, fit.effectivePx), fit, fontFamily: si.fontFamily };
 }
 
 export class TextSprite implements StageableSprite {
@@ -273,17 +330,8 @@ export class TextSprite implements StageableSprite {
 
   update(view: ResolvedTextView): void {
     const o = view.outline, sh = view.shadow;
-    const align = pixiAlign(view.align);
-    const valign = view.valign;
-    // The renderer half of the (null, set) triple defense: box_h without a
-    // box_w is not a mode, so it degenerates to Auto width instead of blanking
-    // the frame. The other two halves refuse it upstream — an edge-drag gesture
-    // backfills box_w in the same commit, and MCP rejects the patch — so this
-    // only ever fires on a hand-edited project. Same posture as `anchorOr`.
-    const boxW = boxAxis(view.box_w);
-    const boxH = boxW === null ? null : boxAxis(view.box_h);
-    const lineHeight = finiteOr0(view.line_height);
-    const letterSpacing = finiteOr0(view.letter_spacing);
+    const input = textLayoutInput(view);
+    const { align, valign, boxW, boxH, lineHeight, letterSpacing } = input;
     this.boxW = boxW;
     this.boxH = boxH;
     const fonts = this.fontIndex();
@@ -304,45 +352,12 @@ export class TextSprite implements StageableSprite {
 
     if (fonts && sig !== this.appliedSig) {
       this.appliedSig = sig;
-      const si: StyleInput = { view, fontFamily: renderFamilyStack(view, fonts), align, boxW, lineHeight, letterSpacing };
-      // Shrink belongs to Fixed alone, with no exceptions to remember: Auto
-      // height narrower than one glyph overflows HORIZONTALLY instead of
-      // shrinking, which is what keeps a caption at exactly the size its style
-      // asked for. Outside Fixed the authored size IS what renders, and there is
-      // no second dimension for the block to fail to fit. ADR 0049.
-      let style: TextStyle | null = null;
-      if (boxW !== null && boxH !== null) {
-        // Probe styles are kept so the WINNER can be the style that renders:
-        // `TextStyle.styleKey` is per-instance (`uid-tick`), so a freshly minted
-        // style at the same size would miss `CanvasTextMetrics`'s measurement
-        // cache and make Pixi measure the chosen size all over again on render.
-        const probes = new Map<number, TextStyle>();
-        this.fitState = fitFontSize({
-          authoredPx: view.font_size_px,
-          boxW,
-          boxH,
-          measure: (px) => {
-            const s = textStyleFor(si, px);
-            probes.set(px, s);
-            // No explicit wrap argument: the style says `wordWrap: true`, and
-            // reading it from there is what keeps this cache key identical to
-            // the one `Text.updateBounds` computes for the same style.
-            const m = CanvasTextMetrics.measureText(view.content, s);
-            return { w: m.width, h: m.height };
-          },
-        });
-        style = probes.get(this.fitState.effectivePx) ?? null;
-      } else {
-        this.fitState = {
-          authoredPx: view.font_size_px,
-          effectivePx: view.font_size_px,
-          overflowing: false,
-        };
-      }
+      const { style, fit } = textLayout(input, fonts);
+      this.fitState = fit;
       // Re-create the style (TextStyle is mutable but Pixi recommends
       // re-assignment for predictable atlas invalidation).
       this.text.text = view.content;
-      this.text.style = style ?? textStyleFor(si, this.fitState.effectivePx);
+      this.text.style = style;
     }
 
     // Per-frame transforms and alpha are cheap and do not rebuild the atlas.

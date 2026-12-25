@@ -41,6 +41,13 @@ fn document(layers: Value) -> Value {
     p
 }
 
+fn bindings(layers: [(String, Option<PictureSource>); 1]) -> Pictures {
+    Pictures {
+        layers: layers.into(),
+        ..Default::default()
+    }
+}
+
 fn snapshot(p: &Value, supplied: &Pictures) -> Snapshot {
     let scene = describe_with_explicit_paths(p, supplied, |_| panic!("unexpected file")).unwrap();
     Snapshot::with_pictures(
@@ -70,7 +77,7 @@ fn missing_is_the_sorted_reachable_set_and_empty_is_an_explicit_decision() {
         document(json!([title("a"), title("c")]))["compositions"]["timeline"].take();
     root["compositions"]["orphan"] =
         document(json!([title("orphan")]))["compositions"]["timeline"].take();
-    let mut pictures = Pictures::from([("blank".into(), None)]);
+    let mut pictures = bindings([("blank".into(), None)]);
     for result in [
         describe(&root, &pictures, |_| panic!()),
         describe_with_explicit_paths(&root, &pictures, |_| panic!()),
@@ -81,11 +88,11 @@ fn missing_is_the_sorted_reachable_set_and_empty_is_an_explicit_decision() {
         assert_eq!(ids, ["a", "c", "z"]);
     }
     for id in ["z", "a", "c"] {
-        pictures.insert(id.into(), Some(raster()));
+        pictures.layers.insert(id.into(), Some(raster()));
     }
     let before = snapshot(&root, &pictures);
     for id in ["g", "disabled", "hidden", "orphan", "gone"] {
-        pictures.insert(
+        pictures.layers.insert(
             id.into(),
             Some(PictureSource {
                 key: 99,
@@ -138,7 +145,7 @@ fn text_tracks_follow_the_same_local_clock_in_root_and_group() {
     let mut root = document(json!([l]));
     let mut nested = document(json!([group("group")]));
     nested["compositions"]["child"] = root["compositions"]["timeline"].take();
-    let pictures = [("cue".into(), Some(raster()))].into();
+    let mut pictures = bindings([("cue".into(), Some(raster()))]);
     let direct = snapshot(&document(json!([l])), &pictures);
     let indirect = snapshot(&nested, &pictures);
     for time in [100_000, 300_000, 500_000, 1_100_000] {
@@ -163,6 +170,11 @@ fn text_tracks_follow_the_same_local_clock_in_root_and_group() {
         json!({"mode":"Path","path":{"nodes":[node()]},"progress":{"mode":"Static","value":0}});
     let d = snapshot(&document(json!([path])), &pictures).passes(300_000)[0].draws[0].params;
     assert_eq!(d.position, [37., 9.]);
+    assert_eq!(d.anchor, [-0.25, 0.25]);
+    pictures.snap_at_rest = true;
+    let d = snapshot(&document(json!([path])), &pictures).passes(300_000)[0].draws[0].params;
+    assert_eq!(d.position, [38., 9.]);
+    assert_eq!(d.anchor, [0.; 2]);
 }
 
 #[test]
@@ -170,7 +182,7 @@ fn changing_rasters_win_over_missing_even_with_an_empty_decision() {
     let mut l = title("changing");
     let color = l["params"]["color"]["value"].clone();
     l["params"]["color"] = keys(color.clone(), color);
-    let supplied = Pictures::from([("changing".into(), Some(raster()))]);
+    let supplied = bindings([("changing".into(), Some(raster()))]);
     snapshot(&document(json!([l])), &supplied);
     let mut single = l.clone();
     single["params"]["color"]["value"]
@@ -186,9 +198,9 @@ fn changing_rasters_win_over_missing_even_with_an_empty_decision() {
             bad["params"]["color"]["value"][1]["value"]["a"] = json!(5);
         }
         for pictures in [
-            Pictures::new(),
+            Pictures::default(),
             supplied.clone(),
-            Pictures::from([("changing".into(), None)]),
+            bindings([("changing".into(), None)]),
         ] {
             let p = document(json!([title("missing"), bad]));
             let Err(Error::Refused(reason)) = describe(&p, &pictures, |_| panic!()) else {
@@ -224,9 +236,9 @@ fn picture_refusals_precede_missing_and_empty_decisions() {
             l["params"][field] = value;
         }
         for supplied in [
-            Pictures::new(),
-            Pictures::from([("title".into(), None)]),
-            Pictures::from([("title".into(), Some(raster()))]),
+            Pictures::default(),
+            bindings([("title".into(), None)]),
+            bindings([("title".into(), Some(raster()))]),
         ] {
             assert!(
                 matches!(describe(&document(json!([l])), &supplied, |_| panic!()), Err(Error::Refused(s)) if s.contains(feature) && s.contains("title")),
@@ -246,7 +258,7 @@ fn text_uses_the_trimmed_interval_and_ignores_typewriter_outro() {
     l["effects"] = json!([]);
     let mut doc = document(json!([l]));
     doc["compositions"]["timeline"]["fps"]["num"] = json!(20);
-    let s = snapshot(&doc, &[("trim".into(), Some(raster()))].into());
+    let s = snapshot(&doc, &bindings([("trim".into(), Some(raster()))]));
     assert_eq!(s.passes(150_000)[0].draws[0].params.alpha, 0.875);
     assert_eq!(s.passes(350_000)[0].draws[0].params.alpha, 1.);
 }

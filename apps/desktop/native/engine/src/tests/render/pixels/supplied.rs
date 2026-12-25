@@ -19,6 +19,7 @@ fn raster(key: u64, x: f64) -> Layer {
             },
             transform: t,
             motion: Default::default(),
+            snap_at_rest: false,
         },
     }
 }
@@ -158,5 +159,35 @@ fn supplied_key_owns_one_charge_and_one_working_texture_until_dropped() {
     pixels.insert(1, Arc::new(vec![0, 255, 0, 255]));
     let _h = run.start(supplied(vec![small], &pixels, 1));
     assert_eq!(&run.picture().bytes[..8], [0, 255, 0, 255, 0, 0, 0, 0]);
+    run.stop();
+}
+
+#[test]
+fn picture_snap_preserves_texels_at_a_fractional_pivot() {
+    let pixels = [(
+        1,
+        Arc::new(vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+        ]),
+    )]
+    .into();
+    let run = Run::new();
+    let _integer = run.start(supplied(vec![raster(1, 1.)], &pixels, 1));
+    let expected = run.picture().bytes;
+    for snap in [false, true] {
+        let mut tile = raster(1, 1.875);
+        let LayerInput::Picture {
+            transform,
+            snap_at_rest,
+            ..
+        } = &mut tile.input
+        else {
+            panic!()
+        };
+        transform.anchor[0] = Animated::Constant(0.3125);
+        *snap_at_rest = snap;
+        let _stage = run.start(supplied(vec![tile], &pixels, 1));
+        assert_eq!(run.picture().bytes == expected, snap);
+    }
     run.stop();
 }

@@ -10,6 +10,10 @@ export function expectedDelivery(mode: string | undefined) {
   return 'bytes'
 }
 
+// LANDMINE: Chromium can move a read-back canvas to software while Pixi
+// stays on the GPU. Stroke and blur antialiasing then differ across canvases.
+export const textCanvasSwitches = ['--disable-accelerated-2d-canvas']
+
 export const interiorTolerance = 3
 
 export async function waitForProject(page: Page, projectId: string, timeout: number) {

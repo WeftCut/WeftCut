@@ -7,8 +7,8 @@ Pixi presents the preview in every mode.
 | Value | Worker | Editor preload |
 | --- | --- | --- |
 | `1` | Inspection, shared on Windows with a hardware adapter, bytes otherwise | Clock only |
-| `viewer` | Viewer, shared on capable Windows and macOS hosts, bytes otherwise | Clock and bitmap conversion |
-| `copy` | Viewer, always bytes | Clock and bitmap conversion |
+| `viewer` | Viewer, shared on capable Windows and macOS hosts, bytes otherwise | Clock, bitmap conversion and text |
+| `copy` | Viewer, always bytes | Clock, bitmap conversion and text |
 
 [createPlayback](index.ts) owns one [document attachment](../document/README.md).
 For each launch it pairs a [worker](../worker/README.md) with a fresh
@@ -23,6 +23,42 @@ select Stage divisors 1, 2 and 4. Inspection keeps divisor 1.
 Output providers, reservations and page picture identities follow the
 worker's Planned extent. A resolution change keeps the last picture
 visible while its replacement prepares on the same worker.
+
+## Text pictures
+
+Engine text and Pixi text may differ by rasteriser noise on stroke and shadow
+edges when Chromium draws the two canvases on different backends.
+
+[Text preparation](text.ts) groups the reachable layers by layout inputs.
+Each cache miss sends one `describe` to the [editor](../../../renderer/render/native/text.ts).
+The reply is a skip or a key, extent and placement frame. The editor keeps
+the winning Pixi style until `forget` or a change to its resolved faces.
+It observes the same index and registrations as the compositor, including
+while preview drawing is suspended. A `fonts` notice names invalidated
+description IDs. Main discards those entries and restages the revision.
+Inspection omits the provider.
+
+For each axis, let A(u) be the normalized block anchor from
+`blockAnchorInBox` and T the rounded-up texture size. Pixi draws at offset
+−T A(u). The engine frame therefore starts at T A(0) and has size
+T (A(1) − A(0)). Vertical alignment changes this rectangle only.
+The key includes a raster version, the resolved family stack, the drawing
+and fit inputs, and the pixel extent. Main interns live keys as monotonically
+allocated worker numbers. Each distinct raster counts once against
+`viewer.storeBytes`, before Stage.
+
+The [worker ledger](../worker/README.md#host-pictures) requests missing keys
+serially. Main sends `raster` with the corresponding description ID. Pixi's
+canvas readback allocates straight RGBA8. A byte view shares that storage.
+The context bridge and Electron IPC copy binary data, then the wire encoder
+copies into the Supply frame. The worker reads into its shared store vector.
+The page returns the canvas to Pixi immediately. Neither page nor main caches
+the readback. Each request owns its ID and `viewer.textDeadlineMs` timer.
+A pull and the next revision's description can finish in either order.
+A failed catalog face refuses with `TextFaceUnavailable` so Pixi can
+draw the fallback without caching it under the requested face.
+Separate IPC turns allow input between layers. Supersession abandons a
+request. Timeout and page loss refuse with `TextTimeout` and `TextPageGone`.
 
 ## View and lifetime
 

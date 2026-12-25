@@ -312,7 +312,7 @@ process.on('exit', () => {
 /// same-userData relaunch: mint the dir with `tmpDir` and hand it to both
 /// launches (see the lifecycle comment above).
 export async function launchApp(
-  opts: { userDataDir?: string; locale?: string; env?: Record<string, string>; appArgs?: readonly string[];
+  opts: { userDataDir?: string; locale?: string; env?: Record<string, string>; appArgs?: readonly string[]; chromiumSwitches?: readonly string[];
     /** Chromium's fake camera and microphone; `audioFile` is a WAV the microphone loops. */
     fakeMedia?: boolean | { audioFile: string } } = {},
 ): Promise<{ app: ElectronApplication; page: Page }> {
@@ -323,7 +323,7 @@ export async function launchApp(
   // them as application arguments and userData isolation is ignored. Linux
   // Chromium derives navigator.language from the process locale despite
   // --lang, so set both inputs for deterministic accessible names.
-  const args = [`--lang=${locale}`, ...GL_SWITCHES]
+  const args = [`--lang=${locale}`, ...GL_SWITCHES, ...(opts.chromiumSwitches ?? [])]
   if (opts.fakeMedia) args.push('--use-fake-device-for-media-stream')
   if (typeof opts.fakeMedia === 'object') args.push(`--use-file-for-fake-audio-capture=${opts.fakeMedia.audioFile}`)
   let mintedUserDataDir: string | null = null

@@ -21,7 +21,10 @@ fn supplied_failures_preserve_the_serving_pixels_and_next_command() {
     let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
     supply(&mut app, 9, 2, 1, &pixels, None);
     supply(&mut app, 9, 2, 1, &[0; 8], None);
-    let serving = app.ready(title(1, 9));
+    let mut preview = title(1, 9);
+    preview.project["compositions"]["timeline"]["tracks"][0]["layers"][0]["params"]["transform"]
+        ["position"]["x"]["value"] = serde_json::json!(5.25);
+    let serving = app.ready(preview);
     for (key, w, h, bytes, error) in [
         (10, 0, 1, 0, SupplyError::Empty),
         (11, 1, MAX_PICTURE_SIDE + 1, 0, SupplyError::Extent),

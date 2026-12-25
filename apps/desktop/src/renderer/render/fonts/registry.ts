@@ -15,7 +15,7 @@ import notoCjkUrl from "../../../../assets/fonts/NotoSansSC-VF.ttf?url";
 import liberationUrl from "../../../../assets/fonts/LiberationSans-Regular.woff2?url";
 
 import type { FaceRef } from "../../../shared/fonts/types";
-import { syncFaces } from "./loadFontsIntoFaceSet";
+import { bundledRegistration, syncFaces } from "./loadFontsIntoFaceSet";
 
 const FONT_URLS: Record<string, string> = {
   "Liberation Sans": liberationUrl,
@@ -81,4 +81,8 @@ export async function faceBytes(sha256: string): Promise<ArrayBuffer | null> {
 /// MAIN-THREAD ONLY.
 export function ensureFaces(faceSet: FontFaceSet, refs: readonly FaceRef[]): Promise<string[]> {
   return syncFaces(faceSet, refs.map((ref) => ({ ref, bytes: () => faceBytes(ref.sha256) })));
+}
+
+export function bundledFaces(faceSet: FontFaceSet) {
+  return bundledRegistration(faceSet, Object.keys(FONT_URLS));
 }

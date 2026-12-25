@@ -1,6 +1,6 @@
 # Project to playback scene
 
-Pass a schema-8 document, a borrowed `Pictures` map and a media path
+Pass a schema-8 document, borrowed `Pictures` and a media path
 resolver to `describe`. Use `describe_with_explicit_paths` when the host
 must choose a decode path for each video. Both return a scene description
 or a typed error before any source file opens.
@@ -8,7 +8,7 @@ or a typed error before any source file opens.
 ## Text decisions
 
 For each enabled Text layer on an enabled track reachable from the root,
-put its layer ID in the map with one of the following values.
+put its layer ID in `Pictures.layers` with one of the following values.
 
 - `Some(PictureSource)` names an immutable key, extent and optional anchor
   frame. The [video snapshot](../video/README.md#supplied-pictures) takes
@@ -25,7 +25,10 @@ and path resolution.
 Unsupported blends, effects, a Typewriter entrance, an unknown preset or
 a change between adjacent RGBA key values refuse even an explicit skip.
 Static values, single keys and equal key values are constant. The ordinary
-transform and opacity readers place the picture. Each fade lasts the lesser
+transform and opacity readers place the picture. The preview worker sets
+`Pictures.snap_at_rest` to request [snapping at rest](../video/README.md#supplied-pictures).
+The default preserves authored placement.
+Each fade lasts the lesser
 of 400 ms and one third of the layer interval. Slide travel uses half
 the authored font size in composition pixels. Layout, content and drawing
 belong to the host. The [shared samples](tests/textAnimation.json) check
