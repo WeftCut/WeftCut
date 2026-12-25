@@ -3,15 +3,11 @@ use super::*;
 type Pixel = [f64; 4];
 
 // Pixi's BlurFilterPass defaults, in texel-centre coordinates.
-fn convolve(image: &mut Vec<Pixel>, width: usize, strength: f64) {
+pub(super) fn convolve(image: &mut Vec<Pixel>, width: usize, strength: [f64; 2]) {
     let mut output = image.clone();
-    for horizontal in [true, false] {
+    let axes = [(width, 1), (image.len() / width, width)];
+    for ((length, stride), strength) in axes.into_iter().zip(strength) {
         let mut spacing = strength / (1. + 0.25 + 0.0625 + 0.015625_f64).sqrt();
-        let (length, stride) = if horizontal {
-            (width, 1)
-        } else {
-            (image.len() / width, width)
-        };
         for _ in 0..4 {
             for (i, out) in output.iter_mut().enumerate() {
                 let at = i / stride % length;
@@ -64,7 +60,7 @@ fn filtered(
     }
     for &(kind, value) in chain {
         if kind == Blur {
-            convolve(&mut image, xs.len(), value);
+            convolve(&mut image, xs.len(), [value; 2]);
         } else {
             for pixel in &mut image {
                 *pixel = reference(*pixel, kind, value);
@@ -81,7 +77,7 @@ fn filtered(
     result
 }
 
-fn matches_image(frame: &Captured, want: &[Pixel]) {
+pub(super) fn matches_image(frame: &Captured, want: &[Pixel]) {
     assert_eq!(frame.bytes.len(), 4 * want.len());
     for (i, (got, pixel)) in frame.bytes.as_chunks::<4>().0.iter().zip(want).enumerate() {
         for (&byte, &value) in got.iter().zip(pixel) {
@@ -413,10 +409,10 @@ fn blur_of_group_uses_its_composite_and_the_childs_retimed_strength() {
     };
     tile.effects = vec![Effect {
         kind: Blur,
-        amount: Animated::Keyframed(
+        params: Box::new([Animated::Keyframed(
             vec![key(0., 0.), key((4 * PERIOD) as f64, 1.5)],
             Default::default(),
-        ),
+        )]),
     }];
     child.tracks.push(track(tile));
     scene.compositions.insert("child".into(), child);

@@ -900,6 +900,7 @@ fn effects_drop_disabled_and_unknown_entries_and_sample_in_list_order() {
         assert_eq!(
             snapshot.passes(time)[0].draws[0]
                 .effects()
+                .map(|(k, mut p)| (k, p.next().unwrap()))
                 .collect::<Vec<_>>(),
             [
                 (Highlights, amount),
@@ -918,15 +919,60 @@ fn effects_drop_disabled_and_unknown_entries_and_sample_in_list_order() {
 }
 
 #[test]
-fn neighbourhood_effects_refuse_by_kind_and_layer_before_resolution() {
-    for kind in ["sharpen", "chromakey"] {
-        let mut p = project();
-        p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] =
-            json!([{"kind":kind,"enabled":true,"params":{}}]);
-        let result = describe(&p, &Default::default(), |_| panic!("opened media"));
-        assert!(matches!(result, Err(Error::Refused(message))
-            if message.contains(kind) && message.contains("base")));
+fn sharpen_and_key_read_all_tracks_and_use_catalog_defaults() {
+    use weftcut_video::{description::EffectKind::*, Snapshot};
+    let mut p = project();
+    let mut empty = animation();
+    empty["value"] = json!([]);
+    let names = [
+        "keyR",
+        "keyG",
+        "keyB",
+        "balance",
+        "clipBlack",
+        "clipWhite",
+        "despill",
+        "feather",
+        "shrink",
+        "viewMatte",
+    ];
+    let mut specified = json!({});
+    let mut cleared = json!({});
+    for (i, name) in names.iter().enumerate() {
+        let mut keys = animation();
+        let mut end = keys["value"][0].clone();
+        keys["value"][0]["t_us"] = json!(0);
+        keys["value"][0]["value"] = json!(0);
+        end["id"] = json!("end");
+        end["t_us"] = json!(200_000);
+        end["value"] = json!(2 * (i + 1));
+        keys["value"].as_array_mut().unwrap().push(end);
+        specified[name] = keys;
+        cleared[name] = empty.clone();
     }
+    p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] = json!([
+        {"kind":"sharpen","enabled":true,"params":{"amount":{"mode":"Static","value":138}}},
+        {"kind":"chromakey","enabled":true,"params":specified},
+        {"kind":"sharpen","enabled":true,"params":{"amount":empty}},
+        {"kind":"chromakey","enabled":true,"params":cleared},
+        {"kind":"chromakey","enabled":true},
+    ]);
+    let scene = describe(&p, &Default::default(), |_| Ok("clip".into())).unwrap();
+    let snapshot = Snapshot::new(&scene).unwrap();
+    let defaults = vec![0., 1., 0., 0.5, 0., 1., 1., 0., 0., 0.];
+    assert_eq!(
+        snapshot.passes(100_000)[0].draws[0]
+            .effects()
+            .map(|(k, p)| (k, p.collect::<Vec<_>>()))
+            .collect::<Vec<_>>(),
+        [
+            (Sharpen, vec![138.]),
+            (ChromaKey, (1..=10).map(|i| i as f32).collect()),
+            (Sharpen, vec![0.]),
+            (ChromaKey, defaults.clone()),
+            (ChromaKey, defaults)
+        ]
+    );
 }
 
 #[test]

@@ -165,8 +165,9 @@ pub const RGBA8_BYTES: u64 = 4;
 /// Bytes per pixel of every picture composition writes to.
 pub const WORKING_BYTES: u64 = 8;
 
-/// One opcode and one f32 amount in the fragment storage buffer.
-pub const EFFECT_BYTES: u64 = 8;
+const WORD_BYTES: u64 = size_of::<u32>() as u64;
+/// A single-parameter effect occupies one opcode and one f32.
+pub const EFFECT_BYTES: u64 = 2 * WORD_BYTES;
 
 /// Peak simultaneous cursors, and the bytes of the pictures composition itself
 /// allocates. What a cursor's input costs depends on how it is decoded, so the

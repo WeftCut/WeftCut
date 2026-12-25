@@ -1,7 +1,9 @@
 //! Composition in the working space. Colour is converted on the way in and once
 //! on the way out, by chains from `weftcut-color`.
 
-use super::{DrawParams, FrameDesc, PlaneLayout, Resource, Snapshot, TextureSource};
+use super::{
+    description::Effect, DrawParams, FrameDesc, PlaneLayout, Resource, Snapshot, TextureSource,
+};
 mod effects;
 mod filters;
 mod still;
@@ -33,7 +35,7 @@ pub struct Pipeline {
     pipeline: RenderPipeline,
     filtered: Option<RenderPipeline>,
     capture: Option<RenderPipeline>,
-    blur: Option<RenderPipeline>,
+    neighbourhood: Option<RenderPipeline>,
     sampler: Sampler,
     image: RenderPipeline,
     image16: RenderPipeline,
@@ -269,7 +271,7 @@ impl Compositor {
             sampler,
             filtered: None,
             capture: None,
-            blur: None,
+            neighbourhood: None,
             image,
             image16,
             output,
@@ -648,7 +650,7 @@ impl Compositor {
             return Err("wrong device, scene or timestamp".into());
         }
         self.plan.render(snapshot, t);
-        let mut next_effect = 0u32;
+        let mut next_word = 0u32;
         for pass in self.plan.passes() {
             let target = match pass.target {
                 Some(i) => &self.resources.get(i).ok_or("missing target")?.view,
@@ -659,9 +661,12 @@ impl Compositor {
             let output = [target.texture().width(), target.texture().height()];
             for draw in &pass.draws {
                 // The upload includes every draw, even one with an empty area.
-                let start = next_effect;
-                let count = draw.effects().len() as u32;
-                next_effect += count;
+                let start = next_word;
+                let count = draw
+                    .effects
+                    .as_ref()
+                    .map_or(0, |(chain, _)| chain.iter().map(Effect::words).sum::<u32>());
+                next_word += count;
                 let filter = if let Some(chain) = filters::Chain::new(draw, start) {
                     let Some(area) = chain.area(output) else {
                         continue;
@@ -701,7 +706,7 @@ impl Compositor {
                     let (pipeline, range) = if count == 0 {
                         (&self.gpu.pipeline, 0..0)
                     } else {
-                        (&self.effects.as_ref().unwrap().pipeline, start..next_effect)
+                        (&self.effects.as_ref().unwrap().pipeline, start..next_word)
                     };
                     let params = Self::parameters(p, canvas, pixel, range)?;
                     (source, pipeline, params)
@@ -722,7 +727,7 @@ impl Compositor {
                 drop(begin(&mut commands.encoder, target, load));
             }
         }
-        if let Some(size) = BufferSize::new(u64::from(next_effect) * crate::EFFECT_BYTES) {
+        if let Some(size) = BufferSize::new(u64::from(next_word) * crate::WORD_BYTES) {
             let effects = self.effects.as_ref().unwrap();
             effects.upload(self.queue(), &self.plan, size)?;
         }

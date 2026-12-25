@@ -2,7 +2,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { viewerIpc, type Screen, type TextAnswer } from '../../src/shared/nativeViewer'
-import { refusedEffect, textCanvasSwitches } from './helpers/nativeViewer'
+import { setRefusal, textCanvasSwitches } from './helpers/nativeViewer'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
@@ -74,7 +74,7 @@ async function project(page: Page) {
   return shown(page)
 }
 
-test('paused title edits and a new face replace the submitted picture on one worker until an effect refuses it @serial', async () => {
+test('paused title edits and a new face replace the submitted picture on one worker until the project is refused @serial', async () => {
   test.setTimeout(10 * timeout)
   const { app, page } = await launchApp({ chromiumSwitches: textCanvasSwitches })
   try {
@@ -128,7 +128,7 @@ test('paused title edits and a new face replace the submitted picture on one wor
     await edit({ rotation_deg: 8, opacity: 0.8, intro: 'SlideUp' })
     screen = await shown(page, screen)
     expect((await journal(app)).traffic).toEqual([])
-    await invokeCmd(page, 'add_effect', { layerId, kind: refusedEffect })
+    await setRefusal(page, true)
     await page.waitForFunction(() => {
       const s = window.__weftcutTest!.nativeVideoScreen!()
       return s?.owner === 'pixi' && s.reason === 'refused'

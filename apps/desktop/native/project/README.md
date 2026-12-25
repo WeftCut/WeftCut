@@ -10,11 +10,11 @@ or a typed error before any source file opens.
 The adapter keeps enabled effects in list order and reads each parameter
 on the transform clock. Missing or empty tracks use the
 [parameter catalog](../../src/shared/effects/params.ts) defaults.
-Brightness, contrast, saturation and highlights take `amount` (zero).
-[Blur](../video/README.md#neighbourhood-effects) takes `strength` (eight
-composition pixels). Slider ranges guide editing. Disabled and unknown
-effects are skipped. Enabled `sharpen` and `chromakey` refuse the scene
-with the kind and layer ID.
+[`EffectKind::parameters`](../video/src/description.rs) supplies the names,
+order and defaults for all seven kinds, including the ten chroma key tracks.
+Slider ranges guide editing. Disabled and unknown effects are skipped.
+See [layer evaluation](../video/README.md#layer-evaluation) for pass order
+and filter bounds.
 
 ## Text decisions
 
@@ -33,7 +33,7 @@ the walk take priority so the host can avoid rasterising a document that
 already needs fallback. The missing list precedes final scene validation
 and path resolution.
 
-Unsupported blends or effects, a Typewriter entrance, an unknown preset or
+Unsupported blends, a Typewriter entrance, an unknown preset or
 a change between adjacent RGBA key values refuse even an explicit skip.
 Static values, single keys and equal key values are constant. The ordinary
 transform and opacity readers place the picture. The preview worker sets

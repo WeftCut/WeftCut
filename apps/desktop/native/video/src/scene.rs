@@ -1,7 +1,7 @@
 //! A compiled scene produces ordered passes independent of decode and presentation.
 use super::{
     animation::{Track, Transform},
-    description::EffectKind,
+    description::{Effect, EffectKind},
     timing::Clock,
 };
 use std::{ops::Range, path::PathBuf, sync::Arc};
@@ -34,14 +34,22 @@ pub(crate) struct Scene {
     pub transitions: Vec<Transition>,
 }
 // Pixi truncates once, after adding the padding of all enabled filters.
-pub(crate) fn padding(strengths: impl Iterator<Item = f64>) -> Option<f64> {
-    strengths
-        .map(|s| 2. * s.abs())
+pub(crate) fn padding<T>(steps: &[Effect<T>], strength: impl Fn(&T) -> f64) -> Option<f64> {
+    steps
+        .iter()
+        .filter(|e| e.kind.passes() != 0)
+        .map(|e| {
+            if e.kind == EffectKind::Blur {
+                2. * strength(&e.params[0]).abs()
+            } else {
+                0.
+            }
+        })
         .reduce(|a, b| a + b)
         .map(f64::floor)
 }
 
-pub(crate) type Chain = Arc<[(EffectKind, Track<f64>)]>;
+pub(crate) type Chain = Arc<[Effect<Track<f64>>]>;
 pub(crate) struct Layer {
     pub effects: Option<Chain>,
     pub interval: Range<i64>,
@@ -89,14 +97,17 @@ pub struct Draw {
 
 impl Draw {
     /// Adjustments on the transformed, faded sample, in order before crop.
-    pub fn effects(&self) -> impl ExactSizeIterator<Item = (EffectKind, f32)> + '_ {
+    pub fn effects(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (EffectKind, impl ExactSizeIterator<Item = f32> + '_)> + '_
+    {
         let (chain, local) = self
             .effects
             .as_ref()
             .map_or((&[][..], 0.), |(c, t)| (c.as_ref(), *t));
         chain
             .iter()
-            .map(move |(kind, amount)| (*kind, amount.at(local) as f32))
+            .map(move |e| (e.kind, e.params.iter().map(move |p| p.at(local) as f32)))
     }
 }
 

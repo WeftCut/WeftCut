@@ -63,7 +63,7 @@ fn filtered(device: &Device, plain: &RenderPipeline, entries: (&str, &str)) -> R
             concat!(
                 include_str!("../project.wgsl"),
                 include_str!("../effects.wgsl"),
-                include_str!("../blur.wgsl")
+                include_str!("../filters.wgsl")
             )
             .into(),
         ),
@@ -88,7 +88,7 @@ pub(super) struct Effects {
 pub(super) struct Filters {
     pub targets: [usize; 2],
     pub capture: RenderPipeline,
-    pub blur: RenderPipeline,
+    pub neighbourhood: RenderPipeline,
 }
 
 impl Effects {
@@ -123,9 +123,11 @@ impl Effects {
                 .capture
                 .get_or_insert_with(|| filtered(device, &gpu.pipeline, ("vs", "capture")))
                 .clone(),
-            blur: gpu
-                .blur
-                .get_or_insert_with(|| filtered(device, &gpu.pipeline, ("filter_vertex", "blur")))
+            neighbourhood: gpu
+                .neighbourhood
+                .get_or_insert_with(|| {
+                    filtered(device, &gpu.pipeline, ("filter_vertex", "neighbourhood"))
+                })
                 .clone(),
         });
         Ok(Some(Self {
@@ -144,21 +146,21 @@ impl Effects {
             .passes()
             .flat_map(|pass| &pass.draws)
             .flat_map(Draw::effects);
-        for (i, (kind, amount)) in effects.enumerate() {
-            let at = i * crate::EFFECT_BYTES as usize;
+        let words = effects.flat_map(|(kind, params)| {
+            std::iter::once(kind as u32).chain(params.map(f32::to_bits))
+        });
+        for (i, word) in words.enumerate() {
+            let at = i * size_of::<u32>();
             upload
-                .slice(at..at + 4)
-                .copy_from_slice(&(kind as u32).to_le_bytes());
-            upload
-                .slice(at + 4..at + 8)
-                .copy_from_slice(&amount.to_le_bytes());
+                .slice(at..at + size_of::<u32>())
+                .copy_from_slice(&word.to_le_bytes());
         }
         Ok(())
     }
 }
 
 fn check_size(bytes: u64, limits: &Limits) -> Result<()> {
-    let addressable = u64::from(u32::MAX) * crate::EFFECT_BYTES;
+    let addressable = u64::from(u32::MAX) * crate::WORD_BYTES;
     if bytes
         > limits
             .max_storage_buffer_binding_size
@@ -177,7 +179,7 @@ fn effect_storage_must_fit_both_the_allocation_and_the_binding() {
         max_buffer_size: u64::MAX,
         ..Default::default()
     };
-    let last = u64::from(u32::MAX) * crate::EFFECT_BYTES;
+    let last = u64::from(u32::MAX) * crate::WORD_BYTES;
     assert!(check_size(last, &wide).is_ok());
     assert!(check_size(last + crate::EFFECT_BYTES, &wide).is_err());
     let small = crate::EFFECT_BYTES;

@@ -1,8 +1,7 @@
-struct Effect {
-    kind: u32,
-    amount: f32,
-}
-@group(1) @binding(0) var<storage, read> chain: array<Effect>;
+// Each record starts with the EffectKind opcode followed by its f32 parameters.
+@group(1) @binding(0) var<storage, read> chain: array<u32>;
+
+fn param(i: u32) -> f32 { return bitcast<f32>(chain[i]); }
 
 const luma = vec3f(.2126, .7152, .0722);
 
@@ -21,12 +20,12 @@ fn highlights(src: vec4f, percent: f32) -> vec4f {
     return vec4f(rgb * scale * src.a, src.a);
 }
 
-fn adjust(src: vec4f, effect: Effect) -> vec4f {
+fn adjust(src: vec4f, i: u32) -> vec4f {
     // Premultiplication cancels the matrix filters' divide by alpha.
     // Their additive offset still needs the factor of alpha.
-    let amount = effect.amount * .01;
+    let amount = param(i + 1u) * .01;
     let gain = 1. + amount;
-    switch effect.kind {
+    switch chain[i] {
         case 0u: { return vec4f(src.rgb * gain, src.a); }
         case 1u: { return vec4f(src.rgb * gain - .5 * amount * src.a, src.a); }
         case 2u: { return vec4f(mix(vec3f(dot(src.rgb, luma)), src.rgb, gain), src.a); }
@@ -36,9 +35,9 @@ fn adjust(src: vec4f, effect: Effect) -> vec4f {
 
 fn adjustments(src: vec4f, start: u32) -> vec4f {
     var rgba = saturate(src);
-    for (var i = start; i < layer.effects.y; i++) {
+    for (var i = start; i < layer.effects.y; i += 2u) {
         // Pixi's intermediate clamps premultiplied channels independently of alpha.
-        rgba = saturate(adjust(rgba, chain[i]));
+        rgba = saturate(adjust(rgba, i));
     }
     return rgba;
 }

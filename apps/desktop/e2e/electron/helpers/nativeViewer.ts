@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Page } from '@playwright/test'
+import { invokeCmd } from './driver'
 
 export function expectedDelivery(mode: string | undefined) {
   if (mode !== 'viewer') return 'bytes'
@@ -15,8 +16,12 @@ export function expectedDelivery(mode: string | undefined) {
 export const textCanvasSwitches = ['--disable-accelerated-2d-canvas']
 
 export const interiorTolerance = 3
-/** An effect the engine refuses that leaves the picture as it is at its default. */
-export const refusedEffect = 'sharpen'
+
+// Pixi always previews BT.709. The adapter requires that declaration too.
+// Composition settings are outside undo, so restore the declaration explicitly.
+export function setRefusal(page: Page, refused: boolean) {
+  return invokeCmd(page, 'set_composition', { patch: { color_space: refused ? 'SRgb' : 'Bt709' } })
+}
 
 export async function waitForProject(page: Page, projectId: string, timeout: number) {
   await page.waitForFunction(id => {

@@ -64,13 +64,19 @@ pub struct Layer {
 
 /// A layer filter in display-gamma BT.709.
 #[derive(Clone)]
-pub struct Effect {
+pub struct Effect<T = Animated<f64>> {
     pub kind: EffectKind,
-    /// Layer-local strength in composition pixels for blur, percentage otherwise.
-    pub amount: Animated<f64>,
+    /// One layer-local track per entry of [EffectKind::parameters], in that order.
+    pub params: Box<[T]>,
 }
 
-/// Discriminants are the opcodes in effects.wgsl.
+impl<T> Effect<T> {
+    pub(crate) fn words(&self) -> u32 {
+        1 + self.params.len() as u32
+    }
+}
+
+/// Discriminants are the opcodes in effects.wgsl and filters.wgsl.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum EffectKind {
@@ -79,11 +85,37 @@ pub enum EffectKind {
     Saturation,
     Highlights,
     Blur,
+    Sharpen,
+    ChromaKey,
 }
 
 impl EffectKind {
-    pub(crate) fn neighbourhood(self) -> bool {
-        matches!(self, Self::Blur)
+    /// Names and defaults in shader order, matching shared/effects/params.ts.
+    pub fn parameters(self) -> &'static [(&'static str, f64)] {
+        match self {
+            Self::Blur => &[("strength", 8.)],
+            Self::ChromaKey => &[
+                ("keyR", 0.),
+                ("keyG", 1.),
+                ("keyB", 0.),
+                ("balance", 0.5),
+                ("clipBlack", 0.),
+                ("clipWhite", 1.),
+                ("despill", 1.),
+                ("feather", 0.),
+                ("shrink", 0.),
+                ("viewMatte", 0.),
+            ],
+            _ => &[("amount", 0.)],
+        }
+    }
+
+    pub(crate) fn passes(self) -> usize {
+        match self {
+            Self::Blur => 8,
+            Self::Sharpen | Self::ChromaKey => 1,
+            _ => 0,
+        }
     }
 }
 

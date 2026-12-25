@@ -111,23 +111,27 @@ fn effects(layer: Record<'_>, id: &str) -> Result<Vec<Effect>> {
             "saturation" => EffectKind::Saturation,
             "highlights" => EffectKind::Highlights,
             "blur" => EffectKind::Blur,
-            name @ ("sharpen" | "chromakey") => {
-                return Err(refused(format!("unsupported effect {name} on {id}")))
-            }
+            "sharpen" => EffectKind::Sharpen,
+            "chromakey" => EffectKind::ChromaKey,
             _ => continue,
         };
-        let (key, default) = match kind {
-            EffectKind::Blur => ("strength", 8.),
-            _ => ("amount", 0.),
-        };
-        let amount = match e.optional("params", record)? {
-            Some(params) => params.nullable(key, |v| animated(record(v)?, number))?,
-            None => None,
-        };
-        let amount = amount
-            .filter(|track| !matches!(track, Animated::Keyframed(keys, _) if keys.is_empty()))
-            .unwrap_or(Animated::Constant(default));
-        chain.push(Effect { kind, amount });
+        let source = e.optional("params", record)?;
+        let params = kind
+            .parameters()
+            .iter()
+            .map(|&(key, default)| {
+                let track = match source {
+                    Some(params) => params.nullable(key, |v| animated(record(v)?, number))?,
+                    None => None,
+                };
+                Ok(track
+                    .filter(
+                        |track| !matches!(track, Animated::Keyframed(keys, _) if keys.is_empty()),
+                    )
+                    .unwrap_or(Animated::Constant(default)))
+            })
+            .collect::<Result<_>>()?;
+        chain.push(Effect { kind, params });
     }
     Ok(chain)
 }

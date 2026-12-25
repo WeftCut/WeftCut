@@ -217,22 +217,13 @@ fn changing_rasters_win_over_missing_even_with_an_empty_decision() {
 fn picture_refusals_precede_missing_and_empty_decisions() {
     for (field, value, feature) in [
         ("blend_mode", json!("Multiply"), "blend_mode"),
-        (
-            "effects",
-            json!([{"kind":"sharpen","enabled":true}]),
-            "sharpen",
-        ),
         ("intro", json!("Spin"), "Spin"),
         ("outro", json!("Blink"), "Blink"),
         ("intro", json!(""), "intro"),
         ("outro", json!(""), "outro"),
     ] {
         let mut l = title("title");
-        if field == "effects" {
-            l[field] = value;
-        } else {
-            l["params"][field] = value;
-        }
+        l["params"][field] = value;
         for supplied in [
             Pictures::default(),
             bindings([("title".into(), None)]),

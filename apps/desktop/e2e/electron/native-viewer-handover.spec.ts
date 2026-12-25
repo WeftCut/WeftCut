@@ -8,7 +8,7 @@ import { MIB, PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import { PERFORMANCE_BUDGET_FIELDS } from '../../src/shared/performance-budgets'
 import { RESOURCE_MEMORY_RANGE, WORK_FRACTION, type ResourceHolder } from '../../src/shared/resource-policy'
 import { importAndPlaceMedia, invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
-import { expectedDelivery, interiorTolerance, refusedEffect, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
+import { expectedDelivery, interiorTolerance, setRefusal, waitForEngine, waitForPixi, waitForProject } from './helpers/nativeViewer'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
@@ -154,16 +154,15 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
     expect((await screen()).picture?.delivery).toBe(expectedDelivery(mode))
     const decoder = Math.ceil(pixiShared ? previewDecoderMiB(width * height, 'shared')
       : await page.evaluate(path => window.api.resources.estimateDecoder(path), mediaAbsPath))
-    const warm = () => invokeCmd<string>(page, 'add_effect', { layerId, kind: refusedEffect })
     const flip = (flip_h: boolean) => invokeCmd(page, 'update_layer_params', { layerId, patch: { kind: 'VideoClip', flip_h } })
-    let effectId = await warm()
+    await setRefusal(page, true)
     await waitForPixi(page, layerId, 'refused', timeout)
     await invokeCmd(page, 'project_save')
     await invokeCmd(page, 'project_close')
     await invokeCmd(page, 'project_open', { path: join(parentFolder, name) })
     await waitForProject(page, projectId, timeout)
     for (const scenario of ['paused', 'playing', 'too small', 'recovered'] as const) {
-      if (scenario !== 'paused') effectId = await warm()
+      if (scenario !== 'paused') await setRefusal(page, true)
       await waitForPixi(page, layerId, 'refused', timeout)
       const fails = scenario === 'too small'
       const active = await page.evaluate(id => window.__weftcutTest!.activeClipProbe(id)!, layerId)
@@ -186,7 +185,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
         await page.waitForFunction(() => window.__weftcutTest!.previewResourceProbe()?.playing, undefined, { timeout })
       } else expect(await page.evaluate(() => window.__weftcutTest!.previewResourceProbe()!.playing)).toBe(false)
       const samples = await monitor(page)
-      await invokeCmd(page, 'remove_effect', { layerId, effectId })
+      await setRefusal(page, false)
       if (scenario === 'playing') {
         await waitForPixi(page, layerId, 'denied', timeout)
         const denied = await screen()
@@ -264,7 +263,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       await settings({ ...generous, performance_policy: { ...generous.performance_policy,
         decoder_limit: PERFORMANCE_FIELDS.preview_gpu_sessions.max } })
       await page.evaluate(() => window.__weftcutTest!.transportSeekUs(0))
-      const effect = await warm()
+      await setRefusal(page, true)
       await waitForPixi(page, layerId, 'refused', timeout)
       await page.evaluate(() => window.__weftcutTest!.transportPlay())
       await page.waitForFunction(() => window.__weftcutTest!.previewResourceProbe()?.playing, undefined, { timeout })
@@ -274,7 +273,7 @@ test('Pixi yields only while paused and keeps the picture when yielding cannot h
       await page.evaluate(request => window.api.resources.acquire(request), { id, memoryMiB, threads: 0 })
       let denied: Journal['events'][number]
       try {
-        await invokeCmd(page, 'remove_effect', { layerId, effectId: effect })
+        await setRefusal(page, false)
         await waitForPixi(page, layerId, 'denied', timeout)
         denied = (await inspect(app)).events.findLast(e => e.kind === 'denied')!
         expect(denied.reason).toEqual({ admissionDenied: 'resource' })

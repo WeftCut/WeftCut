@@ -388,8 +388,13 @@ impl SceneDescription {
                 };
                 let span = l.interval.end.abs_diff(l.interval.start) as f64;
                 for effect in &l.effects {
-                    check(validate_animated(&effect.amount, f64::is_finite))?;
-                    check(drawable(magnitude(&effect.amount, span)))?;
+                    if effect.params.len() != effect.kind.parameters().len() {
+                        return Err(format!("wrong parameter count on {name} in {id}").into());
+                    }
+                    for param in &effect.params {
+                        check(validate_animated(param, f64::is_finite))?;
+                        check(drawable(magnitude(param, span)))?;
+                    }
                 }
                 let medium = |key: &str| {
                     self.media
@@ -708,7 +713,10 @@ impl<'a> Builder<'a> {
                                 layer
                                     .effects
                                     .iter()
-                                    .map(|e| (e.kind, e.amount.clone().into()))
+                                    .map(|e| crate::description::Effect {
+                                        kind: e.kind,
+                                        params: e.params.iter().cloned().map(Into::into).collect(),
+                                    })
                                     .collect()
                             })
                             .clone(),
@@ -741,16 +749,15 @@ impl<'a> Builder<'a> {
         if first == end {
             return Ok(());
         }
-        let count = layer.effects.len() as i64;
+        let count = layer
+            .effects
+            .iter()
+            .map(|e| i64::from(e.words()))
+            .sum::<i64>();
         self.effect_events.push((first, count));
         self.effect_events.push((end, -count));
 
-        let strengths = layer
-            .effects
-            .iter()
-            .filter(|e| e.kind.neighbourhood())
-            .map(|e| magnitude(&e.amount, span as f64));
-        if let Some(pad) = super::scene::padding(strengths) {
+        if let Some(pad) = super::scene::padding(&layer.effects, |s| magnitude(s, span as f64)) {
             // Draws finish serially, even across Group and transition passes.
             // A single pair can cover every sampled placement.
             let side = |n: u32| {
@@ -914,7 +921,7 @@ impl Snapshot {
         });
         let area = |(w, h): Size| u64::from(w).checked_mul(u64::from(h));
         let (first, decoder_sizes) = decoder_layout(&mut clips, |_| ())?;
-        let effect_bytes = schedule::peak(effect_events) * super::EFFECT_BYTES;
+        let effect_bytes = schedule::peak(effect_events) * super::WORD_BYTES;
         let scene_bytes = resources
             .iter()
             .try_fold(2 * effect_bytes, |total, resource| {

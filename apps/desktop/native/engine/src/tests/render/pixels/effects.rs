@@ -4,7 +4,7 @@ use EffectKind::*;
 fn effect(kind: EffectKind, amount: f64) -> Effect {
     Effect {
         kind,
-        amount: Animated::Constant(amount),
+        params: Box::new([Animated::Constant(amount)]),
     }
 }
 
@@ -27,7 +27,7 @@ fn reference(src: [f64; 4], kind: EffectKind, amount: f64) -> [f64; 4] {
     let amount = amount / 100.;
     let gain = 1. + amount;
     match kind {
-        Blur => unreachable!("blur needs a picture"),
+        Blur | Sharpen | ChromaKey => unreachable!("neighbourhood effect needs a picture"),
         Brightness => rgb = rgb.map(|x| gain * x),
         Contrast => rgb = rgb.map(|x| (x - 0.5) * gain + 0.5),
         Saturation => rgb = rgb.map(|x| luma(rgb) + gain * (x - luma(rgb))),
@@ -210,10 +210,10 @@ fn effects_grade_the_composed_group_and_sample_video_on_its_own_clock() {
     };
     clip.effects.push(Effect {
         kind: Brightness,
-        amount: Animated::Keyframed(
+        params: Box::new([Animated::Keyframed(
             vec![key(0., -50.), key((4 * PERIOD) as f64, 50.)],
             Default::default(),
-        ),
+        )]),
     });
     let top = [230, 170, 15, 128];
     child.tracks.push(track(Layer {
@@ -400,6 +400,8 @@ fn ignored_effects_deliver_the_same_bytes_as_an_absent_list() {
     assert!(plain[0] > 0 && plain[0] < plain[3]);
     project["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] = json!([
         {"kind":"brightness","enabled":false,"params":{"amount":{"mode":"Static","value":-100}}},
+        {"kind":"sharpen","enabled":false},
+        {"kind":"chromakey","enabled":false},
         {"kind":"unknown","enabled":true}
     ]);
     assert_eq!(render(&project), plain);
@@ -444,3 +446,4 @@ fn effects_clamp_the_group_input_after_compositing_overbright_channels() {
 }
 
 mod blur;
+mod neighbourhood;

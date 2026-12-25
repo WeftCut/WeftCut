@@ -1187,7 +1187,7 @@ fn picture_requote_checks_canvas_overflow_without_changing_the_previous_demand()
 fn adjustment(amount: Animated<f64>) -> Effect {
     Effect {
         kind: EffectKind::Contrast,
-        amount,
+        params: Box::new([amount]),
     }
 }
 
@@ -1224,7 +1224,26 @@ fn effects_sample_the_transform_clock_inside_a_trimmed_fast_group() {
     child.effects.push(adjustment(amount.clone()));
     child.effects.push(Effect {
         kind: EffectKind::Blur,
-        amount: Animated::Keyframed(vec![key(0., 0.), key(400_000., 25.)], Default::default()),
+        params: Box::new([Animated::Keyframed(
+            vec![key(0., 0.), key(400_000., 25.)],
+            Default::default(),
+        )]),
+    });
+    child.effects.push(Effect {
+        kind: EffectKind::ChromaKey,
+        params: (1..=10)
+            .map(|i| {
+                let offset = f64::from(i);
+                Animated::Keyframed(
+                    vec![key(0., offset), key(400_000., offset + 400_000.)],
+                    Default::default(),
+                )
+            })
+            .collect(),
+    });
+    child.effects.push(Effect {
+        kind: EffectKind::Sharpen,
+        params: Box::new([amount.clone()]),
     });
     let (source, transform) = clip(child);
     source.rate = exact(1, 2);
@@ -1234,10 +1253,17 @@ fn effects_sample_the_transform_clock_inside_a_trimmed_fast_group() {
         let passes = p.passes(root);
         let draw = &passes[0].draws[0];
         assert_eq!(
-            draw.effects().collect::<Vec<_>>(),
+            draw.effects()
+                .map(|(k, p)| (k, p.collect::<Vec<_>>()))
+                .collect::<Vec<_>>(),
             [
-                (EffectKind::Contrast, local),
-                (EffectKind::Blur, (f64::from(local) / 16_000.) as f32)
+                (EffectKind::Contrast, vec![local]),
+                (EffectKind::Blur, vec![(f64::from(local) / 16_000.) as f32]),
+                (
+                    EffectKind::ChromaKey,
+                    (1..=10).map(|i| local + i as f32).collect()
+                ),
+                (EffectKind::Sharpen, vec![local])
             ]
         );
         assert_eq!(
@@ -1319,7 +1345,7 @@ fn blur_targets_bound_the_largest_sampled_padded_canvas_and_reuse_both_at_a_cut(
     use weftcut_video::{EFFECT_BYTES, WORKING_BYTES};
     let blur = |strength| Effect {
         kind: EffectKind::Blur,
-        amount: Animated::Constant(strength),
+        params: Box::new([Animated::Constant(strength)]),
     };
     let mut scene = video();
     let root = scene.compositions.get_mut("timeline").unwrap();
@@ -1366,7 +1392,7 @@ fn blur_on_an_unsampled_interval_needs_no_targets() {
     l.interval = 1..2;
     l.effects = vec![Effect {
         kind: EffectKind::Blur,
-        amount: Animated::Constant(8.),
+        params: Box::new([Animated::Constant(8.)]),
     }];
     let p = Snapshot::new(&s).unwrap();
     assert!(p.filter_targets().is_none());
@@ -1383,15 +1409,87 @@ fn blur_reserves_the_extrapolated_strength_in_a_larger_child() {
     };
     layer(&mut s, "child").effects.push(Effect {
         kind: EffectKind::Blur,
-        amount: Animated::Keyframed(vec![key(0., 0.), key(100_000., -2.)], ex),
+        params: Box::new([Animated::Keyframed(
+            vec![key(0., 0.), key(100_000., -2.)],
+            ex,
+        )]),
     });
     layer(&mut s, "timeline").effects.push(Effect {
         kind: EffectKind::Blur,
-        amount: Animated::Constant(1.),
+        params: Box::new([Animated::Constant(1.)]),
     });
     let p = Snapshot::new(&s).unwrap();
     // The child layer runs for 500 ms. Continuing the slope reaches -10.
     for i in p.filter_targets().unwrap() {
         assert_eq!(p.resources()[i].size(), (441, 285));
+    }
+}
+
+#[test]
+fn every_key_parameter_must_be_present_and_drawable() {
+    use EffectKind::ChromaKey;
+    let mut s = video();
+    for count in [9, 11] {
+        layer(&mut s, "timeline").effects = vec![Effect {
+            kind: ChromaKey,
+            params: vec![Animated::Constant(1.); count].into(),
+        }];
+        assert!(matches!(s.validate(), Err(PlanError::Invalid(_))));
+    }
+    for value in [f64::NAN, f64::MAX] {
+        let mut params = vec![Animated::Constant(1.); 10];
+        params[9] = Animated::Constant(value);
+        layer(&mut s, "timeline").effects = vec![Effect {
+            kind: ChromaKey,
+            params: params.into(),
+        }];
+        let error = s.validate().err().unwrap();
+        assert_eq!(
+            matches!(error, PlanError::Representation(_)),
+            value.is_finite()
+        );
+    }
+}
+
+#[test]
+fn mixed_width_effects_reserve_the_peak_in_words_and_only_blur_pads_the_pair() {
+    use EffectKind::*;
+    let step = |kind: EffectKind| Effect {
+        kind,
+        params: kind
+            .parameters()
+            .iter()
+            .map(|_| Animated::Constant(50.))
+            .collect(),
+    };
+    let mut s = nested();
+    let child = (401u32, 245u32);
+    s.compositions.get_mut("child").unwrap().size = child;
+    layer(&mut s, "child").effects = vec![step(ChromaKey)];
+    let mut late = solid("late", 500_000..1_000_000);
+    late.effects = vec![step(Sharpen); 5];
+    let mut between = solid("between", 1..2);
+    between.effects = vec![step(ChromaKey); 8];
+    s.compositions.get_mut("timeline").unwrap().tracks[0]
+        .layers
+        .extend([late, between]);
+    layer(&mut s, "timeline").effects = vec![step(Sharpen)];
+    for d in [1u16, 2, 4] {
+        let p = Snapshot::scaled(&s, d.try_into().unwrap()).unwrap();
+        assert_eq!(p.demand().effect_bytes, (11 + 2) * size_of::<u32>() as u64);
+        let d = u32::from(d);
+        for i in p.filter_targets().unwrap() {
+            assert_eq!(
+                p.resources()[i].size(),
+                (child.0.div_ceil(d), child.1.div_ceil(d))
+            );
+        }
+    }
+    layer(&mut s, "child")
+        .effects
+        .extend([step(Blur), step(Sharpen)]);
+    let p = Snapshot::new(&s).unwrap();
+    for i in p.filter_targets().unwrap() {
+        assert_eq!(p.resources()[i].size(), (child.0 + 200, child.1 + 200));
     }
 }

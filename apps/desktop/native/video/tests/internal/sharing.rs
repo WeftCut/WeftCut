@@ -48,7 +48,7 @@ fn placements_share_the_authored_path_and_effects() {
     let child = Layer {
         effects: vec![Effect {
             kind: EffectKind::Highlights,
-            amount: Animated::Constant(-50.),
+            params: Box::new([Animated::Constant(-50.)]),
         }],
         id: "image".into(),
         interval: 0..1,

@@ -1,15 +1,14 @@
 //! A draw's capture, neighbourhood passes and return to the parent target.
 use super::*;
-use crate::{animation::Track, description::EffectKind, scene::padding, Draw};
+use crate::{animation::Track, scene::padding, Draw};
 use std::ops::Range;
 
-type Steps = [(EffectKind, Track<f64>)];
+type Steps = [Effect<Track<f64>>];
 
 pub(super) struct Chain<'a> {
     params: DrawParams,
     steps: &'a Steps,
-    base: u32,
-    first: usize,
+    leading: Range<u32>,
     pad: f64,
 }
 
@@ -28,42 +27,46 @@ struct Pass {
 impl<'a> Chain<'a> {
     pub fn new(draw: &'a Draw, base: u32) -> Option<Self> {
         let (steps, local) = draw.effects.as_ref()?;
-        let blurs = steps
-            .iter()
-            .enumerate()
-            .filter(|(_, (kind, _))| kind.neighbourhood());
-        let first = blurs.clone().next()?.0;
-        let pad = padding(blurs.map(|(_, (_, strength))| strength.at(*local))).unwrap();
+        let pad = padding(steps, |p| p.at(*local))?;
+        let first = steps.iter().position(|e| e.kind.passes() != 0).unwrap();
+        let (leading, steps) = steps.split_at(first);
         Some(Self {
             params: draw.params,
+            leading: base..base + leading.iter().map(Effect::words).sum::<u32>(),
             steps,
-            base,
-            first,
             pad,
         })
     }
 
     fn passes(&self, pixel: [f32; 2]) -> impl Iterator<Item = Pass> + '_ {
+        let mut offset = self.leading.end;
+        let mut remaining = self.steps.len();
         self.steps
-            .iter()
-            .enumerate()
-            .filter(|(_, (kind, _))| kind.neighbourhood())
-            .flat_map(move |(i, _)| {
-                let start = self.base + i as u32;
-                let following = self.steps[i + 1..]
-                    .iter()
-                    .take_while(|(k, _)| !k.neighbourhood())
-                    .count();
-                (0..8).map(move |pass| {
-                    let axis = pass / 4;
-                    let mut step = [0.; 2];
-                    step[axis] = [8., 4., 2., 1.][pass % 4] / 85_f32.sqrt() / pixel[axis];
-                    let complete = pass == 7;
-                    let end = i + 1 + if complete { following } else { 0 };
+            .chunk_by(|_, next| next.kind.passes() == 0)
+            .flat_map(move |run| {
+                let start = offset;
+                offset += run.iter().map(Effect::words).sum::<u32>();
+                remaining -= run.len();
+                let count = run[0].kind.passes();
+                (0..count).map(move |pass| {
+                    let step = if count == 1 {
+                        pixel.map(f32::recip)
+                    } else {
+                        let axis = pass / 4;
+                        let mut step = [0.; 2];
+                        step[axis] = [8., 4., 2., 1.][pass % 4] / 85_f32.sqrt() / pixel[axis];
+                        step
+                    };
+                    let complete = pass + 1 == count;
+                    let end = if complete {
+                        offset
+                    } else {
+                        start + run[0].words()
+                    };
                     Pass {
                         step,
-                        effects: start..self.base + end as u32,
-                        last: complete && end == self.steps.len(),
+                        effects: start..end,
+                        last: complete && remaining == 0,
                     }
                 })
             })
@@ -112,7 +115,7 @@ impl<'a> Chain<'a> {
     ) -> Result<(&'g Sample, &'g RenderPipeline, [u8; LAYER_BYTES as usize])> {
         let effects = gpu.effects.as_ref().unwrap();
         let filters = effects.filters.as_ref().unwrap();
-        let blur = &filters.blur;
+        let pipeline = &filters.neighbourhood;
         let mut pair = filters.targets.map(|i| &gpu.resources[i]);
         let scratch = pair[0].texture();
         let extent = [scratch.width() as f32, scratch.height() as f32];
@@ -125,12 +128,7 @@ impl<'a> Chain<'a> {
         capture.crop = [0., 0., 1., 1.];
         capture.position = std::array::from_fn(|i| capture.position[i] - origin[i] * pixel[i]);
         let canvas = std::array::from_fn(|i| extent[i] * pixel[i]);
-        let params = Compositor::parameters(
-            capture,
-            canvas,
-            pixel,
-            self.base..self.base + self.first as u32,
-        )?;
+        let params = Compositor::parameters(capture, canvas, pixel, self.leading.clone())?;
         let record = |encoder: &mut CommandEncoder,
                       from: &Sample,
                       to: &Sample,
@@ -154,9 +152,9 @@ impl<'a> Chain<'a> {
             p.transition = [pass.step[0], pass.step[1], 0., 0.];
             let params = Compositor::parameters(p, canvas, pixel, pass.effects)?;
             if pass.last {
-                return Ok((pair[0], blur, params));
+                return Ok((pair[0], pipeline, params));
             }
-            record(encoder, pair[0], pair[1], blur, &params);
+            record(encoder, pair[0], pair[1], pipeline, &params);
             pair.swap(0, 1);
         }
         unreachable!("a neighbourhood chain has a final pass")
@@ -167,6 +165,17 @@ impl<'a> Chain<'a> {
 mod tests {
     use super::*;
     use crate::{description::EffectKind::*, TextureSource};
+
+    fn step(kind: crate::description::EffectKind, value: f64) -> Effect<Track<f64>> {
+        Effect {
+            kind,
+            params: kind
+                .parameters()
+                .iter()
+                .map(|_| Track::Constant(value))
+                .collect(),
+        }
+    }
 
     #[test]
     fn blur_runs_take_the_adjustments_on_each_side_and_only_the_last_returns() {
@@ -183,13 +192,13 @@ mod tests {
                     (Blur, -3.),
                     (Saturation, 30.),
                 ]
-                .map(|(k, a)| (k, Track::Constant(a)))
+                .map(|(k, a)| step(k, a))
                 .into(),
                 0.,
             )),
         };
         let chain = Chain::new(&draw, 5).unwrap();
-        assert_eq!(chain.first, 1);
+        assert_eq!(chain.leading, 5..7);
         let passes: Vec<_> = chain.passes([2., 4.]).collect();
         assert_eq!(passes.len(), 16);
         for (i, pass) in passes.iter().enumerate() {
@@ -201,14 +210,52 @@ mod tests {
             assert_eq!(
                 pass.effects,
                 match i {
-                    0..=6 => 6..7,
-                    7 => 6..9,
-                    8..=14 => 9..10,
-                    _ => 9..11,
+                    0..=6 => 7..9,
+                    7 => 7..13,
+                    8..=14 => 13..15,
+                    _ => 13..17,
                 }
             );
             assert_eq!(pass.last, i == 15);
         }
+    }
+
+    #[test]
+    fn mixed_passes_consume_whole_records_and_return_once() {
+        let mut draw = Draw {
+            params: DrawParams::rect((32, 24), (6, 5)),
+            source: TextureSource::Video(0),
+            second: None,
+            effects: Some((
+                [
+                    Brightness, Sharpen, Contrast, ChromaKey, Highlights, Saturation, ChromaKey,
+                    Sharpen,
+                ]
+                .map(|k| step(k, 80.))
+                .into(),
+                0.,
+            )),
+        };
+        let chain = Chain::new(&draw, 3).unwrap();
+        let area = chain.area([32, 24]).unwrap();
+        assert_eq!(area.origin, [0.; 2]);
+        assert_eq!(area.size, [6., 5.]);
+        assert_eq!(chain.leading, 3..5);
+        let passes: Vec<_> = chain
+            .passes([2., 4.])
+            .map(|p| (p.effects, p.step, p.last))
+            .collect();
+        assert_eq!(
+            passes,
+            [
+                (5..9, [0.5, 0.25], false),
+                (9..24, [0.5, 0.25], false),
+                (24..35, [0.5, 0.25], false),
+                (35..37, [0.5, 0.25], true),
+            ]
+        );
+        draw.params.position[0] = -6.;
+        assert!(Chain::new(&draw, 3).unwrap().area([32, 24]).is_none());
     }
 
     #[test]
@@ -222,14 +269,7 @@ mod tests {
             params,
             source: TextureSource::Video(0),
             second: None,
-            effects: Some((
-                [
-                    (Blur, Track::Constant(-0.875)),
-                    (Blur, Track::Constant(0.375)),
-                ]
-                .into(),
-                0.,
-            )),
+            effects: Some(([step(Blur, -0.875), step(Blur, 0.375)].into(), 0.)),
         };
         let chain = Chain::new(&draw, 0).unwrap();
         // The turned quad occupies x=16.25..24.25, y=-3.25..8.75.
