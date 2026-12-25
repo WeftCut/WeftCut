@@ -62,11 +62,11 @@ pub struct Layer {
     pub input: LayerInput,
 }
 
-/// A colour adjustment in display-gamma BT.709.
+/// A layer filter in display-gamma BT.709.
 #[derive(Clone)]
 pub struct Effect {
     pub kind: EffectKind,
-    /// Layer-local percentage. Zero is neutral.
+    /// Layer-local strength in composition pixels for blur, percentage otherwise.
     pub amount: Animated<f64>,
 }
 
@@ -78,6 +78,13 @@ pub enum EffectKind {
     Contrast,
     Saturation,
     Highlights,
+    Blur,
+}
+
+impl EffectKind {
+    pub(crate) fn neighbourhood(self) -> bool {
+        matches!(self, Self::Blur)
+    }
 }
 
 /// Picture sources supported by the planner.

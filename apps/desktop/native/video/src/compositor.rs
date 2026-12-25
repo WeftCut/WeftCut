@@ -1,8 +1,9 @@
 //! Composition in the working space. Colour is converted on the way in and once
 //! on the way out, by chains from `weftcut-color`.
 
-use super::{Draw, FrameDesc, PlaneLayout, Resource, Snapshot, TextureSource};
+use super::{DrawParams, FrameDesc, PlaneLayout, Resource, Snapshot, TextureSource};
 mod effects;
+mod filters;
 mod still;
 use super::scene::FramePlan;
 pub use still::{StillError, StillEvent, StillFailure, Stills};
@@ -31,6 +32,8 @@ pub struct Pipeline {
     queue: Queue,
     pipeline: RenderPipeline,
     filtered: Option<RenderPipeline>,
+    capture: Option<RenderPipeline>,
+    blur: Option<RenderPipeline>,
     sampler: Sampler,
     image: RenderPipeline,
     image16: RenderPipeline,
@@ -167,7 +170,7 @@ impl Compositor {
             Some(_) => return Err("incompatible pipeline".into()),
             None => Self::compile(device.clone(), queue.clone(), output)?,
         };
-        let effects = effects::Effects::new(&mut gpu, snapshot.demand().effect_bytes)?;
+        let effects = effects::Effects::new(&mut gpu, snapshot)?;
         let mut compositor = Self::targets(gpu, width, height, prepared.images, snapshot, effects);
         // Output changes can change the pipeline while the working texture stays valid.
         for (key, sample) in std::mem::take(&mut compositor.stills.pictures) {
@@ -265,6 +268,8 @@ impl Compositor {
             pipeline,
             sampler,
             filtered: None,
+            capture: None,
+            blur: None,
             image,
             image16,
             output,
@@ -319,6 +324,23 @@ impl Compositor {
     /// Resident parameter storage across all passes of this scene.
     pub fn effect_bytes(&self) -> u64 {
         self.effects.as_ref().map_or(0, |e| e.buffer.size())
+    }
+
+    /// Resident working storage for neighbourhood effects, excluding parameters.
+    pub fn filter_bytes(&self) -> u64 {
+        self.effects
+            .as_ref()
+            .and_then(|e| e.filters.as_ref())
+            .map_or(0, |filters| {
+                filters
+                    .targets
+                    .iter()
+                    .map(|&i| {
+                        let t = self.resources[i].texture();
+                        u64::from(t.width()) * u64::from(t.height()) * crate::WORKING_BYTES
+                    })
+                    .sum()
+            })
     }
 
     /// Cumulative texture views, bind groups and command encoders created by
@@ -577,26 +599,20 @@ impl Compositor {
         }
     }
 
-    fn parameters(draw: &Draw, target: &Texture) -> Result<[u8; LAYER_BYTES as usize]> {
-        let p = draw.params;
+    fn parameters(
+        p: DrawParams,
+        canvas: [f32; 2],
+        pixel: [f32; 2],
+        effects: std::ops::Range<u32>,
+    ) -> Result<[u8; LAYER_BYTES as usize]> {
         let fields = [
-            [
-                p.canvas.0 as f32,
-                p.canvas.1 as f32,
-                p.anchor[0],
-                p.anchor[1],
-            ],
+            [canvas[0], canvas[1], p.anchor[0], p.anchor[1]],
             [p.position[0], p.position[1], p.extent[0], p.extent[1]],
             [p.rotation[0], p.rotation[1], p.alpha, 0.],
             p.crop,
             p.tint,
             p.transition,
-            [
-                p.canvas.0 as f32 / target.width() as f32,
-                p.canvas.1 as f32 / target.height() as f32,
-                0.,
-                0.,
-            ],
+            [pixel[0], pixel[1], 0., 0.],
         ];
         let mut bytes = [0; LAYER_BYTES as usize];
         for (dst, value) in bytes
@@ -610,6 +626,8 @@ impl Compositor {
             }
             dst.copy_from_slice(&value.to_le_bytes())
         }
+        bytes[104..108].copy_from_slice(&effects.start.to_le_bytes());
+        bytes[108..].copy_from_slice(&effects.end.to_le_bytes());
         Ok(bytes)
     }
 
@@ -636,13 +654,22 @@ impl Compositor {
                 Some(i) => &self.resources.get(i).ok_or("missing target")?.view,
                 None => &self.working,
             };
-            let mut render = begin(
-                &mut commands.encoder,
-                target,
-                LoadOp::Clear(Color::TRANSPARENT),
-            );
-            render.set_pipeline(&self.gpu.pipeline);
+            let mut load = LoadOp::Clear(Color::TRANSPARENT);
+            let mut open = None;
+            let output = [target.texture().width(), target.texture().height()];
             for draw in &pass.draws {
+                // The upload includes every draw, even one with an empty area.
+                let start = next_effect;
+                let count = draw.effects().len() as u32;
+                next_effect += count;
+                let filter = if let Some(chain) = filters::Chain::new(draw, start) {
+                    let Some(area) = chain.area(output) else {
+                        continue;
+                    };
+                    Some((chain, area))
+                } else {
+                    None
+                };
                 let source = match draw.source {
                     TextureSource::Video(i) => {
                         let input = video(i).ok_or("missing active decoder")?;
@@ -664,23 +691,35 @@ impl Compositor {
                         self.resources.get(i).ok_or("missing resource")?
                     }
                 };
-                let mut params = Self::parameters(draw, target.texture())?;
-                let count = draw.effects().len();
+                let p = draw.params;
+                let canvas = [p.canvas.0 as f32, p.canvas.1 as f32];
+                let pixel = [canvas[0] / output[0] as f32, canvas[1] / output[1] as f32];
+                let (source, pipeline, params) = if let Some((chain, area)) = filter {
+                    drop(open.take());
+                    chain.record(self, &mut commands.encoder, source, area, pixel)?
+                } else {
+                    let (pipeline, range) = if count == 0 {
+                        (&self.gpu.pipeline, 0..0)
+                    } else {
+                        (&self.effects.as_ref().unwrap().pipeline, start..next_effect)
+                    };
+                    let params = Self::parameters(p, canvas, pixel, range)?;
+                    (source, pipeline, params)
+                };
+                let render = open.get_or_insert_with(|| {
+                    begin(&mut commands.encoder, target, load).forget_lifetime()
+                });
+                load = LoadOp::Load;
+                render.set_pipeline(pipeline);
                 if count != 0 {
-                    let effects = self.effects.as_ref().ok_or("missing effect storage")?;
-                    // The last two words of the layer immediates follow the pixel footprint.
-                    params[104..108].copy_from_slice(&next_effect.to_le_bytes());
-                    next_effect += count as u32;
-                    params[108..].copy_from_slice(&next_effect.to_le_bytes());
-                    render.set_pipeline(&effects.pipeline);
-                    render.set_bind_group(1, &effects.group, &[]);
+                    render.set_bind_group(1, &self.effects.as_ref().unwrap().group, &[]);
                 }
                 render.set_bind_group(0, &source.group, &[]);
                 render.set_immediates(0, &params);
                 render.draw(0..4, 0..1);
-                if count != 0 {
-                    render.set_pipeline(&self.gpu.pipeline);
-                }
+            }
+            if open.is_none() {
+                drop(begin(&mut commands.encoder, target, load));
             }
         }
         if let Some(size) = BufferSize::new(u64::from(next_effect) * crate::EFFECT_BYTES) {
@@ -825,14 +864,21 @@ fn conversion(
         label: None,
         source: ShaderSource::Wgsl((chain + load + include_str!("convert.wgsl")).into()),
     });
-    Ok(render_pipeline(device, &module, format, "fs", None, false))
+    Ok(render_pipeline(
+        device,
+        &module,
+        format,
+        ("vs", "fs"),
+        None,
+        false,
+    ))
 }
 
 fn render_pipeline(
     device: &Device,
     shader: &ShaderModule,
     format: TextureFormat,
-    fragment: &str,
+    (vertex, fragment): (&str, &str),
     layout: Option<&PipelineLayout>,
     blend: bool,
 ) -> RenderPipeline {
@@ -841,7 +887,7 @@ fn render_pipeline(
         layout,
         vertex: VertexState {
             module: shader,
-            entry_point: Some("vs"),
+            entry_point: Some(vertex),
             compilation_options: Default::default(),
             buffers: &[],
         },

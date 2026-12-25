@@ -34,15 +34,20 @@ fn adjust(src: vec4f, effect: Effect) -> vec4f {
     }
 }
 
+fn adjustments(src: vec4f, start: u32) -> vec4f {
+    var rgba = saturate(src);
+    for (var i = start; i < layer.effects.y; i++) {
+        // Pixi's intermediate clamps premultiplied channels independently of alpha.
+        rgba = saturate(adjust(rgba, chain[i]));
+    }
+    return rgba;
+}
+
 @fragment fn filtered(@builtin(position) p: vec4f) -> @location(0) vec4f {
     let sample = project(p);
     let area = coverage(sample.centre, sample.rotation, vec4f(0., 0., 1., 1.));
     if area <= 0. { return vec4f(0.); }
-    var rgba = saturate(sample.rgba * area);
-    for (var i = layer.effects.x; i < layer.effects.y; i++) {
-        // Pixi's intermediate clamps premultiplied channels independently of alpha.
-        rgba = saturate(adjust(rgba, chain[i]));
-    }
+    let rgba = adjustments(sample.rgba * area, layer.effects.x);
     // Only remove the fraction lost to crop. The quad edge already contributed once.
     let kept = coverage(sample.centre, sample.rotation, layer.crop);
     return rgba * (kept / area);

@@ -110,18 +110,23 @@ fn effects(layer: Record<'_>, id: &str) -> Result<Vec<Effect>> {
             "contrast" => EffectKind::Contrast,
             "saturation" => EffectKind::Saturation,
             "highlights" => EffectKind::Highlights,
-            name @ ("blur" | "sharpen" | "chromakey") => {
+            "blur" => EffectKind::Blur,
+            name @ ("sharpen" | "chromakey") => {
                 return Err(refused(format!("unsupported effect {name} on {id}")))
             }
             _ => continue,
         };
+        let (key, default) = match kind {
+            EffectKind::Blur => ("strength", 8.),
+            _ => ("amount", 0.),
+        };
         let amount = match e.optional("params", record)? {
-            Some(params) => params.nullable("amount", |v| animated(record(v)?, number))?,
+            Some(params) => params.nullable(key, |v| animated(record(v)?, number))?,
             None => None,
         };
         let amount = amount
             .filter(|track| !matches!(track, Animated::Keyframed(keys, _) if keys.is_empty()))
-            .unwrap_or(Animated::Constant(0.));
+            .unwrap_or(Animated::Constant(default));
         chain.push(Effect { kind, amount });
     }
     Ok(chain)

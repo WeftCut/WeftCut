@@ -514,6 +514,8 @@ struct Builder<'a> {
     white: Option<usize>,
     placements: Vec<Arc<str>>,
     effect_events: Vec<(u64, i64)>,
+    scratch: Size,
+    divisor: u32,
     assets: Assets<'a>,
     grid: Grid,
 }
@@ -694,24 +696,24 @@ impl<'a> Builder<'a> {
                         })
                         .clone()
                 });
-                let effects = (!layer.effects.is_empty()).then(|| {
-                    let count = layer.effects.len() as i64;
-                    self.effect_events
-                        .push((self.grid.lower_bound(interval.start), count));
-                    self.effect_events
-                        .push((self.grid.lower_bound(interval.end), -count));
-                    self.assets
-                        .effects
-                        .entry(key)
-                        .or_insert_with(|| {
-                            layer
-                                .effects
-                                .iter()
-                                .map(|e| (e.kind, e.amount.clone().into()))
-                                .collect()
-                        })
-                        .clone()
-                });
+                let effects = if layer.effects.is_empty() {
+                    None
+                } else {
+                    self.quote_effects(layer, &interval, canvas, span)?;
+                    Some(
+                        self.assets
+                            .effects
+                            .entry(key)
+                            .or_insert_with(|| {
+                                layer
+                                    .effects
+                                    .iter()
+                                    .map(|e| (e.kind, e.amount.clone().into()))
+                                    .collect()
+                            })
+                            .clone(),
+                    )
+                };
                 indices.insert(id, scene.layers.len());
                 scene.layers.push(Layer {
                     interval,
@@ -725,6 +727,44 @@ impl<'a> Builder<'a> {
         }
         self.transitions(&mut scene, &comp.transitions, &indices)?;
         Ok(scene)
+    }
+
+    fn quote_effects(
+        &mut self,
+        layer: &crate::description::Layer,
+        interval: &Range<i64>,
+        canvas: Size,
+        span: i64,
+    ) -> Result<()> {
+        let first = self.grid.lower_bound(interval.start);
+        let end = self.grid.lower_bound(interval.end);
+        if first == end {
+            return Ok(());
+        }
+        let count = layer.effects.len() as i64;
+        self.effect_events.push((first, count));
+        self.effect_events.push((end, -count));
+
+        let strengths = layer
+            .effects
+            .iter()
+            .filter(|e| e.kind.neighbourhood())
+            .map(|e| magnitude(&e.amount, span as f64));
+        if let Some(pad) = super::scene::padding(strengths) {
+            // Draws finish serially, even across Group and transition passes.
+            // A single pair can cover every sampled placement.
+            let side = |n: u32| {
+                let pixels = n.div_ceil(self.divisor);
+                let margin = (pad * f64::from(pixels) / f64::from(n)).ceil();
+                if margin > f64::from((u32::MAX - pixels) / 2) {
+                    return Err(PlanError::Representation("filter extent overflow".into()));
+                }
+                Ok(pixels + 2 * margin as u32)
+            };
+            self.scratch.0 = self.scratch.0.max(side(canvas.0)?);
+            self.scratch.1 = self.scratch.1.max(side(canvas.1)?);
+        }
+        Ok(())
     }
 
     fn transitions(
@@ -847,6 +887,8 @@ impl Snapshot {
             white: None,
             assets: Default::default(),
             effect_events: vec![],
+            scratch: (0, 0),
+            divisor: d,
             placements: vec![],
             grid,
         };
@@ -855,6 +897,7 @@ impl Snapshot {
             mut clips,
             mut resources,
             effect_events,
+            scratch,
             pictures,
             ..
         } = builder;
@@ -864,6 +907,11 @@ impl Snapshot {
                 *extent = picture(*extent);
             }
         }
+        let scratch = (scratch != (0, 0)).then(|| {
+            let first = resources.len();
+            resources.extend([Resource::Target(scratch), Resource::Target(scratch)]);
+            [first, first + 1]
+        });
         let area = |(w, h): Size| u64::from(w).checked_mul(u64::from(h));
         let (first, decoder_sizes) = decoder_layout(&mut clips, |_| ())?;
         let effect_bytes = schedule::peak(effect_events) * super::EFFECT_BYTES;
@@ -890,6 +938,7 @@ impl Snapshot {
             clips,
             first,
             scene: scene.into(),
+            scratch,
             resources,
             demand: Demand {
                 decoder_sizes,

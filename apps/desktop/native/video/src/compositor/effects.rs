@@ -1,5 +1,6 @@
-//! The two layer pipelines share source bindings, including retained decoder samples.
+//! Layer pipelines share source bindings, including retained decoder samples.
 use super::*;
+use crate::Draw;
 
 fn binding(binding: u32, ty: BindingType) -> BindGroupLayoutEntry {
     BindGroupLayoutEntry {
@@ -29,7 +30,7 @@ pub(super) fn plain(device: &Device) -> RenderPipeline {
         device,
         &shader,
         WORKING_FORMAT,
-        "fs",
+        ("vs", "fs"),
         Some(&device.create_pipeline_layout(&PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&sources)],
@@ -39,7 +40,7 @@ pub(super) fn plain(device: &Device) -> RenderPipeline {
     )
 }
 
-fn filtered(device: &Device, plain: &RenderPipeline) -> RenderPipeline {
+fn filtered(device: &Device, plain: &RenderPipeline, entries: (&str, &str)) -> RenderPipeline {
     let params = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: None,
         entries: &[binding(
@@ -61,7 +62,8 @@ fn filtered(device: &Device, plain: &RenderPipeline) -> RenderPipeline {
         source: ShaderSource::Wgsl(
             concat!(
                 include_str!("../project.wgsl"),
-                include_str!("../effects.wgsl")
+                include_str!("../effects.wgsl"),
+                include_str!("../blur.wgsl")
             )
             .into(),
         ),
@@ -70,7 +72,7 @@ fn filtered(device: &Device, plain: &RenderPipeline) -> RenderPipeline {
         device,
         &shader,
         WORKING_FORMAT,
-        "filtered",
+        entries,
         Some(&layout),
         true,
     )
@@ -78,12 +80,20 @@ fn filtered(device: &Device, plain: &RenderPipeline) -> RenderPipeline {
 
 pub(super) struct Effects {
     pub pipeline: RenderPipeline,
+    pub filters: Option<Filters>,
     pub buffer: Buffer,
     pub group: BindGroup,
 }
 
+pub(super) struct Filters {
+    pub targets: [usize; 2],
+    pub capture: RenderPipeline,
+    pub blur: RenderPipeline,
+}
+
 impl Effects {
-    pub fn new(gpu: &mut Pipeline, size: u64) -> Result<Option<Self>> {
+    pub fn new(gpu: &mut Pipeline, snapshot: &Snapshot) -> Result<Option<Self>> {
+        let size = snapshot.demand().effect_bytes;
         if size == 0 {
             return Ok(None);
         }
@@ -91,7 +101,7 @@ impl Effects {
         check_size(size, &device.limits())?;
         let pipeline = gpu
             .filtered
-            .get_or_insert_with(|| filtered(device, &gpu.pipeline))
+            .get_or_insert_with(|| filtered(device, &gpu.pipeline, ("vs", "filtered")))
             .clone();
         let buffer = device.create_buffer(&BufferDescriptor {
             label: None,
@@ -107,7 +117,19 @@ impl Effects {
                 resource: buffer.as_entire_binding(),
             }],
         });
+        let filters = snapshot.filter_targets().map(|targets| Filters {
+            targets,
+            capture: gpu
+                .capture
+                .get_or_insert_with(|| filtered(device, &gpu.pipeline, ("vs", "capture")))
+                .clone(),
+            blur: gpu
+                .blur
+                .get_or_insert_with(|| filtered(device, &gpu.pipeline, ("filter_vertex", "blur")))
+                .clone(),
+        });
         Ok(Some(Self {
+            filters,
             pipeline,
             buffer,
             group,

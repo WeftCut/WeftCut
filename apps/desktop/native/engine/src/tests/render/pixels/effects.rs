@@ -27,6 +27,7 @@ fn reference(src: [f64; 4], kind: EffectKind, amount: f64) -> [f64; 4] {
     let amount = amount / 100.;
     let gain = 1. + amount;
     match kind {
+        Blur => unreachable!("blur needs a picture"),
         Brightness => rgb = rgb.map(|x| gain * x),
         Contrast => rgb = rgb.map(|x| (x - 0.5) * gain + 0.5),
         Saturation => rgb = rgb.map(|x| luma(rgb) + gain * (x - luma(rgb))),
@@ -305,6 +306,7 @@ fn effects_hold_only_the_quoted_peak_and_no_extra_surfaces() {
         let before = gpu.objects_created();
         gpu.draw(commands, &stage.snapshot, t, |_| None).unwrap();
         assert_eq!(gpu.effect_bytes(), peak);
+        assert_eq!(gpu.filter_bytes(), 0);
         assert_eq!(before, gpu.objects_created());
         s.graphics.check().unwrap();
     }
@@ -440,3 +442,5 @@ fn effects_clamp_the_group_input_after_compositing_overbright_channels() {
     pixel(&p, 0, 0, [0.5, g * behind * 0.5, b * behind * 0.5, 1.]);
     run.stop();
 }
+
+mod blur;

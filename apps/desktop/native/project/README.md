@@ -7,12 +7,14 @@ or a typed error before any source file opens.
 
 ## Layer effects
 
-The adapter keeps enabled brightness, contrast, saturation and highlights
-in list order. Their `amount` tracks use the transform animation reader.
-An unset or empty track gives zero, the neutral value in the
-[parameter catalog](../../src/shared/effects/params.ts). Slider ranges
-guide editing. Disabled and unknown effects are skipped. Enabled `blur`,
-`sharpen` and `chromakey` refuse the scene with the kind and layer ID.
+The adapter keeps enabled effects in list order and reads each parameter
+on the transform clock. Missing or empty tracks use the
+[parameter catalog](../../src/shared/effects/params.ts) defaults.
+Brightness, contrast, saturation and highlights take `amount` (zero).
+[Blur](../video/README.md#neighbourhood-effects) takes `strength` (eight
+composition pixels). Slider ranges guide editing. Disabled and unknown
+effects are skipped. Enabled `sharpen` and `chromakey` refuse the scene
+with the kind and layer ID.
 
 ## Text decisions
 

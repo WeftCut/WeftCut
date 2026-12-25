@@ -1222,6 +1222,10 @@ fn effects_sample_the_transform_clock_inside_a_trimmed_fast_group() {
         Default::default(),
     );
     child.effects.push(adjustment(amount.clone()));
+    child.effects.push(Effect {
+        kind: EffectKind::Blur,
+        amount: Animated::Keyframed(vec![key(0., 0.), key(400_000., 25.)], Default::default()),
+    });
     let (source, transform) = clip(child);
     source.rate = exact(1, 2);
     transform.rotation_degrees = amount;
@@ -1231,7 +1235,10 @@ fn effects_sample_the_transform_clock_inside_a_trimmed_fast_group() {
         let draw = &passes[0].draws[0];
         assert_eq!(
             draw.effects().collect::<Vec<_>>(),
-            [(EffectKind::Contrast, local)]
+            [
+                (EffectKind::Contrast, local),
+                (EffectKind::Blur, (f64::from(local) / 16_000.) as f32)
+            ]
         );
         assert_eq!(
             draw.params.rotation[0],
@@ -1304,5 +1311,87 @@ fn effects_quote_the_peak_on_the_root_grid_including_nested_draws() {
             count
         );
         assert_eq!(passes.len(), plain.passes(t).len());
+    }
+}
+
+#[test]
+fn blur_targets_bound_the_largest_sampled_padded_canvas_and_reuse_both_at_a_cut() {
+    use weftcut_video::{EFFECT_BYTES, WORKING_BYTES};
+    let blur = |strength| Effect {
+        kind: EffectKind::Blur,
+        amount: Animated::Constant(strength),
+    };
+    let mut scene = video();
+    let root = scene.compositions.get_mut("timeline").unwrap();
+    root.size = (21, 13);
+    let mut after = solid("after", 500_000..1_000_000);
+    after.effects = vec![blur(-2.875), blur(0.375)];
+    let mut between = solid("between", 1..2);
+    between.effects = vec![blur(100.)];
+    root.tracks[0].layers.extend([after, between]);
+    let once = Snapshot::new(&scene).unwrap();
+    layer(&mut scene, "timeline").effects = vec![blur(1.)];
+    let twice = Snapshot::new(&scene).unwrap();
+    assert_eq!(once.demand().texture_bytes, twice.demand().texture_bytes);
+    assert_eq!(twice.resources().len(), 3);
+    for (d, size) in [(1, (33, 25)), (2, (19, 15)), (4, (10, 8))] {
+        let p = Snapshot::scaled(&scene, std::num::NonZeroU16::new(d).unwrap()).unwrap();
+        let [a, b] = p.filter_targets().unwrap();
+        assert_ne!(a, b);
+        for i in [a, b] {
+            assert!(matches!(p.resources()[i],weftcut_video::Resource::Target(s) if s == size));
+        }
+        let bytes =
+            (2 * u64::from(size.0) * u64::from(size.1) + 1) * WORKING_BYTES + 4 * EFFECT_BYTES;
+        assert_eq!(p.demand().scene_bytes, bytes);
+        assert_eq!(
+            p.demand().texture_bytes,
+            bytes
+                + u64::from(p.size().0)
+                    * u64::from(p.size().1)
+                    * (WORKING_BYTES + weftcut_video::RGBA8_BYTES)
+        );
+    }
+    layer(&mut scene, "timeline").effects = vec![blur(f64::from(u32::MAX))];
+    assert!(matches!(
+        Snapshot::new(&scene),
+        Err(PlanError::Representation(_))
+    ));
+}
+
+#[test]
+fn blur_on_an_unsampled_interval_needs_no_targets() {
+    let mut s = video();
+    let l = layer(&mut s, "timeline");
+    l.interval = 1..2;
+    l.effects = vec![Effect {
+        kind: EffectKind::Blur,
+        amount: Animated::Constant(8.),
+    }];
+    let p = Snapshot::new(&s).unwrap();
+    assert!(p.filter_targets().is_none());
+    assert_eq!(p.demand().scene_bytes, 0);
+}
+
+#[test]
+fn blur_reserves_the_extrapolated_strength_in_a_larger_child() {
+    let mut s = nested();
+    s.compositions.get_mut("child").unwrap().size = (401, 245);
+    let ex = Extrapolation {
+        after: Extrapolate::Continue,
+        ..Default::default()
+    };
+    layer(&mut s, "child").effects.push(Effect {
+        kind: EffectKind::Blur,
+        amount: Animated::Keyframed(vec![key(0., 0.), key(100_000., -2.)], ex),
+    });
+    layer(&mut s, "timeline").effects.push(Effect {
+        kind: EffectKind::Blur,
+        amount: Animated::Constant(1.),
+    });
+    let p = Snapshot::new(&s).unwrap();
+    // The child layer runs for 500 ms. Continuing the slope reaches -10.
+    for i in p.filter_targets().unwrap() {
+        assert_eq!(p.resources()[i].size(), (441, 285));
     }
 }

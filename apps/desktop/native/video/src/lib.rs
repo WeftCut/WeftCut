@@ -193,6 +193,7 @@ pub struct Snapshot {
     first: Option<usize>,
     scene: Arc<scene::Scene>,
     resources: Vec<scene::Resource>,
+    scratch: Option<[usize; 2]>,
     pictures: std::collections::BTreeMap<u64, PicturePlan>,
     demand: Demand,
 }
@@ -240,6 +241,11 @@ impl Snapshot {
     /// Image and offscreen resources indexed by the draw passes.
     pub fn resources(&self) -> &[Resource] {
         &self.resources
+    }
+
+    /// Shared working targets used serially within draws that sample neighbours.
+    pub fn filter_targets(&self) -> Option<[usize; 2]> {
+        self.scratch
     }
 
     /// Draws for the nearest root frame, empty outside the root duration.

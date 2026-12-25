@@ -86,7 +86,7 @@ scene on this device and save the compiled pipeline for its output format.
 The root and its reachable Groups use BT.709. Supported inputs are 8-bit
 SDR video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
 Groups. Disabled tracks and audio do not enter the picture. Empty intervals
-clear to transparent. Unsupplied Text, Motif, neighbourhood effects, animated images, HDR
+clear to transparent. Unsupplied Text, Motif, sharpen, chroma key, animated images, HDR
 and unsupported time maps require fallback. Still images open only after admission and must
 match their declared dimensions.
 
@@ -183,11 +183,11 @@ extrapolation, XY motion and distance along a path. Every picture layer can
 carry an ordered `Layer::effects` list. Each `Effect::amount` samples the
 same fractional local time as the transform. The layer shader samples the
 transformed picture and applies tint, opacity, fades and quad coverage.
-It runs brightness, contrast, saturation and highlights in list order,
+It runs brightness, contrast, saturation, highlights and blur in list order,
 then cuts the result to the crop before blending or transition capture.
 A Group applies its chain when drawing the completed child canvas.
 
-These single-pixel operations add no passes or image targets. For a
+Chains of single-pixel operations add no passes or image targets. For a
 nonempty chain the last two words of the layer immediates select a range
 in one read-only storage buffer. The planner sweeps the visible root frame
 ranges of all placements, including nested instances. Each simultaneous
@@ -195,6 +195,39 @@ effect costs `EFFECT_BYTES` in the buffer and the same in the upload.
 `Demand::effect_bytes` reports the peak buffer alone. Both costs are
 included in `scene_bytes` and `texture_bytes`. The device must support a
 fragment storage binding of that size. Empty chains use the plain pipeline.
+
+### Neighbourhood effects
+
+The compositor splits a draw at every blur. The first pass captures the
+transformed layer with its leading colour adjustments. Each blur reads
+the previous picture, applying the next run of colour adjustments on
+its last pass. The last pass of the chain applies any crop in the original
+layer coordinates and blends directly into the parent or transition
+capture. The parent resumes with its earlier draws intact.
+
+The [blur shader](src/blur.wgsl) uses Pixi's five linear taps on
+premultiplied RGBA. Strength is a distance in composition pixels.
+Four horizontal passes use spacings proportional to 8, 4, 2 and 1,
+normalized so the sum of their squares is the squared strength.
+Four vertical passes repeat those spacings. The capture and each pass
+round to the nearest half-float before the store so a flat colour stays
+constant even on drivers that truncate.
+
+As in Pixi's FilterSystem, fit the transformed bounds to the viewport
+before padding each side by the integer part of the sum of twice each
+absolute strength. This order admits pixels outside the viewport.
+Round outward once on the render grid and skip draws with an empty
+rectangle. At reduced resolution divide tap spacing by the composition
+pixels per target texel. Unpainted padding is transparent. A tap beyond
+the padded rectangle reads the nearest texel centre on its edge.
+
+`Snapshot::filter_targets` indexes one pair of working textures.
+Each axis takes the maximum, across placements sampled on the root grid,
+of the scaled composition side plus two outward-rounded margins from
+the strength tracks' interpolation bounds. This covers moving layers
+without reallocating. Even overlapping draws reuse both textures because
+one chain finishes before the next begins. The pair is charged through
+the ordinary target quote. Each blur also occupies one effect entry.
 
 Snapshots with a non-Normal `blend_mode` fail compilation, so
 the desktop editor continues to render them with Pixi.

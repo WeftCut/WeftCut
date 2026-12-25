@@ -880,6 +880,10 @@ fn effects_drop_disabled_and_unknown_entries_and_sample_in_list_order() {
     p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] = json!([
         {"enabled":true,"kind":"highlights","params":{"amount":keys}},
         {"enabled":false,"kind":"blur"},
+        {"enabled":true,"kind":"blur","params":{"strength":keys, "amount":"ignored"}},
+        {"enabled":true,"kind":"blur","params":{"strength":empty}},
+        {"enabled":true,"kind":"blur","params":{}},
+        {"enabled":true,"kind":"blur"},
         {"enabled":false,"kind":"chromakey"},
         {"enabled":false,"kind":"sharpen"},
         {"enabled":false,"kind":"contrast","params":{"amount":"ignored"}},
@@ -899,6 +903,10 @@ fn effects_drop_disabled_and_unknown_entries_and_sample_in_list_order() {
                 .collect::<Vec<_>>(),
             [
                 (Highlights, amount),
+                (Blur, amount),
+                (Blur, 8.),
+                (Blur, 8.),
+                (Blur, 8.),
                 (Saturation, -150.),
                 (Brightness, 0.),
                 (Contrast, 0.),
@@ -911,7 +919,7 @@ fn effects_drop_disabled_and_unknown_entries_and_sample_in_list_order() {
 
 #[test]
 fn neighbourhood_effects_refuse_by_kind_and_layer_before_resolution() {
-    for kind in ["blur", "sharpen", "chromakey"] {
+    for kind in ["sharpen", "chromakey"] {
         let mut p = project();
         p["compositions"]["timeline"]["tracks"][0]["layers"][0]["effects"] =
             json!([{"kind":kind,"enabled":true,"params":{}}]);

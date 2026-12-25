@@ -33,6 +33,14 @@ pub(crate) struct Scene {
     pub layers: Vec<Layer>,
     pub transitions: Vec<Transition>,
 }
+// Pixi truncates once, after adding the padding of all enabled filters.
+pub(crate) fn padding(strengths: impl Iterator<Item = f64>) -> Option<f64> {
+    strengths
+        .map(|s| 2. * s.abs())
+        .reduce(|a, b| a + b)
+        .map(f64::floor)
+}
+
 pub(crate) type Chain = Arc<[(EffectKind, Track<f64>)]>;
 pub(crate) struct Layer {
     pub effects: Option<Chain>,
@@ -76,7 +84,7 @@ pub struct Draw {
     pub second: Option<usize>,
     /// Evaluated geometry, tint and transition values.
     pub params: DrawParams,
-    effects: Option<(Chain, f64)>,
+    pub(crate) effects: Option<(Chain, f64)>,
 }
 
 impl Draw {
