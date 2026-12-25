@@ -25,7 +25,7 @@ test('obsolete transport fields and the old protocol major are rejected in both 
     const old = 'delivery' in fields ? 'transport' : 'transports'
     reject(row, JSON.stringify({ ...fields, [old]: 'planes' }), old)
     const obsolete = Buffer.from(row.frame)
-    obsolete.writeUInt16LE(4, 4)
+    obsolete.writeUInt16LE(5, 4)
     expect(() => decode(row.from, obsolete, limits)).toThrowError(expect.objectContaining({ violation: 'version' }))
   }
 })
@@ -113,7 +113,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":5', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":6', '"major":' + raw), 'major')
   }
 })
 
@@ -180,9 +180,9 @@ test('render divisors are positive u16 values on both encode and decode', () => 
   }
 })
 
-test('Supply ignores the Picture ceiling on both codecs and has its own ceiling', () => {
+test('PictureAnswer ignores the Picture ceiling on both codecs and has its own ceiling', () => {
   const zero = { ...limits, maxPayloadBytes: 0n }
-  const supply = frame('supply')
+  const supply = frame('pictureAnswer')
   const { header, payload } = decode('main', supply, zero)
   expect(encode('main', header, zero, payload)).toEqual(supply)
   expect(() => decode('worker', frame('picture.bytes'), zero)).toThrowError(expect.objectContaining({ violation: 'limit' }))
@@ -192,4 +192,12 @@ test('Supply ignores the Picture ceiling on both codecs and has its own ceiling'
   prefix.writeBigUInt64LE(maxSupplyBytes + 1n, 16)
   expect(() => readPrefix('main', prefix, { ...limits, maxPayloadBytes: maxSupplyBytes + 1n }))
     .toThrowError(expect.objectContaining({ violation: 'limit', path: 'payloadBytes' }))
+})
+
+test('a picture refusal cannot also carry bytes', () => {
+  const { header } = decode('main', frame('pictureDenied'), limits)
+  const bytes = Buffer.concat([frame('pictureDenied'), Buffer.alloc(4)])
+  bytes.writeBigUInt64LE(4n, 16)
+  expect(() => encode('main', header, limits, Buffer.alloc(4))).toThrowError(expect.objectContaining({ violation: 'payload' }))
+  expect(() => decode('main', bytes, limits)).toThrowError(expect.objectContaining({ violation: 'payload' }))
 })

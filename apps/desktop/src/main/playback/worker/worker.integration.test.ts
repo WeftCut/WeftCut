@@ -103,27 +103,33 @@ async function runReal(context: TestContext, config: typeof launch, outputs: num
   const releases: bigint[] = []
   const stages: bigint[] = []
   const uploads: bigint[] = []
-  const retained: bigint[][] = []
+  const requests = new Map<bigint, bigint>()
+  const questions = new Reader('worker', ceilings, {
+    record(header) {
+      if (header.kind === 'PictureRequest') requests.set(header.body.request, header.body.key)
+    },
+  })
   let child: ChildProcessWithoutNullStreams | undefined
   const kill = () => { child?.kill('SIGKILL') }
   context.onTestFinished(kill)
   let finish!: (value: Archive) => void
   const finished = new Promise<Archive>(resolve => { finish = resolve })
   const host: Host = {
-    binary, launch: config, pullPicture,
+    binary, launch: config,
+    pullPicture,
     rendezvous: config.delivery === 'shared-iosurface' ? openSurfaces(binary) : undefined, env: {
       ...process.env, LD_LIBRARY_PATH: [resolve('resources/ffmpeg-lgpl/linux/lib'), process.env.LD_LIBRARY_PATH]
         .filter(Boolean).join(delimiter),
     },
     spawn(file, args, options) {
       child = spawn(file, args, options)
+      if (pullPicture) child.stdout.on('data', (b: Buffer) => questions.push(b))
       if (reader) child.stdout.on('data', (b: Buffer) => reader.push(b))
       const write = child.stdin.write.bind(child.stdin)
       vi.spyOn(child.stdin, 'write').mockImplementation((bytes: Buffer) => {
         const { header } = decode('main', bytes, ceilings)
         if (header.kind === 'Stage') stages.push(header.body.revision)
-        if (header.kind === 'Supply') uploads.push(header.body.key)
-        if (header.kind === 'Retain') retained.push(header.body.keys)
+        if (header.kind === 'PictureAnswer' && header.body.reason === null) uploads.push(requests.get(header.body.request)!)
         if (header.kind === 'Release') releases.push(header.body.ticket)
         return write(bytes)
       })
@@ -147,7 +153,7 @@ async function runReal(context: TestContext, config: typeof launch, outputs: num
     expect(report.diagnosis).toBeUndefined()
     expect(report.retained).toEqual([])
     bank.check()
-    return { events, report, bank, releases, uploads, retained, stages }
+    return { events, report, bank, releases, uploads, stages }
   } finally { kill() }
 }
 
@@ -282,7 +288,7 @@ test.for([19, 521, 1271, 1853])('interleaved viewer actions with seed %i', { tim
   expect(report.attempts.every(a => a.complete)).toBe(true)
 })
 
-test('real viewer places a supplied title and retains by sent intent through denial, replacement and relaunch',
+test('real viewer places a supplied title and reuses the shared key through denial, replacement and relaunch',
   { timeout: 120000 }, async context => {
     const fixed = (value: number) => ({ mode: 'Static', value })
     const params = {
@@ -315,7 +321,7 @@ test('real viewer places a supplied title and retains by sent intent through den
       const config = { ...launch, worker, storeBytes: BigInt(red.length) }
       const delivered: Uint8Array[] = []
       const charges: number[] = []
-      const { report, events, uploads, retained } = await runReal(context, config, 1, (app, e) => {
+      const { report, events, uploads, stages } = await runReal(context, config, 1, (app, e) => {
         switch (e.kind) {
           case 'HelloAck': return stage(app, 1n)
           case 'Ready':
@@ -339,7 +345,7 @@ test('real viewer places a supplied title and retains by sent intent through den
       }, async ({ key }) => key === 11n ? red : blue)
       expect(report.bye?.reason).toBe('done')
       expect(uploads).toEqual([11n, 12n, 11n])
-      expect(retained).toEqual([[11n], [11n], [12n], [12n], [12n], [12n], [11n], [11n]])
+      expect(stages).toEqual([1n, 2n, 3n, 4n, 5n])
       expect(report.attempts.map(a => a.finalCounters?.decoder.stillsReused)).toEqual([0n, 0n, 0n, 1n, 0n])
       expect(report.attempts[1].planDenial?.reason).toBe('bytes')
       const plans = events.filter(e => e.kind === 'Planned').map(e => e.body)
@@ -401,7 +407,7 @@ test('the real worker refuses effects, skips hidden titles and requests three vi
   expect(counts).toEqual([0, 0, 3, 3])
   expect(pulled).toEqual([2n, 12n, 91n])
   expect(uploads).toEqual(pulled)
-  expect(stages).toEqual([1n, 2n, 3n, 3n, 3n])
+  expect(stages).toEqual([1n, 2n, 3n, 3n])
   expect(sent).toHaveBeenCalledTimes(4)
   expect(report.attempts.map(a => a.revision)).toEqual([1n, 2n, 3n, 3n])
 })
@@ -420,8 +426,8 @@ test('the real worker quotes supplied titles with no Picture payload allowance',
   }, () => new Uint8Array(8))
   expect(report.bye?.reason).toBe('quoted')
   expect(events.filter(e => e.kind === 'Planned')).toMatchObject([{ body: { delivery } }])
-  expect(uploads).toEqual([2n, 12n, 91n])
-  expect(stages).toEqual([3n, 3n])
+  expect(uploads).toEqual([])
+  expect(stages).toEqual([3n])
 })
 
 test('the real adapter refuses time-varying text before requesting any absent key', { timeout: 120000 }, async context => {
@@ -449,4 +455,84 @@ test('the real adapter refuses time-varying text before requesting any absent ke
   })))
   expect(pull).not.toHaveBeenCalled()
   expect(uploads).toEqual([])
+})
+
+function captions(revision: bigint) {
+  const duration = 100_000
+  const count = 300
+  const fixture = titles(revision)
+  const root = (fixture.project.compositions as Record<string, { tracks: { layers: Record<string, Json>[] }[] }>).timeline
+  const base = root.tracks[0].layers[1]
+  const layers = Array.from({ length: count }, (_, i) => ({
+    ...base, id: 'line' + i, t_start_us: i * duration, t_end_us: (i + 1) * duration,
+  }))
+  Object.assign(root, { duration_us: count * duration, fps: { num: 10, den: 1 } })
+  root.tracks[0].layers = layers
+  const pictures = Object.fromEntries(layers.map(({ id }, i) => [id, { key: BigInt(i), width: 2, height: 1 }]))
+  return { ...fixture, pictures, policy: { ...spec.policy, pictureLead: 1, pictureBehind: 1 } }
+}
+
+test('a cold caption track stages once and pulls only the visited stretch and its window', { timeout: 120000 }, async context => {
+  const track = captions(3n)
+  const start = 101n
+  const finish = start + 4n
+  const seen: bigint[] = []
+  const pulls: bigint[] = []
+  const colors: number[] = []
+  const { report, stages, uploads } = await runReal(context, { ...launch, storeBytes: 8n }, 1, (app, e) => {
+    if (e.kind === 'HelloAck') app.stage(track)
+    if (e.kind === 'Ready') app.observe({ ...sample, audibleUs: start * 100_000n })
+    if (e.kind === 'Picture') {
+      seen.push(e.body.publication.index)
+      colors.push(e.bytes![0])
+      e.release()
+      if (seen.length === 1) app.observe({ ...sample, epoch: 2n, sequence: 2n, playing: true, audibleUs: start * 100_000n })
+      if (e.body.publication.index >= finish) app.shutdown('done')
+    }
+    if (['Refused', 'Invalid', 'Unsent'].includes(e.kind)) app.shutdown('failed')
+  }, undefined, undefined, ({ key }) => {
+    pulls.push(key)
+    return Uint8Array.of(Number(key), 0, 0, 255, 0, 0, 0, 255)
+  })
+  expect(seen[0]).toBe(start)
+  expect(colors).toEqual(seen.map(i => Number(i)))
+  expect(stages).toEqual([3n])
+  expect(report.bye?.reason).toBe('done')
+  expect(seen.at(-1)!).toBeGreaterThanOrEqual(finish)
+  expect(uploads).toContain(start)
+  for (const index of seen) expect(uploads).toContain(index)
+  const { pictureLead, pictureBehind, observationExpiryUs } = track.policy
+  const last = start + observationExpiryUs / 100_000n + BigInt(pictureLead)
+  expect(pulls.every(i => i >= start - BigInt(pictureBehind) && i <= last)).toBe(true)
+})
+
+test('a serving pull survives a replacement grant and feeds both revisions once', { timeout: 120000 }, async context => {
+  let worker!: Worker
+  let resolve!: (bytes: Uint8Array) => void
+  const pending = new Promise<Uint8Array>(answer => { resolve = answer })
+  const pulls: AbortSignal[] = []
+  const first = captions(3n)
+  first.policy.pictureLead = 0
+  const { report, stages, uploads } = await runReal(context, { ...launch, storeBytes: 8n }, 1, (app, e) => {
+    worker = app
+    if (e.kind === 'HelloAck') app.stage(first)
+    if (e.kind === 'Ready') app.observe(sample)
+    if (e.kind === 'Planned' && e.body.scope.revision === 4n) resolve(new Uint8Array(8).fill(255))
+    if (e.kind === 'Picture') {
+      e.release()
+      if (e.body.scope.revision === 4n) app.shutdown('done')
+    }
+    if (['Refused', 'Invalid', 'Unsent'].includes(e.kind)) app.shutdown('failed')
+  }, undefined, undefined, (_, cancellation) => {
+    pulls.push(cancellation)
+    if (pulls.length === 1) {
+      queueMicrotask(() => worker.stage({ ...first, revision: 4n }))
+    }
+    return pending
+  })
+  expect(report.bye?.reason).toBe('done')
+  expect(pulls).toHaveLength(1)
+  expect(pulls[0].aborted).toBe(false)
+  expect(stages).toEqual([3n, 4n])
+  expect(uploads).toEqual([0n])
 })

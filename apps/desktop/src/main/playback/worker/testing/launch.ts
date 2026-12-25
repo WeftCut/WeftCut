@@ -5,9 +5,9 @@ import { ready } from './scripted'
 export class ScriptedWorker implements Worker {
   constructor(readonly config: Pick<Launch, 'mode' | 'delivery'>, readonly send: (event: Event) => void) {}
   stages: Spec[] = []
-  stage(spec: Spec, sent?: () => void) {
+  stage(spec: Spec, sent?: (command: bigint) => void) {
     this.stages.push(spec)
-    sent?.()
+    sent?.(BigInt(this.stages.length))
     return true
   }
   get last() { return this.stages.at(-1)! }

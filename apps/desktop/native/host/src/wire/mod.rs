@@ -25,12 +25,14 @@ macro_rules! table {
             11 Main Shutdown "Any negotiated state. command:U and reason:string from main accompany Control::shutdown."
                 { command: U, reason: String };
 
-            12 Main Supply "Supply an immutable key:U and width,height:u32 with packed straight sRGB RGBA8 rows. Await Supplied before the next upload."
-                { key: U, width: u32, height: u32 };
-            13 Main Retain "Keep only stored keys in keys:U[]. Existing stage references remain valid."
-                { keys: Vec<U> };
-            118 Worker Supplied "Result for the Supply key:U. Null error means retained."
-                { key: U, error: Option<SupplyError> };
+            12 Main PictureAnswer "Once per request. Null reason carries packed straight sRGB RGBA8 at width,height. A refusal carries no payload."
+                { request: U, width: u32, height: u32, reason: Option<String> };
+            118 Worker PictureRequest "After grant. Address by the globally increasing governor request ID. Key fixes the extent and pixels."
+                { scope: Scope, request: U, key: U, width: u32, height: u32 };
+            119 Worker PictureReceived "Receipt for an answer, including a crossing answer. Releases the single upload slot for a payload."
+                { request: U };
+            120 Worker PictureOwner "The initial waiter left a shared request. The remaining scope owns withdrawal and retirement."
+                { request: U, scope: Scope };
             101 Worker HelloAck "Only after Hello. major,minor:u16, mode:Mode, delivery:Delivery, features:string[], limits:Limits are negotiation results."
                 { major: u16, minor: u16, mode: Mode, delivery: Delivery, features: Vec<String>, limits: Limits };
             103 Worker Planned "One quote per Stage. scope:S, command:U from Stage, request:U from Reply::id. Plan supplies plan:U (id), width,height:u32 (size), output:Format, slots:Slot[], retained:Retained[], sceneBytes,targetBytes,candidatePeakBytes,outputBytes,readbackBytes,spareBytes,codedPixels:U, preparationPossible:bool. Plan also supplies rate:Rate and durationUs:I (grid), clips:Clip[], adapterLuid:string? (eight lowercase hex digits per half, high:low, null if unavailable). delivery:Delivery and requireHardware:bool echo Stage."
@@ -78,8 +80,8 @@ macro_rules! endpoint {
 
 macro_rules! kinds {
     ($($number:literal $from:ident $kind:ident $doc:literal $fields:tt;)*) => {
-        /// Protocol 5.0 message table. Numbers 2 and 102 are unassigned.
-        /// Either permits Main (application) or Worker. Supply and Picture can carry bytes.
+        /// Protocol 6.0 message table. Numbers 2 and 102 are unassigned.
+        /// Either permits Main (application) or Worker. PictureAnswer and Picture can carry bytes.
         /// Header members are required, including nullable (?) members. U and I
         /// denote unsigned and signed 64-bit decimal strings. S means Scope.
         /// Every header includes worker:U from launch. After the handshake it also
@@ -228,7 +230,7 @@ impl Serial {
 
 /// Choose the first main preference supported by the worker. Main's
 /// features are mandatory, the worker lists all supported names. For
-/// unextended 5.0 both lists are empty. Version and limits use minima.
+/// unextended 6.0 both lists are empty. Version and limits use minima.
 pub fn negotiate(main: &Hello, worker: &Hello) -> Result<HelloAck, Violation> {
     if main.major != worker.major || main.major != Version::CURRENT.major {
         return Err(Violation::Version);

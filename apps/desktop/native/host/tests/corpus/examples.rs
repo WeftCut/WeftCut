@@ -47,6 +47,8 @@ pub(super) fn stage(n: u64) -> Stage {
         output: Format::Rgba8,
         require_hardware: false,
         policy: Policy {
+            picture_lead: 0,
+            picture_behind: 0,
             lead_frames: 0,
             observation_expiry_us: U(1_000_000),
             cut_lookahead_us: U(0),
@@ -337,34 +339,39 @@ pub(super) fn records() -> Vec<Example> {
     rows.add("helloAck.full", negotiate(&full, &full).unwrap());
 
     rows.add(
-        "supply",
-        Supply {
+        "pictureRequest",
+        PictureRequest {
+            scope,
+            request: MAX,
             key: MAX,
             width: 2,
             height: 1,
         },
     );
     rows.add(
-        "supplied",
-        Supplied {
-            key: MAX,
-            error: None,
+        "pictureOwner",
+        PictureOwner {
+            scope,
+            request: MAX,
         },
     );
-    for error in SUPPLY_ERRORS {
-        rows.add(
-            format!("supplied.{}", error.variant()),
-            Supplied {
-                key: MAX,
-                error: Some(error.clone()),
-            },
-        );
-    }
-    rows.add("retain.empty", Retain { keys: vec![] });
+    rows.add("pictureReceived", PictureReceived { request: MAX });
     rows.add(
-        "retain.full",
-        Retain {
-            keys: vec![MAX, U(1)],
+        "pictureAnswer",
+        PictureAnswer {
+            request: MAX,
+            width: 2,
+            height: 1,
+            reason: None,
+        },
+    );
+    rows.add(
+        "pictureDenied",
+        PictureAnswer {
+            request: MAX,
+            width: 2,
+            height: 1,
+            reason: Some("timeout".into()),
         },
     );
     let frame = AnchorFrame {
@@ -748,7 +755,10 @@ fn diagnoses(rows: &mut Records, p: &Planned) {
         Refusal::Descriptor,
         Refusal::Adapter,
         Refusal::MissingPictures(vec!["title".into(), "cue".into()]),
-        Refusal::MissingKeys(vec![U(1), MAX]),
+        Refusal::Picture(PictureFailure {
+            key: MAX,
+            reason: "timeout".into(),
+        }),
         Refusal::PictureExtent(MAX),
         Refusal::Other("unsupported".into()),
     ] {

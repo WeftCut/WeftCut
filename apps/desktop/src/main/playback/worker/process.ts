@@ -103,7 +103,7 @@ export function startWorker(host: Host): Worker {
 
   function watch(operation: Operation, command?: bigint) {
     if (exit || diagnosis) return () => {}
-    const duration = host.deadlines[operation === 'stage' || operation === 'park' ? 'graph' : operation]
+    const duration = host.deadlines[operation === 'stage' || operation === 'park' || operation === 'picture' ? 'graph' : operation]
     const cancel = host.after(duration, () => {
       if (timers.delete(cancel)) fail({ kind: 'deadline', operation, command })
     })
@@ -128,6 +128,7 @@ export function startWorker(host: Host): Worker {
 
   const ledger = new Ledger(host, {
     watch,
+    get uploading() { return link?.uploading ?? false },
     usable: () => !diagnosis && !bye && !exit,
     send(intent, payload) {
       if (!link || diagnosis || exit) return
@@ -140,7 +141,7 @@ export function startWorker(host: Host): Worker {
         if (records > host.queue.records || bytes > host.queue.bytes) fail({ kind: 'queue', records, bytes })
         return serial
       } catch (error) {
-        if (error instanceof WireError && (intent.kind === 'Stage' || intent.kind === 'Supply' || intent.kind === 'Retain')) throw error
+        if (error instanceof WireError && intent.kind === 'Stage') throw error
         fail({ kind: 'send', error: errorOf(error) })
       }
     },
@@ -160,7 +161,7 @@ export function startWorker(host: Host): Worker {
   function gone(result: Exit) {
     if (exit) return
     exit = result
-    ledger.cancelPull()
+    ledger.cancelPictures()
     host.rendezvous?.close()
     cancelAll()
     if (guarded) hook('release')

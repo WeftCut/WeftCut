@@ -1480,3 +1480,259 @@ fn an_iosurface_grant_binds_exactly_one_nonempty_set_at_the_quoted_extent() {
     assert_eq!(binding(1, w + 1, h, vec![U(1)]), None);
     assert_eq!(binding(1, w, h + 1, vec![U(1)]), None);
 }
+
+fn with_titles(ready_now: bool) -> Conversation {
+    let mut c = parked();
+    let mut s = stage();
+    s.pictures = (5..12)
+        .map(|key| LayerPicture {
+            layer_id: key.to_string(),
+            picture: Some(Placement {
+                key: U(key),
+                width: 2,
+                height: 1,
+                frame: None,
+            }),
+        })
+        .collect();
+    deliver(&mut c, s);
+    deliver(&mut c, planned());
+    if ready_now {
+        deliver(&mut c, grant());
+        deliver(&mut c, ready());
+    }
+    c
+}
+
+fn raster(request: u64) -> PictureRequest {
+    PictureRequest {
+        scope: S,
+        request: U(request),
+        key: U(request),
+        width: 2,
+        height: 1,
+    }
+}
+fn pixels(request: u64) -> PictureAnswer {
+    PictureAnswer {
+        request: U(request),
+        width: 2,
+        height: 1,
+        reason: None,
+    }
+}
+
+#[test]
+fn a_plan_answer_alone_cannot_authorize_picture_requests() {
+    let mut unbound = with_titles(false);
+    deliver(
+        &mut unbound,
+        Grant {
+            fixed_reservation: U(0),
+            ..grant()
+        },
+    );
+    assert_eq!(
+        accept(&mut unbound, raster(10)),
+        Outcome::Fault(Violation::Answer)
+    );
+}
+
+#[test]
+fn a_rejected_candidate_cannot_request_pictures_while_awaiting_ended() {
+    let mut c = with_titles(false);
+    deliver(&mut c, grant());
+    deliver(
+        &mut c,
+        Refused {
+            command: planned().command,
+            scope: S,
+            previous_scene_usable: false,
+            reason: Reason::Refused(Refusal::Adapter),
+        },
+    );
+    assert_eq!(
+        accept(&mut c, raster(10)),
+        Outcome::Fault(Violation::Answer)
+    );
+}
+
+#[test]
+fn pictures_require_a_grant_a_live_scope_and_one_answer_at_the_right_address() {
+    let bad = Outcome::Fault(Violation::Answer);
+    let mut c = with_titles(false);
+    assert_eq!(accept(&mut c.clone(), raster(10)), bad);
+    deliver(&mut c, grant());
+    assert_eq!(crossing(&mut c.clone(), raster(10), 1), bad);
+    assert_eq!(crossing(&mut c.clone(), ready(), 1), bad);
+    for bad_input in [
+        PictureRequest {
+            width: 1,
+            ..raster(10)
+        },
+        PictureRequest {
+            height: 2,
+            ..raster(10)
+        },
+        raster(12),
+    ] {
+        assert_eq!(accept(&mut c.clone(), bad_input), bad);
+    }
+    deliver(&mut c, raster(10));
+    assert_eq!(
+        crossing(&mut c.clone(), pixels(10), c.seen(Endpoint::Main).0 - 1),
+        bad
+    );
+    assert_eq!(accept(&mut c.clone(), raster(10)), bad);
+    assert_eq!(accept(&mut c.clone(), pixels(11)), bad);
+    assert_eq!(accept(&mut c.clone(), pixels(3)), bad);
+    assert_eq!(accept(&mut c.clone(), ended()), bad);
+    assert_eq!(
+        accept(
+            &mut c.clone(),
+            PictureOwner {
+                request: U(10),
+                scope: S
+            }
+        ),
+        bad
+    );
+    let mut wrong = S;
+    wrong.revision.0 += 1;
+    assert_eq!(
+        accept(
+            &mut c.clone(),
+            PictureRequest {
+                scope: wrong,
+                ..raster(11)
+            }
+        ),
+        bad
+    );
+    assert_eq!(
+        accept(
+            &mut c.clone(),
+            PictureOwner {
+                request: U(10),
+                scope: wrong
+            }
+        ),
+        bad
+    );
+    for (scope, kind) in [(wrong, Question::Picture), (S, Question::Capacity)] {
+        assert_eq!(
+            accept(
+                &mut c.clone(),
+                Withdrawn {
+                    request: U(10),
+                    scope,
+                    kind
+                }
+            ),
+            bad
+        );
+    }
+    let receipt = PictureReceived { request: U(10) };
+    assert_eq!(accept(&mut c.clone(), receipt.clone()), bad);
+    deliver(&mut c, pixels(10));
+    assert_eq!(accept(&mut c.clone(), ended()), bad);
+    assert_eq!(crossing(&mut c.clone(), receipt.clone(), 2), bad);
+    assert_eq!(
+        accept(
+            &mut c.clone(),
+            PictureAnswer {
+                reason: Some("again".into()),
+                ..pixels(10)
+            }
+        ),
+        bad
+    );
+    deliver(&mut c, receipt.clone());
+    assert_eq!(accept(&mut c.clone(), receipt), bad);
+    assert_eq!(accept(&mut c.clone(), pixels(10)), bad);
+    deliver(&mut c, ready());
+    deliver(&mut c, ended());
+    assert_eq!(accept(&mut c, raster(11)), bad);
+}
+
+#[test]
+fn controls_and_refusals_cross_one_upload_but_only_its_receipt_releases_it() {
+    let mut c = with_titles(true);
+    for i in 5..8 {
+        deliver(&mut c, raster(i))
+    }
+    deliver(&mut c, pixels(5));
+    deliver(&mut c, observe());
+    deliver(&mut c, capacity());
+    deliver(&mut c, answer());
+    deliver(
+        &mut c,
+        Park {
+            command: U(1),
+            target: ParkTarget::Scope(S),
+        },
+    );
+    deliver(
+        &mut c,
+        PictureAnswer {
+            reason: Some("offline".into()),
+            ..pixels(6)
+        },
+    );
+    deliver(&mut c, PictureReceived { request: U(6) });
+    assert_eq!(
+        accept(&mut c.clone(), pixels(7)),
+        Outcome::Fault(Violation::Payload)
+    );
+    deliver(&mut c, PictureReceived { request: U(5) });
+    assert_eq!(
+        crossing(&mut c.clone(), pixels(7), c.seen(Endpoint::Main).0 - 1),
+        Outcome::Fault(Violation::Payload)
+    );
+    deliver(&mut c, pixels(7));
+}
+
+#[test]
+fn only_one_unseen_crossing_picture_answer_is_stale_in_either_order() {
+    let mut c = with_titles(true);
+    deliver(&mut c, raster(5));
+    let w = Withdrawn {
+        scope: S,
+        request: U(5),
+        kind: Question::Picture,
+    };
+    let seen = c.seen(Endpoint::Main).0;
+    for first in [true, false] {
+        let mut peer = c.clone();
+        if first {
+            deliver(&mut peer, pixels(5));
+            assert_eq!(
+                accept(&mut peer, w.clone()),
+                Outcome::Stale(Stale::Withdrawn)
+            );
+        } else {
+            deliver(&mut peer, w.clone());
+            assert_eq!(
+                accept(&mut peer.clone(), pixels(5)),
+                Outcome::Fault(Violation::Answer)
+            );
+            deliver(&mut peer, ended());
+            assert_eq!(
+                crossing(&mut peer, pixels(5), seen),
+                Outcome::Stale(Stale::Withdrawn)
+            );
+        }
+        assert_eq!(
+            crossing(
+                &mut peer.clone(),
+                PictureAnswer {
+                    reason: Some("again".into()),
+                    ..pixels(5)
+                },
+                seen
+            ),
+            Outcome::Fault(Violation::Answer)
+        );
+        deliver(&mut peer, PictureReceived { request: U(5) });
+    }
+}

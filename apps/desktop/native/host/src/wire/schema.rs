@@ -95,7 +95,8 @@ vocabulary!(
     Question,
     "Governor callback owning the withdrawn Reply.",
     Plan,
-    Capacity
+    Capacity,
+    Picture
 );
 vocabulary!(
     Denial,
@@ -165,7 +166,7 @@ vocabulary!(
     Descriptor,
     Still(StillFailure),
     MissingPictures(Vec<String>),
-    MissingKeys(Vec<U>),
+    Picture(PictureFailure),
     PictureExtent(U),
     Adapter,
     Other(String)
@@ -328,7 +329,7 @@ pub enum Outputs {
 
 object!(Scope,"Host view and revision plus StageHandle::id. Session zero is reserved for a host rejection before engine submission.",{view:U,revision:U,session:U},Copy,PartialOrd,Ord);
 object!(Policy,"Timing::new takes leadFrames and observationExpiryUs. Policy::new takes Timing, cutLookaheadUs, decodeAhead, prepareNext and gpuTimeoutMs.",{
-    lead_frames:u32, observation_expiry_us:U,cut_lookahead_us:U,decode_ahead:bool,prepare_next:bool,gpu_timeout_ms:u32
+    picture_lead:u32,picture_behind:u32,lead_frames:u32, observation_expiry_us:U,cut_lookahead_us:U,decode_ahead:bool,prepare_next:bool,gpu_timeout_ms:u32
 });
 object!(Denied,"Reply::deny argument and main's detail.",{reason:Denial,detail:String});
 object!(Rate,"Grid::rate numerator and denominator.",{num:u32,den:u32});
@@ -377,16 +378,7 @@ object!(Counters,"Engine Counters fields. Published counts successful sink hando
     output_starved_us:U,publication_wait_total_us:U,overflow:bool
 },Default);
 
-vocabulary!(
-    SupplyError,
-    "Why a Supply left the store unchanged.",
-    Empty,
-    Extent,
-    Bytes,
-    Length,
-    Conflict,
-    Full
-);
+object!(PictureFailure,"Engine picture refusal with the original provider detail.",{key:U,reason:String});
 object!(LayerPicture, "One layer binding. Null picture skips the layer.", {layer_id:String,picture:Option<Placement>});
 object!(Placement, "Natural raster extent and optional anchor reference rectangle.", {key:U,width:u32,height:u32,frame:Option<AnchorFrame>});
 object!(AnchorFrame, "Anchor rectangle in fractional raster pixels.", {

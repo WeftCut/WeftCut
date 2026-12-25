@@ -4,7 +4,8 @@ import { HOLD_EXTRAPOLATION, inIdentity, outIdentity } from '../../../shared/key
 import { MIB } from '../../../shared/performance-settings'
 import { previewDecoderMiB } from '../../previewGpuBudget'
 import { textParamsDefault } from '../../state/mutations/add'
-import { maxPictureSide } from './text'
+import { createTextPictures, maxPictureSide } from './text'
+import { projectPicture } from '../document/project'
 import { rootComposition, type TextParams } from '../../state/model'
 import * as attachment from '../document'
 import type { DocumentEvent } from '../document'
@@ -1973,7 +1974,7 @@ test('supersession, duplicate answers, reload and silence never complete another
   expect(vi.getTimerCount()).toBe(0)
 })
 
-test('the store charges distinct keys before stage, including separate placements with a shared key', async () => {
+test('distinct keys over the cache budget and shared placements stage without pulls', async () => {
   const { workers, pulls, events, reply, project, title } = titles()
   const full = { ...tile, width: maxPictureSide, height: Number(viewer.storeBytes / 4n) / maxPictureSide }
   await flush()
@@ -1985,10 +1986,11 @@ test('the store charges distinct keys before stage, including separate placement
   project.edit(p => { title(p).content = 'Beach' })
   await flush()
   await reply({ ...tile, key: 'extra' })
-  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { other: 'TextStore' } } })
+  expect(events.at(-1)?.kind).toBe('staged')
   expect(pulls()).toEqual([])
-  expect(worker.stages).toHaveLength(1)
-  expect(worker.park).toHaveBeenCalledOnce()
+  expect(worker.stages).toHaveLength(2)
+  expect(worker.park).not.toHaveBeenCalled()
+  expect(worker.last.policy).toMatchObject({ pictureLead: viewer.policy.pictureLead, pictureBehind: viewer.policy.pictureBehind })
 })
 
 test.each([
@@ -2037,15 +2039,15 @@ test.each(['short', 'wrong type', 'silent', 'aborted', 'unavailable'] as const)(
   await reply(null)
   const controller = new AbortController()
   const result = launches[0].pullPicture!(workers[0].last.pictures!.first!, controller.signal)
+  const check = mode === 'aborted' ? expect(result).resolves.toBeNull()
+    : expect(result).rejects.toThrow(mode === 'silent' ? 'TextTimeout' : 'TextPixels')
   const id = pulls()[0].id
   if (mode === 'silent') await vi.advanceTimersByTimeAsync(viewer.textDeadlineMs)
   if (mode === 'aborted') controller.abort()
   app.textAnswer!({ id, kind: mode === 'unavailable' ? 'unavailable' : 'pixels', bytes: mode === 'short' ? new Uint8Array(7)
     : mode === 'wrong type' ? new Uint8ClampedArray(8) : new Uint8Array(8) })
-  expect(await result).toBeNull()
-  if (mode === 'aborted') expect(events.at(-1)?.kind).toBe('staged')
-  else expect(events.at(-1)).toMatchObject({ kind: 'refused',
-    reason: { refused: { other: mode === 'silent' ? 'TextTimeout' : 'TextPixels' } } })
+  await check
+  expect(events.at(-1)?.kind).toBe('staged')
 })
 
 test('inspection leaves text decisions to the adapter without contacting a page', async () => {
@@ -2074,7 +2076,7 @@ test('a failed face refuses immediately and leaves no request for page loss to r
 })
 
 test('retired titles release their page styles and keys and need a fresh description on return', async () => {
-  const { project, requests, pulls, descriptions, launches, workers, reply } = titles()
+  const { app, project, requests, pulls, descriptions, launches, workers, reply } = titles()
   await flush()
   await reply(tile)
   await reply({ ...tile, key: 'b' })
@@ -2083,10 +2085,16 @@ test('retired titles release their page styles and keys and need a fresh descrip
   worker.serve()
   project.edit(p => { rootComposition(p).tracks[0].layers[1].enabled = false })
   await flush()
-  expect(requests.at(-1)).toEqual({ kind: 'forget', ids: [descriptions()[1].id] })
-  const retired = launches[0].pullPicture!(moon, new AbortController().signal)
-  expect(pulls()).toEqual([])
-  expect(await retired).toBeNull()
+  const forget = { kind: 'forget', ids: [descriptions()[1].id] }
+  expect(requests).not.toContainEqual(forget)
+  const pending = launches[0].pullPicture!(moon, new AbortController().signal)
+  expect(pulls()[0].description).toBe(descriptions()[1].id)
+  app.textAnswer!({ kind: 'pixels', bytes: new Uint8Array(8), id: pulls()[0].id })
+  expect(await pending).toEqual(new Uint8Array(8))
+  worker.send({ kind: 'Ended', body: { ...ended, scope: worker.scope(worker.stages[0]), reason: 'replaced' } })
+  expect(requests.at(-1)).toEqual(forget)
+  expect(await launches[0].pullPicture!(moon, new AbortController().signal)).toBeNull()
+  expect(pulls()).toHaveLength(1)
   worker.serve()
   project.edit(p => { rootComposition(p).tracks[0].layers[1].enabled = true })
   await flush()
@@ -2156,3 +2164,79 @@ test.each(['answer', 'failure', 'cancel after invalid answer'])(
     expect(events.map(e => e.kind)).not.toContain('refused')
     expect(vi.getTimerCount()).toBe(0)
   })
+
+test('a failed new description leaves the old title answerable through retirement', async () => {
+  const { app, workers, launches, descriptions, pulls, requests, project, reply } = titles()
+  await flush()
+  await reply(tile)
+  await reply({ ...tile, key: 'moon' })
+  const worker = workers[0]
+  const old = worker.last.pictures!.next!
+  worker.serve()
+  const id = descriptions()[1].id
+  project.edit(p => {
+    const text = rootComposition(p).tracks[0].layers[1].params as TextParams
+    text.content = 'Fog'
+  })
+  await flush()
+  await reply({ ...tile, width: 0 })
+  expect(requests).not.toContainEqual({ kind: 'forget', ids: [id] })
+  const result = launches[0].pullPicture!(old, new AbortController().signal)
+  expect(pulls().at(-1)?.description).toBe(id)
+  app.textAnswer!({ kind: 'pixels', id: pulls().at(-1)!.id, bytes: new Uint8Array(8) })
+  expect(await result).toEqual(new Uint8Array(8))
+  worker.send({ kind: 'Ended', body: { ...ended, scope: worker.scope() } })
+  expect(requests.at(-1)).toEqual({ kind: 'forget', ids: [id] })
+})
+
+test('the serving raster failure immediately gives the page back with its layer and reason', async () => {
+  const { workers, reply, events, control } = titles()
+  await flush()
+  await reply(tile)
+  await reply({ ...tile, key: 'moon' })
+  const worker = workers[0]
+  worker.serve()
+  const picture = { key: worker.last.pictures!.next!.key, reason: 'TextPixels' }
+  worker.send({ kind: 'Ended', body: { ...ended, scope: worker.scope(), reason: { refused: { picture } } } })
+  expect(events.at(-1)).toMatchObject({ kind: 'refused', reason: { refused: { picture: { ...picture, layerId: 'next' } } } })
+  expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'refused' })
+})
+
+function preparedTitle() {
+  const { p } = timeline()
+  const root = rootComposition(p)
+  root.tracks[0].layers[0].params = textParamsDefault('Beacon', root)
+  const forgotten: string[] = []
+  let id: string
+  const text = createTextPictures(command => {
+    if (command.kind === 'describe') {
+      id = command.id
+      text.receive({ kind: 'description', id, picture: tile })
+    } else if (command.kind === 'forget') forgotten.push(...command.ids)
+  }, vi.fn(), vi.fn())
+  const signal = new AbortController().signal
+  const preparation = text.prepare(projectPicture(p, 1).compositions, signal)
+  return { preparation, text, forgotten, id: id!, replace: () => text.prepare({}, signal) }
+}
+
+test('the next preparation forgets an unsent description exactly once', async () => {
+  const { preparation, replace, forgotten, id } = preparedTitle()
+  await preparation
+  expect(forgotten).toEqual([])
+  await replace()
+  expect(forgotten).toEqual([id])
+  await replace()
+  expect(forgotten).toEqual([id])
+})
+
+test('a restaged preparation keeps its description until both commands release it', async () => {
+  const { preparation, text, replace, forgotten, id } = preparedTitle()
+  const pictures = await preparation
+  const first = text.hold(pictures)
+  const second = text.hold(pictures)
+  await replace()
+  first()
+  expect(forgotten).toEqual([])
+  second()
+  expect(forgotten).toEqual([id])
+})

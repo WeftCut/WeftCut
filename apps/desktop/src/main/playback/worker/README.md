@@ -18,6 +18,7 @@ a scripted clock and recorded stdout.
 | [index.ts](index.ts), [contract.ts](contract.ts) | Public entry point, intentions and host types |
 | [process.ts](process.ts) | Launch, diagnostics, deadlines and exit |
 | [ledger.ts](ledger.ts) | Graph, receipts, events and attempt history |
+| [pictures.ts](pictures.ts) | Concurrent pulls, cancellation, upload ordering and receipts |
 | [resources.ts](resources.ts) | Admission, grants, credits, storage and reader holds |
 | [testing/scripted.ts](testing/scripted.ts) | Test child, clock, governor and protocol examples |
 | [worker.integration.test.ts](worker.integration.test.ts) | Real worker, prefix replay and seeded viewer interactions |
@@ -61,11 +62,11 @@ a scripted clock and recorded stdout.
 
 ## Host pictures
 
-Choose `launch.storeBytes` for the sum of distinct packed inputs in a
-spec. The default is zero. The queue has room for one bounded Supply
-record separately from `host.queue`. Size the control queue for the Retain
-and Stage headers and any other outstanding controls. The output ceiling
-`launch.maxPayloadBytes` applies only to Picture.
+Choose `launch.storeBytes` for reuse across seeks and revisions. Zero
+disables caching. The queue allows one bounded binary PictureAnswer
+separately from `host.queue`. Size the control queue for Stage headers
+and other outstanding controls. The output ceiling `launch.maxPayloadBytes`
+applies only to Picture.
 
 Pass bindings with each `stage(spec)`. The optional `spec.pictures` maps
 layer IDs to null for an empty layer or to `{ key, width, height, frame? }`.
@@ -78,19 +79,19 @@ AbortSignal to stop obsolete work. Main releases the input after encoding.
 The optional frame is the rectangle the layer's anchor refers to, in
 raster pixels. See [placement](../../../../native/video/README.md#supplied-pictures).
 
-The ledger sends Retain for all distinct bound keys before Stage, including
-an empty list to clear an enabled store. Only a MissingKeys refusal requests
-pixels. The ledger hides that refusal, pulls each requested key in order,
-waits for Supplied before the next pull and retries the same spec once.
-A second MissingKeys fails the worker. No cache of held keys survives or
-needs resetting on launch.
+The ledger keeps bindings by attempt. Only a granted candidate or serving
+scene can request a bound key and extent. The worker coalesces shared
+requests. A PictureOwner transfer keeps the same pull running. A withdrawal
+aborts it, discards late results and leaves a crossing upload charged until
+its receipt. Staging a new revision leaves serving pulls alone.
 
-Controls remain available during pulls and uploads. Each pull gets the
-graph deadline. A timeout, unavailable result, wrong length or refused
-upload reports `Unsent` with the key and leaves the serving stage intact.
-An unacknowledged upload still runs the worker's graph watchdog. A newer
-spec cancels the old pull, discards late answers and waits for any queued
-upload receipt before starting its own Stage.
+Each pull has the graph deadline. Missing providers, null results, wrong
+lengths, errors and timeouts become refusals. A PictureRefusal preserves
+the provider's reason. The worker includes key and reason in Ended.
+Completed rasters wait for the previous upload's PictureReceived.
+Controls, including refusals, can proceed throughout. Every answer has
+a receipt watchdog. A candidate waiting for its own pictures uses the
+pull and receipt deadlines until its opening can proceed.
 
 ## Intentions and events
 
@@ -102,7 +103,7 @@ before `startWorker` returns.
 
 1. `HelloAck` opens the link. `stage(spec)` may run earlier. Only the latest
    unsent spec survives. A superseded candidate gets one Park by Stage
-   command. The next Stage waits for candidate settlement and all receipts.
+   command. The next Stage waits for candidate settlement and all Park receipts.
    A local encoding refusal emits `Unsent` with view, revision and wire error.
    The current scene continues serving.
 2. For a quoted attempt the governor answers before `Planned` is emitted.

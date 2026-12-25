@@ -58,15 +58,7 @@ impl e::Governor for Governor<'_> {
     }
 
     fn picture(&mut self, demand: e::PictureDemand, reply: e::PictureReply) {
-        let pixels = self
-            .desk
-            .lock()
-            .attempts()
-            .find(|a| a.handle.id == demand.session)
-            .and_then(|a| a.capture.get(&U(demand.key)))
-            .map(|(_, bytes)| bytes.clone())
-            .ok_or_else(|| "missing stage picture".to_owned());
-        let _ = reply.answer(pixels);
+        self.desk.request_picture(demand, reply);
     }
 
     fn capacity(
@@ -106,7 +98,7 @@ impl e::Governor for Governor<'_> {
             .flatten()
             .find(|(n, _)| *n == request)
         else {
-            return self.desk.stop(Ending::Protocol(w::Violation::Answer));
+            return self.desk.withdraw_picture(request);
         };
         let kind = if self.plan == Some((request, scope)) {
             w::Question::Plan

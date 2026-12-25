@@ -97,8 +97,6 @@ pub enum Terminal {
 pub enum Incoming {
     /// Work for the addressed handler.
     Message(Record),
-    /// The complete upload was drained without allocating its payload.
-    Drained(Supplied),
     /// Ignore as work. Reconcile any provisional grants.
     Stale(Stale, Record),
 }
@@ -113,7 +111,6 @@ struct Connection {
 
 /// Single-use blocking input loop. No reader thread is created implicitly.
 pub struct Reader {
-    pub(crate) store_bytes: u64,
     from: Endpoint,
     shared: Shared,
 }
@@ -148,15 +145,14 @@ impl Reader {
                     },
                 )
             };
-            let read =
-                Record::read_bounded(&mut input, &mut scratch, limits, admitted, self.store_bytes);
-            let (record, drained, outcome) = {
+            let read = Record::read(&mut input, &mut scratch, limits, admitted);
+            let (record, outcome) = {
                 let Ok(mut state) = self.shared.lock() else {
                     return Terminal::Io(io::ErrorKind::Other);
                 };
                 // Bye can be accepted while read blocks. Recheck under
                 // the same lock that applies the record or its diagnosis.
-                let (record, drained) = match (read, state.reader_terminal()) {
+                let record = match (read, state.reader_terminal()) {
                     (Err(ReadError::Io(e)), _) => return Terminal::Io(e.kind()),
                     (_, Some(end)) => return end,
                     (Ok(Some(r)), _) => r,
@@ -168,7 +164,7 @@ impl Reader {
                     }
                 };
                 match state.receive(self.from, &record) {
-                    Ok(result) => (record, drained, result),
+                    Ok(result) => (record, result),
                     Err(end) => return end,
                 }
             };
@@ -181,10 +177,7 @@ impl Reader {
                         Message::Bye(_) => Some(Terminal::Bye),
                         _ => None,
                     };
-                    match drained {
-                        Some(reply) => handle(Incoming::Drained(reply)),
-                        None => handle(Incoming::Message(record)),
-                    }
+                    handle(Incoming::Message(record));
                     if let Some(end) = terminal {
                         return end;
                     }
@@ -298,7 +291,6 @@ pub(crate) fn connect_notifying(
     })?;
     Ok((
         Reader {
-            store_bytes: u64::MAX,
             from,
             shared: shared.clone(),
         },

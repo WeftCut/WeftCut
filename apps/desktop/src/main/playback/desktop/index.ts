@@ -122,7 +122,7 @@ export function createPlayback(desktop: Desktop) {
   }
 
   const document = createDocument({
-    pictures: text?.prepare,
+    pictures: text?.prepare, holdPictures: text?.hold,
     mode: page ? 'viewer' : inspection.mode,
     get delivery() { return delivery },
     requireHardware: inspection.requireHardware,

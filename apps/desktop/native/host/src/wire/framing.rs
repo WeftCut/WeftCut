@@ -23,7 +23,7 @@ pub struct Version {
 }
 impl Version {
     /// Current private wire.
-    pub const CURRENT: Self = Self { major: 5, minor: 0 };
+    pub const CURRENT: Self = Self { major: 6, minor: 0 };
 }
 
 /// Record failure. A clean boundary EOF is returned separately.
@@ -99,7 +99,12 @@ impl Prefix {
         let header = u32::try_from(header_len).map_err(|_| Violation::Limit)?;
         let payload = u64::try_from(payload_len).map_err(|_| Violation::Limit)?;
         if header > limits.max_header_bytes
-            || (kind != Kind::Supply && payload > limits.max_payload_bytes.0)
+            || (payload
+                > if kind == Kind::PictureAnswer {
+                    weftcut_video::MAX_PICTURE_BYTES
+                } else {
+                    limits.max_payload_bytes.0
+                })
             || isize::try_from(header_len).is_err()
             || isize::try_from(payload_len).is_err()
         {
@@ -107,7 +112,7 @@ impl Prefix {
         }
         let expected = match kind {
             Kind::Picture => admitted,
-            Kind::Supply => Some(payload),
+            Kind::PictureAnswer => Some(payload),
             _ => Some(0),
         };
         if expected != Some(payload) {
@@ -162,25 +167,8 @@ impl Prefix {
     pub fn header(&self, r: &mut impl Read, buf: &mut Vec<u8>) -> Result<(), ReadError> {
         body(r, buf, self.header_len)
     }
-    pub fn supply_error(&self, store_bytes: u64) -> Option<SupplyError> {
-        if self.kind != Kind::Supply {
-            return None;
-        }
-        let length = self.payload_len as u64;
-        if length > weftcut_video::MAX_PICTURE_BYTES {
-            Some(SupplyError::Bytes)
-        } else if length > store_bytes {
-            Some(SupplyError::Full)
-        } else {
-            None
-        }
-    }
-    pub fn drain(&self, r: &mut impl Read) -> Result<(), ReadError> {
-        let n = self.payload_len as u64;
-        if io::copy(&mut r.take(n), &mut io::sink())? != n {
-            return Err(ReadError::Truncated);
-        }
-        Ok(())
+    pub fn has_payload(&self) -> bool {
+        self.payload_len != 0
     }
     pub fn payload(&self, r: &mut impl Read) -> Result<Vec<u8>, ReadError> {
         let mut bytes = Vec::new();

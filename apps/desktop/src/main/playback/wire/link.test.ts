@@ -432,3 +432,69 @@ test('a premature Bye can be diagnosed before terminal dispatch', () => {
   expect(record).toHaveBeenCalledTimes(1)
   expect(stamp(link)).toMatchObject({ kind: 'ProtocolError', body: { kind: 'graph' } })
 })
+
+test('picture answers require an open address and a free upload slot', () => {
+  const link = new Link(launch, { record() {}, fault(e) { throw e } })
+  take(link)
+  link.push(ack)
+  const ask = (request: bigint) => encode('worker', {
+    kind: 'PictureRequest', serial: request, seen: 0n, worker: launch.worker,
+    body: { request, key: request, width: 1, height: 1, scope: { view: 1n, revision: 1n, session: 1n } },
+  }, limits)
+  const send = (request: bigint) => link.send({ kind: 'PictureAnswer', body: { request, width: 1, height: 1, reason: null } }, Buffer.alloc(4))
+  expect(() => send(1n)).toThrowError(expect.objectContaining({ violation: 'answer' }))
+  link.push(Buffer.concat([ask(1n), ask(2n), ask(3n)]))
+  expect(send(1n)).toBe(1n)
+  expect(() => send(1n)).toThrowError(expect.objectContaining({ violation: 'answer' }))
+  expect(() => send(2n)).toThrowError(expect.objectContaining({ violation: 'payload' }))
+  link.push(encode('worker', { worker: launch.worker, serial: 4n, seen: 0n, kind: 'Withdrawn',
+    body: { request: 3n, scope: { view: 1n, revision: 1n, session: 1n }, kind: 'picture' } }, limits))
+  expect(() => send(3n)).toThrowError(expect.objectContaining({ violation: 'answer' }))
+  link.push(encode('worker', { worker: launch.worker, serial: 5n, seen: 1n, kind: 'PictureReceived', body: { request: 1n } }, limits))
+  expect(send(2n)).toBe(2n)
+})
+
+test('a crossing upload keeps its slot while controls leave the link', () => {
+  const { link, fault } = session()
+  link.push(ack)
+  link.push(worker('capacity.full', 1n))
+  const scope = { view: 7n, revision: 11n, session: 1n }
+  const extent = { width: 1, height: 1 }
+  for (const request of [3n, 4n]) link.push(encode('worker', {
+    kind: 'PictureRequest', serial: request - 1n, seen: 0n, worker: launch.worker,
+    body: { ...extent, request, key: request, scope },
+  }, limits))
+  const send = (request: bigint) => link.send({ kind: 'PictureAnswer', body: { ...extent, request, reason: null } }, Buffer.alloc(4))
+  send(3n)
+  link.push(encode('worker', { worker: launch.worker, serial: 4n, seen: 0n, kind: 'Withdrawn',
+    body: { scope, kind: 'picture', request: 3n } }, limits))
+  for (const name of ['observe.max', 'park.scope', 'capacityAnswer.granted']) {
+    const { header } = decode('main', frame(name), limits)
+    if (header.kind !== 'Observe' && header.kind !== 'Park' && header.kind !== 'CapacityAnswer') throw Error(name)
+    link.send(header)
+  }
+  expect(Array.from({ length: 4 }, () => stamp(link).kind)).toEqual(['PictureAnswer', 'Observe', 'Park', 'CapacityAnswer'])
+  expect(() => send(4n)).toThrowError(expect.objectContaining({ violation: 'payload' }))
+  link.push(encode('worker', { worker: launch.worker, serial: 5n, seen: 1n, kind: 'PictureReceived', body: { request: 3n } }, limits))
+  send(4n)
+  expect(stamp(link).body).toMatchObject({ request: 4n })
+  expect(fault).not.toHaveBeenCalled()
+})
+
+test('a refusal neither occupies the upload slot nor releases a later upload', () => {
+  const { link } = session()
+  link.push(ack)
+  const scope = { view: 7n, revision: 11n, session: 1n }
+  const extent = { width: 1, height: 1 }
+  for (const request of [1n, 2n, 3n]) link.push(encode('worker', {
+    kind: 'PictureRequest', serial: request, seen: 0n, worker: launch.worker,
+    body: { ...extent, request, key: request, scope },
+  }, limits))
+  const upload = (request: bigint) => link.send({ kind: 'PictureAnswer', body: { ...extent, request, reason: null } }, Buffer.alloc(4))
+  link.send({ kind: 'PictureAnswer', body: { ...extent, request: 1n, reason: 'unavailable' } })
+  expect(upload(2n)).toBe(2n)
+  link.push(encode('worker', { worker: launch.worker, serial: 4n, seen: 1n, kind: 'PictureReceived', body: { request: 1n } }, limits))
+  expect(() => upload(3n)).toThrowError(expect.objectContaining({ violation: 'payload' }))
+  link.push(encode('worker', { worker: launch.worker, serial: 5n, seen: 2n, kind: 'PictureReceived', body: { request: 2n } }, limits))
+  expect(upload(3n)).toBe(3n)
+})

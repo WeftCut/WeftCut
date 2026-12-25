@@ -44,21 +44,25 @@ For each axis, let A(u) be the normalized block anchor from
 T (A(1) − A(0)). Vertical alignment changes this rectangle only.
 The key includes a raster version, the resolved family stack, the drawing
 and fit inputs, and the pixel extent. Main interns live keys as monotonically
-allocated worker numbers. Each distinct raster counts once against
-`viewer.storeBytes`, before Stage.
+allocated worker numbers. The latest preparation and each sent Stage keep
+their description IDs live. Releasing a Stage drops only its own references.
+Main sends `forget` when the last reference disappears. The per-picture
+extent and byte ceilings apply independently of `viewer.storeBytes`.
 
-The [worker ledger](../worker/README.md#host-pictures) requests missing keys
-serially. Main sends `raster` with the corresponding description ID. Pixi's
+The [worker ledger](../worker/README.md#host-pictures) pulls only when
+the engine requests a missing input. The viewer policy starts with six
+root frames of lead and two behind. Main sends `raster` with the
+corresponding description ID. Pixi's
 canvas readback allocates straight RGBA8. A byte view shares that storage.
 The context bridge and Electron IPC copy binary data, then the wire encoder
-copies into the Supply frame. The worker reads into its shared store vector.
+copies into the PictureAnswer frame. The worker shares the vector with the engine.
 The page returns the canvas to Pixi immediately. Neither page nor main caches
 the readback. Each request owns its ID and `viewer.textDeadlineMs` timer.
 A pull and the next revision's description can finish in either order.
 A failed catalog face refuses with `TextFaceUnavailable` so Pixi can
 draw the fallback without caching it under the requested face.
-Separate IPC turns allow input between layers. Supersession abandons a
-request. Timeout and page loss refuse with `TextTimeout` and `TextPageGone`.
+Separate IPC turns allow input between layers. A withdrawal cancels the
+corresponding pull. Timeout and page loss refuse with `TextTimeout` and `TextPageGone`.
 
 ## View and lifetime
 

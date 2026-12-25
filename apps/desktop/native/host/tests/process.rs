@@ -664,23 +664,14 @@ fn supplied_title_survives_denial_and_replacement_but_a_new_process_starts_empty
         config.worker.0 += 1;
         let (child, mut app) = Process::connect(&config);
         app.hello();
-        app.send(title(1, 11));
-        let Message::Refused(r) = app.next(Kind::Refused).message else {
-            panic!()
-        };
-        assert_eq!(r.reason, Reason::Refused(Refusal::MissingKeys(vec![U(11)])));
         let mut previous = None;
         for (n, key, upload, expected) in [
             (2, 11, true, red),
-            (3, 12, true, blue),
-            (4, 12, false, blue),
+            (3, 12, false, blue),
+            (4, 12, true, blue),
             (5, 12, false, blue),
             (6, 11, true, red),
         ] {
-            if upload {
-                app.send(Retain { keys: vec![] });
-                supply(&mut app, key, 2, 1, &expected, None);
-            }
             app.send(title(n, key));
             let Message::Planned(p) = app.next(Kind::Planned).message else {
                 panic!()
@@ -699,6 +690,11 @@ fn supplied_title_survives_denial_and_replacement_but_a_new_process_starts_empty
                 continue;
             }
             app.send(app.grant(&p));
+            if previous.is_some() && upload {
+                let q = request(&mut app);
+                assert_eq!((q.key, q.scope), (U(key), p.scope));
+                answer_picture(&app, &q, &expected);
+            }
             if let Some(old) = previous.replace(n) {
                 let counters = app.ended(old).final_counters.decoder;
                 assert_eq!(counters.stills_decoded, U(0));
@@ -706,6 +702,11 @@ fn supplied_title_survives_denial_and_replacement_but_a_new_process_starts_empty
             }
             app.next(Kind::Ready);
             app.send(observe(p.scope, 1));
+            if n == 2 {
+                let q = request(&mut app);
+                assert_eq!((q.key, q.scope), (U(key), p.scope));
+                answer_picture(&app, &q, &expected);
+            }
             let r = app.next(Kind::Picture);
             let Message::Picture(pic) = r.message else {
                 panic!()
@@ -772,12 +773,6 @@ fn supplied_rows_reach_a_process_with_no_picture_payload_allowance() {
         require_hardware: config.mode == Mode::Viewer,
         ..title(n, 42)
     };
-    app.send(scene(1));
-    let Message::Refused(r) = app.next(Kind::Refused).message else {
-        panic!()
-    };
-    assert_eq!(r.reason, Reason::Refused(Refusal::MissingKeys(vec![U(42)])));
-    supply(&mut app, 42, 2, 1, &[255; 8], None);
     app.send(scene(2));
     let Message::Planned(p) = app.next(Kind::Planned).message else {
         panic!()
@@ -807,6 +802,9 @@ fn supplied_rows_reach_a_process_with_no_picture_payload_allowance() {
     app.send(grant);
     app.next(Kind::Ready);
     app.send(observe(p.scope, 1));
+    let q = request(&mut app);
+    assert_eq!(q.key, U(42));
+    answer_picture(&app, &q, &[255; 8]);
     let r = app.next(if config.mode == Mode::Viewer {
         Kind::Picture
     } else {

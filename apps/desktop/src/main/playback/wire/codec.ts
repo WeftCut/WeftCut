@@ -114,7 +114,7 @@ function convert(field: Field, value: unknown, path: string, writing: boolean): 
 }
 
 export const prefixSize = 24
-export const version = { major: 5, minor: 0 } as const
+export const version = { major: 6, minor: 0 } as const
 
 export interface Prefix<K extends Kind = Kind> {
   kind: K
@@ -136,9 +136,9 @@ function check(from: Endpoint, prefix: Prefix, limits: Limits) {
   const sender = kinds[kind][1]
   if (sender !== 'either' && sender !== from) throw new WireError('direction', 'kind')
   if (headerBytes > limits.maxHeaderBytes || headerBytes > 0xffffffff) throw new WireError('limit', 'headerBytes')
-  const ceiling = kind === 'Supply' ? maxSupplyBytes : limits.maxPayloadBytes
+  const ceiling = kind === 'PictureAnswer' ? maxSupplyBytes : limits.maxPayloadBytes
   if (payloadBytes > ceiling || payloadBytes > 0x7fffffffffffffffn) throw new WireError('limit', 'payloadBytes')
-  if (kind !== 'Picture' && kind !== 'Supply' && payloadBytes !== 0n) throw new WireError('payload', 'payloadBytes')
+  if (kind !== 'Picture' && kind !== 'PictureAnswer' && payloadBytes !== 0n) throw new WireError('payload', 'payloadBytes')
 }
 
 export function readPrefix<E extends Endpoint>(from: E, bytes: Buffer, limits: Limits): Prefix<From<E>>
@@ -160,6 +160,7 @@ function envelope(kind: Kind): Record<string, Field> {
 }
 
 function validate(kind: Kind, body: Record<string, unknown>, bytes: bigint) {
+  if (kind === 'PictureAnswer' && body.reason !== null && bytes) throw new WireError('payload', 'reason')
   if (kind === 'Picture' && (body.delivery === 'bytes') !== (bytes > 0n)) throw new WireError('payload', 'delivery')
   if (kind === 'Hello' || kind === 'HelloAck') {
     if (body.major !== version.major) throw new WireError('version', 'major')

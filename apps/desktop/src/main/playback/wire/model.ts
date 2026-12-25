@@ -1,4 +1,4 @@
-// Protocol 5.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 6.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
@@ -52,7 +52,7 @@ const still = object({
   path: 'string', reason: variants({ io: 'string' }, 'decode', 'format', 'extent', 'colour', 'precision'),
 })
 const reason = variants({
-  refused: variants({ still, other: 'string', missingKeys: list('U'), pictureExtent: 'U', missingPictures: list('string') }, 'transport', 'descriptor', 'adapter'),
+  refused: variants({ still, other: 'string', picture: object({ key: 'U', reason: 'string' }), pictureExtent: 'U', missingPictures: list('string') }, 'transport', 'descriptor', 'adapter'),
   invalidStage: stageError, source, admissionDenied: denial, deviceLost: 'string', render: 'string',
   output: variants({ failed: 'string', deviceLost: 'string' }, 'cancelled'),
   host: 'string', protocol: 'string', decoderOwnerLost: 'U', internal: choice('panic', 'state', 'wait'),
@@ -70,7 +70,7 @@ const outputs = { tag: 'kind', variants: {
 
 const scope = object({ view: 'U', revision: 'U', session: 'U' })
 const policy = object({
-  leadFrames: 'u32', observationExpiryUs: 'U', cutLookaheadUs: 'U',
+  pictureLead: 'u32', pictureBehind: 'u32', leadFrames: 'u32', observationExpiryUs: 'U', cutLookaheadUs: 'U',
   decodeAhead: 'bool', prepareNext: 'bool', gpuTimeoutMs: 'u32',
 })
 const slots = list(object({ slot: 'u32', sourceKind: choice('planes', 'd3d11'), width: 'u32', height: 'u32', codedPixels: 'U', inputBytes: 'U' }))
@@ -143,9 +143,10 @@ export const kinds = {
     kind: choice('transport', 'protocol', 'deviceLost', 'import', 'delivery', 'presentation', 'host'),
   }],
   Shutdown: [11, 'main', { command: 'U', reason: 'string' }],
-  Supply: [12, 'main', { key: 'U', width: 'u32', height: 'u32' }],
-  Retain: [13, 'main', { keys: list('U') }],
-  Supplied: [118, 'worker', { key: 'U', error: nullable(choice('empty', 'extent', 'bytes', 'length', 'conflict', 'full')) }],
+  PictureAnswer: [12, 'main', { request: 'U', width: 'u32', height: 'u32', reason: nullable('string') }],
+  PictureRequest: [118, 'worker', { scope, request: 'U', key: 'U', width: 'u32', height: 'u32' }],
+  PictureReceived: [119, 'worker', { request: 'U' }],
+  PictureOwner: [120, 'worker', { request: 'U', scope }],
   HelloAck: [101, 'worker', { ...handshake, delivery }],
   Planned: [103, 'worker', {
     ...quote, width: 'u32', height: 'u32', rate: object({ num: 'u32', den: 'u32' }), durationUs: 'I',
@@ -155,7 +156,7 @@ export const kinds = {
     spareBytes: 'U', codedPixels: 'U', preparationPossible: 'bool', requireHardware: 'bool',
   }],
   Capacity: [104, 'worker', { scope, request: 'U', plan: 'U', spare: 'bool', slots }],
-  Withdrawn: [105, 'worker', { scope, request: 'U', kind: choice('plan', 'capacity') }],
+  Withdrawn: [105, 'worker', { scope, request: 'U', kind: choice('plan', 'capacity', 'picture') }],
   Retired: [106, 'worker', { scope, credits: list('U'), fixedReservations: list('U') }],
   Ready: [107, 'worker', {
     scope, command: 'U', plan: 'U', outputSet: 'U', outputCount: 'u16', decoderThreads: 'u32', delivery,

@@ -77,6 +77,8 @@ pub fn stage(n: u64, videos: usize) -> Stage {
         output: Format::Rgba8,
         require_hardware: false,
         policy: Policy {
+            picture_lead: 0,
+            picture_behind: 0,
             lead_frames: 0,
             observation_expiry_us: U(1_000_000),
             cut_lookahead_us: U(0),
@@ -116,33 +118,26 @@ pub fn title(n: u64, key: u64) -> Stage {
     s
 }
 
-pub fn supply(
-    app: &mut App,
-    key: u64,
-    width: u32,
-    height: u32,
-    pixels: &[u8],
-    expected: Option<SupplyError>,
-) {
+pub fn request(app: &mut App) -> PictureRequest {
+    let Message::PictureRequest(q) = app.next(Kind::PictureRequest).message else {
+        panic!()
+    };
+    *q
+}
+
+pub fn answer_picture(app: &App, q: &PictureRequest, pixels: &[u8]) {
     app.writer
         .send(
-            Supply {
-                key: U(key),
-                width,
-                height,
+            PictureAnswer {
+                request: q.request,
+                width: q.width,
+                height: q.height,
+                reason: None,
             }
             .into(),
             pixels.to_vec(),
         )
         .unwrap();
-    assert_eq!(
-        app.next(Kind::Supplied).message,
-        Supplied {
-            key: U(key),
-            error: expected
-        }
-        .into()
-    );
 }
 
 pub fn observe(scope: Scope, epoch: u64) -> Observe {
@@ -199,7 +194,7 @@ impl App {
             let terminal = reader.run(input, |incoming| {
                 let record = match incoming {
                     Incoming::Message(r) | Incoming::Stale(Stale::Withdrawn, r) => r,
-                    Incoming::Drained(_) => panic!("unexpected Supply"),
+
                     Incoming::Stale(why, r) => {
                         panic!("unexpected {why:?} for {:?}", r.message.kind())
                     }
@@ -298,7 +293,7 @@ impl App {
                     let a = self.batch(q);
                     self.send(a)
                 }
-                Message::Progress(_) | Message::Retired(_) => {}
+                Message::Progress(_) | Message::Retired(_) | Message::PictureReceived(_) => {}
                 m => panic!("waiting for {wanted:?}, got {m:?}"),
             }
         }

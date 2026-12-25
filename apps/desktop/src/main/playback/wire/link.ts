@@ -19,7 +19,7 @@ export interface Consumer {
 }
 
 function agreement(launch: Launch, ack: Body<'HelloAck'>) {
-  // Launch::offer and main use identical 5.0 ceilings, so negotiate's minima
+  // Launch::offer and main use identical 6.0 ceilings, so negotiate's minima
   // are the launch values. Hello offers only the launched delivery.
   if (ack.mode !== launch.mode) return new WireError('mode', 'mode')
   if (ack.features.length) return new WireError('feature', 'features')
@@ -35,7 +35,8 @@ export class Link {
   private readonly launch: Launch
   private readonly queue = new Map<bigint, Buffer>()
   private bytes = 0n
-  private supply = 0n
+  private upload?: { serial: bigint, request: bigint }
+  private readonly unanswered = new Set<bigint>()
   private nextWrite = 0n
   private live = false
   private sent = 0n
@@ -66,6 +67,9 @@ export class Link {
           if (header.kind === 'Bye') this.stopped = 'bye'
           if (header.kind === 'ProtocolError') this.stopped = 'protocolError'
         }
+        if (header.kind === 'PictureRequest') this.unanswered.add(header.body.request)
+        if (header.kind === 'Withdrawn' && header.body.kind === 'picture') this.unanswered.delete(header.body.request)
+        if (header.kind === 'PictureReceived' && this.upload?.request === header.body.request) this.upload = undefined
         consumer.record(header, payload, this)
         if (this.stopped) return false
       },
@@ -73,6 +77,7 @@ export class Link {
     if (launch.onPictureRead) this.reader.onPictureRead = launch.onPictureRead
   }
 
+  get uploading() { return this.upload !== undefined }
   get terminal() { return this.stopped }
   get error() { return this.failure }
 
@@ -115,7 +120,15 @@ export class Link {
     if (!this.live) throw new WireError('handshake', 'kind')
     if (this.shutdown && (intent.kind === 'Stage' || intent.kind === 'Shutdown')) throw new WireError('graph', 'kind')
     if (intent.kind === 'Stage' && intent.body.delivery !== this.launch.delivery) throw new WireError('delivery', 'delivery')
+    if (intent.kind === 'PictureAnswer') {
+      if (!this.unanswered.has(intent.body.request)) throw new WireError('answer', 'request')
+      if (intent.body.reason === null && this.uploading) throw new WireError('payload', 'upload')
+    }
     const serial = this.enqueue(intent, payload)
+    if (intent.kind === 'PictureAnswer') {
+      this.unanswered.delete(intent.body.request)
+      if (intent.body.reason === null) this.upload = { serial, request: intent.body.request }
+    }
     if (intent.kind === 'Shutdown') this.shutdown = { ...intent.body }
     this.queued?.()
     return serial
@@ -126,7 +139,6 @@ export class Link {
     if (serial >= 1n << 64n) throw new WireError('serial', 'serial')
     const header = { ...intent, worker: this.launch.worker, serial, seen: this.delivered }
     this.append(serial, encode('main', header, this.launch.limits, payload))
-    if (intent.kind === 'Supply') this.supply = serial
     this.sent = serial
     return serial
   }
@@ -161,7 +173,7 @@ export class Link {
   }
 
   // The supervisor reserves one whole upload separately from the control FIFO.
-  get queuedSupplyBytes() { return this.supply ? BigInt(this.queue.get(this.supply)?.length ?? 0) : 0n }
+  get queuedSupplyBytes() { return this.upload ? BigInt(this.queue.get(this.upload.serial)?.length ?? 0) : 0n }
   get queuedRecords() { return this.queue.size }
   get queuedBytes() { return this.bytes }
 

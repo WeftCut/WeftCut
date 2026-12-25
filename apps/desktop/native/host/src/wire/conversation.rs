@@ -52,6 +52,7 @@ enum Phase {
 
 #[derive(Clone)]
 struct Candidate {
+    pictures: BTreeSet<Input>,
     command: U,
     view: U,
     revision: U,
@@ -237,6 +238,7 @@ impl Grant {
 
 #[derive(Clone)]
 struct Active {
+    pictures: BTreeSet<Input>,
     scope: Scope,
     command: U,
     plan: U,
@@ -267,10 +269,13 @@ struct Retirement {
     at: U,
 }
 
+type Input = (U, u32, u32);
+
 #[derive(Clone, PartialEq, Eq)]
 enum Address {
     Plan { command: U, plan: U },
     Capacity { spare: bool, count: usize },
+    Picture { input: Input, issued: U },
 }
 
 #[derive(Clone)]
@@ -295,6 +300,9 @@ struct Ledger {
     retired: BTreeMap<U, (Scope, U)>,
     last_credit: U,
     last_id: U,
+    receipts: BTreeMap<U, U>,
+    upload: Option<U>,
+    released: U,
 }
 
 impl Ledger {
@@ -373,6 +381,30 @@ impl Ledger {
         Ok(Outcome::Deliver)
     }
 
+    fn picture_answer(&mut self, a: &PictureAnswer, serial: U, seen: U) -> Check<Outcome> {
+        let q = self
+            .questions
+            .get_mut(&a.request)
+            .or_else(|| self.withdrawn.get_mut(&a.request))
+            .ok_or(Violation::Answer)?;
+        if !matches!(q.address, Address::Picture { issued, .. } if issued <= seen)
+            || matches!(q.state, State::Answered(..))
+        {
+            return Err(Violation::Answer);
+        }
+        if a.reason.is_none() && (seen < self.released || self.upload.replace(a.request).is_some())
+        {
+            return Err(Violation::Payload);
+        }
+        self.receipts.insert(a.request, serial);
+        if matches!(q.state, State::Withdrawn(_)) {
+            self.withdrawn.remove(&a.request);
+            return Ok(Outcome::Stale(Stale::Withdrawn));
+        }
+        q.state = State::Answered(serial, vec![]);
+        Ok(Outcome::Deliver)
+    }
+
     fn retire(&mut self, t: &Retired, serial: U) -> Check {
         for &id in &t.credits {
             if self.retired.get(&id).is_some_and(|(s, _)| *s == t.scope) {
@@ -395,7 +427,9 @@ impl Ledger {
             .ok_or(Violation::Answer)?;
         if !matches!(
             (&w.kind, &q.address),
-            (Question::Plan, Address::Plan { .. }) | (Question::Capacity, Address::Capacity { .. })
+            (Question::Plan, Address::Plan { .. })
+                | (Question::Capacity, Address::Capacity { .. })
+                | (Question::Picture, Address::Picture { .. })
         ) {
             return Err(Violation::Answer);
         }
@@ -406,6 +440,11 @@ impl Ledger {
             for id in ids {
                 self.held.remove(id);
             }
+        }
+        if result == Outcome::Stale(Stale::Withdrawn)
+            && matches!(q.address, Address::Picture { .. })
+        {
+            return Ok(result);
         }
         q.state = State::Withdrawn(serial);
         self.withdrawn.insert(w.request, q);
@@ -441,7 +480,7 @@ impl Ledger {
 ///   without repeating cleanup. The worker transport emits all receipts
 ///   directly behind retirement, including non-park ends and session-zero
 ///   rejections. A handler must never send Parked.
-/// * Sessions, admission addresses (both governor methods together),
+/// * Sessions, admission addresses (all governor methods together),
 ///   bound output sets and tickets are increasing positive engine IDs.
 ///   A quote can coexist with the current scene. The plan answer echoes
 ///   command, plan and request. Retention is a distinct subset of quoted
@@ -455,6 +494,11 @@ impl Ledger {
 ///   settles remaining answers and requires every waiting question withdrawn.
 ///   The final holder sends each Retired credit once. Reprocessing
 ///   an unacknowledged retirement is idempotent.
+/// * PictureRequest names a bound input after Grant. PictureOwner moves
+///   the same request to another granted scope binding that input. Before
+///   Ended, withdraw, move or receipt each picture question. PictureReceived
+///   acknowledges one answer even across withdrawal. Only a refusal may
+///   cross an upload whose receipt main has yet to see.
 /// * Invalid grants still require a host decision. The wire prevents
 ///   Ready for a malformed binding. Hosts must validate actual resources
 ///   before answering the engine. An engine Refused or Invalid is followed
@@ -791,12 +835,52 @@ impl Conversation {
             if self.admitted() != Some(len) {
                 return Err(Violation::Payload);
             }
-        } else if len != 0 && !matches!(r.message, Message::Supply(_)) {
+        } else if len != 0 && !matches!(r.message, Message::PictureAnswer(_)) {
             return Err(Violation::Payload);
         }
         match &r.message {
             Message::Hello(_) | Message::HelloAck(_) => return Err(Violation::Handshake),
-            Message::Supply(_) | Message::Retain(_) | Message::Supplied(_) => (),
+            Message::PictureRequest(q) => {
+                let input = (q.key, q.width, q.height);
+                self.picture_scope(q.scope, input)?;
+                self.ledger.issue(
+                    q.request,
+                    q.scope,
+                    Address::Picture {
+                        input,
+                        issued: serial,
+                    },
+                    self.worker_seen,
+                )?;
+            }
+            Message::PictureOwner(o) => {
+                let q = self
+                    .ledger
+                    .questions
+                    .get(&o.request)
+                    .filter(|q| q.scope != o.scope)
+                    .ok_or(Violation::Answer)?;
+                let Address::Picture { input, .. } = q.address else {
+                    return Err(Violation::Answer);
+                };
+                self.picture_scope(o.scope, input)?;
+                self.ledger.questions.get_mut(&o.request).unwrap().scope = o.scope;
+            }
+            Message::PictureAnswer(a) => {
+                return self.ledger.picture_answer(a, serial, self.main_seen)
+            }
+            Message::PictureReceived(r) => {
+                self.ledger
+                    .receipts
+                    .remove(&r.request)
+                    .filter(|at| *at <= self.worker_seen)
+                    .ok_or(Violation::Answer)?;
+                self.ledger.questions.remove(&r.request);
+                if self.ledger.upload == Some(r.request) {
+                    self.ledger.upload = None;
+                    self.ledger.released = serial;
+                }
+            }
             Message::Stage(s) => {
                 if self.shutdown.is_some()
                     || self.candidate.is_some()
@@ -810,6 +894,11 @@ impl Conversation {
                 }
                 self.last_stage = s.command;
                 self.candidate = Some(Candidate {
+                    pictures: s
+                        .pictures
+                        .iter()
+                        .filter_map(|b| b.picture.as_ref().map(|p| (p.key, p.width, p.height)))
+                        .collect(),
                     command: s.command,
                     view: s.view,
                     revision: s.revision,
@@ -959,9 +1048,11 @@ impl Conversation {
                     .binding
                     .filter(|b| b.count == r.output_count && b.threads == r.decoder_threads)
                     .ok_or(Violation::Binding)?;
+                self.grant_seen(p.request)?;
                 self.ledger.questions.remove(&p.request);
                 self.last_set = r.output_set;
                 self.active = Some(Active {
+                    pictures: c.pictures,
                     scope: r.scope,
                     command: r.command,
                     plan: r.plan,
@@ -1033,6 +1124,31 @@ impl Conversation {
             }
         }
         Ok(Outcome::Deliver)
+    }
+
+    fn grant_seen(&self, request: U) -> Check {
+        match self.ledger.questions[&request].state {
+            State::Answered(at, _) if at <= self.worker_seen => Ok(()),
+            _ => Err(Violation::Answer),
+        }
+    }
+
+    fn picture_scope(&self, scope: Scope, input: Input) -> Check {
+        let bound = if let Some(active) = self.active.as_ref().filter(|a| a.scope == scope) {
+            &active.pictures
+        } else {
+            let c = self
+                .candidate
+                .as_ref()
+                .filter(|c| c.scope == Some(scope) && !c.rejected && c.binding.is_some())
+                .ok_or(Violation::Answer)?;
+            self.grant_seen(c.quote.as_ref().unwrap().request)?;
+            &c.pictures
+        };
+        bound
+            .contains(&input)
+            .then_some(())
+            .ok_or(Violation::Answer)
     }
 
     fn late(&self, scope: Scope, reason: Stale) -> Check<Outcome> {
@@ -1252,12 +1368,11 @@ impl Conversation {
             }
             None
         };
-        if self
-            .ledger
-            .questions
-            .values()
-            .any(|q| q.scope == s && matches!(q.state, State::Waiting))
-        {
+        if self.ledger.questions.values().any(|q| {
+            q.scope == s
+                && (matches!(q.state, State::Waiting)
+                    || matches!(q.address, Address::Picture { .. }))
+        }) {
             return Err(Violation::Answer);
         }
         self.ledger.questions.retain(|_, q| q.scope != s);

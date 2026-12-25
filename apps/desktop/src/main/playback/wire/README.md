@@ -2,7 +2,7 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 5.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 6.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
@@ -12,13 +12,15 @@ Stage carries a required positive u16 `renderDivisor` and a required
 nullable frame. Planned supplies the resulting picture dimensions and
 storage quote for every delivery.
 
-Use `link.send({ kind: 'Supply', body: { key, width, height } }, bytes)`
-to send packed rows. The per-picture ceiling applies independently of the
-negotiated Picture payload ceiling. The encoder copies the input view once into the frame.
-The worker replies with Supplied. Check its key and that its `seen` covers
-the upload. Retain takes a list of keys and has no separate receipt. See
-[retention and refusal rules](../../../../native/host/README.md#supplying-pictures).
-Only Supply from main and byte Picture from the worker carry payloads.
+Stage policy sets the input window in root frames with `pictureLead` and
+`pictureBehind`. On PictureRequest the supervisor checks the granted scope
+and binding. The link accepts one PictureAnswer per open request. Echo
+request and dimensions. A null reason carries packed rows up to the input
+ceiling, independent of the output ceiling. A refusal carries no payload.
+The encoder copies the input view once into the frame. Wait for the upload's
+PictureReceived before another upload. Other controls can proceed, including
+refusals. PictureOwner moves a shared question without changing its ID.
+See [ownership and withdrawal](../../../../native/host/README.md#supplying-pictures).
 
 ## Files
 
@@ -129,14 +131,16 @@ For desktop capacity decisions see the [governor’s decoder credits by source k
   Refused or Invalid with session zero settles immediately. Otherwise require
   one Ended per attempt, including rejected or unquoted attempts. Previous
   Ended precedes replacement Ready. Match Progress to the serving scope.
-- **Questions.** Requests increase across plan and capacity together. Answer
-  once by exact scope, request and question kind, echoing command and plan
-  for Grant or DenyPlan. Capacity must name the live plan and distinct,
+- **Questions.** Requests increase across plan, capacity and picture
+  questions together. Answer each ID once. Grant and DenyPlan echo scope,
+  command and plan. CapacityAnswer echoes scope. PictureAnswer addresses
+  the request even if ownership changes. Capacity must name the live plan and distinct,
   nonempty quoted slots. Allow one foreground and one authorized single-slot
   spare question. A new question on that lane settles the previous acknowledged
   answer. Ready settles the plan. Withdrawn can void even an acknowledged
   answer before settlement. Undo provisional allocations and burn issued IDs.
-  At Ended require waiting questions withdrawn and settle remaining answers.
+  At Ended require all picture questions settled, withdrawn or transferred.
+  Withdraw other unanswered questions and settle remaining answers.
 - **Resources.** Validate thread and active decoder counts against slots,
   spare eligibility, fixed charges, mode, format, dimensions, packed size,
   byte payload ceiling, generation, count, distinct positive reservations and

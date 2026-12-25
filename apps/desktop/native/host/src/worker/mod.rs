@@ -9,6 +9,7 @@
 //! | Deliver Stage | Reader → adapter | Reserve the command and hand off the packet. Describe, compile and submit once. Reject before submission with session-zero Invalid or Refused. |
 //! | Deliver Grant | Reader | Check the binding and owner, duplicate shared handles and answer the exact plan Reply. An invalid binding admits no outputs. |
 //! | Deliver DenyPlan | Reader | Deny the addressed plan Reply. |
+//! | Deliver PictureAnswer | Reader | Queue PictureReceived and resolve all waiting replies. |
 //! | Deliver CapacityAnswer | Reader | Answer the addressed batch in slot order or deny it. A withdrawn Reply owes no further record. |
 //! | Deliver Observe | Reader | Stamp with the engine clock. Keep sender stamps only for accepted observations. |
 //! | Deliver Release | Reader | Return the exact live publication capability, if still held. |
@@ -16,7 +17,7 @@
 //! | Deliver Fault | Reader | Fail the addressed session or the whole loop, preserving the origin. |
 //! | Deliver Shutdown | Reader | Interrupt the loop. After retirement the caller answers Bye, including any fatal loop cause. |
 //! | Deliver ProtocolError | Reader | Interrupt and exit without echo. |
-//! | Stale (any kind) | Reader | No engine work. Transport owns park receipts and main reclaims withdrawn grants. |
+//! | Stale (any kind) | Reader | Receipt any crossing PictureAnswer without resolving a reply. Transport owns park receipts and main reclaims withdrawn grants. |
 //! | Protocol fault | Detecting thread | Interrupt and attempt one ProtocolError if negotiated. |
 //! | Boundary EOF | Reader | Before Shutdown interrupt and retire without waiting for output. After Shutdown continue retirement and flush Bye. |
 //! | Truncation, I/O failure or lifecycle overflow | Detecting thread | Stop the conversation and interrupt the loop. |
@@ -29,9 +30,9 @@
 //! | Callback | Record or ownership action |
 //! |---|---|
 //! | Governor::plan | Register the move-only Reply and queue Planned for the candidate. |
-//! | Governor::picture | Answer from the addressed Stage capture. No record. |
+//! | Governor::picture | Share cached pixels, join a pending request or issue PictureRequest. |
 //! | Governor::capacity | Register the independent foreground or spare Reply and queue Capacity for the serving scene. |
-//! | Governor::withdrawn | Remove that question and send Withdrawn, even if an answer crossed it. |
+//! | Governor::withdrawn | Move shared demand with PictureOwner. Send Withdrawn when the last waiter leaves an open question. |
 //! | Governor::retired | Send Retired under the final holder, including a successor stopped before Ready. |
 //! | Sink::bind | Validate and import shared textures in output order, closing duplicates and rolling back partial imports on failure. Otherwise accept the byte or inspection count. No record. |
 //! | Sink::copy | Secure straight RGBA8 bytes, fence a shared output, or record inspection timing. No record. |
@@ -146,7 +147,6 @@ struct Attempt {
     scope: w::Scope,
     handle: e::StageHandle,
     dictionary: Option<convert::Dictionary>,
-    capture: pictures::Capture,
     grant: Option<GrantInfo>,
     latest: Option<w::Sample>,
     published: Option<w::Publication>,
@@ -170,7 +170,7 @@ enum Question {
 #[derive(Default)]
 struct Book {
     agreement: Option<w::HelloAck>,
-    packet: Option<(Box<w::Stage>, pictures::Capture)>,
+    packet: Option<Box<w::Stage>>,
     adapting: Option<(U, bool)>,
     candidate: Option<Attempt>,
     active: Option<Attempt>,
@@ -200,6 +200,7 @@ struct Desk {
     #[cfg(test)]
     probe: Probe,
     book: Mutex<Book>,
+    pictures: Mutex<pictures::Store>,
     changed: Condvar,
 }
 
@@ -382,7 +383,7 @@ fn run_inner(
     let conversation = w::Conversation::new(config.worker, config.limits, config.offer());
     let notify = Arc::new(std::sync::OnceLock::<std::sync::Weak<Desk>>::new());
     let owner = notify.clone();
-    let (mut reader, writer) = transport::connect_notifying(
+    let (reader, writer) = transport::connect_notifying(
         output,
         w::Endpoint::Worker,
         conversation,
@@ -397,7 +398,6 @@ fn run_inner(
             }
         },
     )?;
-    reader.store_bytes = config.store_bytes;
     let desk = Arc::new(Desk {
         config,
         control,
@@ -406,6 +406,7 @@ fn run_inner(
         #[cfg(test)]
         probe,
         book: Mutex::default(),
+        pictures: Mutex::default(),
         changed: Condvar::new(),
     });
     let _ = notify.set(Arc::downgrade(&desk));
@@ -416,8 +417,7 @@ fn run_inner(
     })?;
     let inbox = desk.clone();
     if let Err(error) = thread::Builder::new().spawn(move || {
-        let mut store = pictures::Store::default();
-        let t = reader.run(input, |event| inbox.handle(event, &mut store));
+        let t = reader.run(input, |event| inbox.handle(event));
         inbox.terminal(t);
         #[cfg(test)]
         (inbox.probe)(Point::InputEnded);

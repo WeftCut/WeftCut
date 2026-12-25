@@ -35,6 +35,8 @@ pub(crate) fn stage() -> Stage {
         output: Format::Rgba8,
         require_hardware: false,
         policy: Policy {
+            picture_lead: 0,
+            picture_behind: 0,
             lead_frames: u32::MAX,
             observation_expiry_us: U(u64::MAX),
             cut_lookahead_us: U(0),
@@ -656,95 +658,60 @@ fn render_divisor_is_a_required_positive_u16() {
 }
 
 #[test]
-fn supplied_rows_are_independent_of_viewer_admission_and_oversize_is_drained() {
-    let mut r = record(
-        Supply {
-            key: U(42),
-            width: 2,
-            height: 1,
-        },
-        1,
-    );
+fn input_rows_have_their_own_ceiling_and_refusals_have_no_payload() {
+    let a = PictureAnswer {
+        request: U(42),
+        width: 2,
+        height: 1,
+        reason: None,
+    };
+    let mut r = record(a.clone(), 1);
     r.payload = vec![1, 2, 3, 4, 5, 6, 7, 8];
-    let next = record(Retain { keys: vec![U(42)] }, 2);
-    let raw = bytes(&r);
     let limits = Limits {
         max_payload_bytes: U(0),
         ..LIMITS
     };
-    let mut encoded = vec![];
-    r.write(&mut encoded, limits, Some(0)).unwrap();
-    assert_eq!(encoded, raw);
-    for (length, store, why) in [
-        (8, 8, None),
-        (8, 7, Some(SupplyError::Full)),
-        (
-            weftcut_video::MAX_PICTURE_BYTES + 1,
-            7,
-            Some(SupplyError::Bytes),
-        ),
-        (
-            weftcut_video::MAX_PICTURE_BYTES + 1,
-            u64::MAX,
-            Some(SupplyError::Bytes),
-        ),
-    ] {
-        use std::io::Read;
-        let mut header = raw[..raw.len() - 8].to_vec();
-        header[16..24].copy_from_slice(&length.to_le_bytes());
-        let rest = bytes(&next);
-        let mut input = header
-            .as_slice()
-            .chain(std::io::repeat(12).take(length))
-            .chain(rest.as_slice());
-        let (got, reply) = Record::read_bounded(&mut input, &mut vec![], limits, Some(0), store)
-            .unwrap()
-            .unwrap();
-        assert_eq!(got.message, r.message);
-        assert_eq!(
-            reply,
-            why.map(|error| Supplied {
-                key: U(42),
-                error: Some(error)
-            })
-        );
-        if reply.is_some() {
-            assert!(got.payload.is_empty());
-        } else {
-            assert_eq!(got.payload, [12; 8]);
-        }
-        assert_eq!(
-            Record::read(&mut input, &mut vec![], limits, None).unwrap(),
-            Some(next.clone())
-        );
-    }
+    let mut raw = vec![];
+    r.write(&mut raw, limits, Some(0)).unwrap();
+    assert_eq!(
+        Record::read(&mut raw.as_slice(), &mut vec![], limits, None).unwrap(),
+        Some(r.clone())
+    );
     assert!(matches!(
-        Record::read_bounded(&mut &raw[..raw.len() - 1], &mut vec![], limits, None, 7),
+        Record::read(&mut &raw[..raw.len() - 1], &mut vec![], limits, None),
         Err(ReadError::Truncated)
     ));
-    let prefix =
-        |length| Prefix::checked(Version::CURRENT, Kind::Supply, 1, length, limits, None).unwrap();
-    let max = weftcut_video::MAX_PICTURE_BYTES as usize;
-    assert_eq!(prefix(max).supply_error(u64::MAX), None);
-    r.payload = vec![0; max + 1];
-    assert!(matches!(
-        r.write(&mut std::io::sink(), limits, None),
-        Err(WriteError::Invalid(Violation::Limit))
-    ));
-    use std::io::Read;
-    let mut header = raw[..raw.len() - 8].to_vec();
-    header[16..24].copy_from_slice(&((max + 1) as u64).to_le_bytes());
-    assert!(matches!(
-        Record::read(
-            &mut header.as_slice().chain(std::io::repeat(0)),
-            &mut vec![],
+    let max = weftcut_video::MAX_PICTURE_BYTES;
+    let prefix = |length| {
+        Prefix::checked(
+            Version::CURRENT,
+            Kind::PictureAnswer,
+            1,
+            length,
             limits,
-            None
-        ),
+            None,
+        )
+    };
+    assert!(prefix(max as usize).is_ok());
+    assert!(matches!(prefix(max as usize + 1), Err(Violation::Limit)));
+    raw[16..24].copy_from_slice(&(max + 1).to_le_bytes());
+    assert!(matches!(
+        Record::read(&mut raw.as_slice(), &mut vec![], limits, None),
         Err(ReadError::Protocol(Violation::Limit))
     ));
-    assert_eq!(
-        prefix(max + 1).supply_error(u64::MAX),
-        Some(SupplyError::Bytes)
-    );
+    let denied = PictureAnswer {
+        reason: Some("offline".into()),
+        ..a
+    };
+    let mut invalid = bytes(&record(denied.clone(), 1));
+    invalid[16..24].copy_from_slice(&8u64.to_le_bytes());
+    assert!(matches!(
+        Record::read(&mut invalid.as_slice(), &mut vec![], limits, None),
+        Err(ReadError::Protocol(Violation::Payload))
+    ));
+    r.message = denied.into();
+    assert!(matches!(
+        r.write(&mut vec![], limits, None),
+        Err(WriteError::Invalid(Violation::Payload))
+    ));
 }

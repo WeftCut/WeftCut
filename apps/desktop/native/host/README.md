@@ -39,7 +39,7 @@ weftcut-video-host --worker 29 --mode viewer --delivery bytes
 | `--rendezvous` | Only for `shared-iosurface`. Fresh, unpredictable bootstrap name registered by main |
 | `--max-header-bytes` | Positive u32 bootstrap and offered JSON ceiling. Include the largest project, expanded quote and reports |
 | `--max-payload-bytes` | 0 through platform isize maximum per Picture, positive for a viewer using bytes |
-| `--store-bytes` | u64 aggregate packed Supply bytes held for future stages. Zero disables retention |
+| `--store-bytes` | u64 packed input bytes to cache across requests. Zero disables retention |
 | `--lifecycle` | 2 through 65535 FIFO records including inspection and automatic park receipts |
 | `--progress` | u16 snapshot slots including the in-flight write. Zero skips all snapshots |
 | `--pictures` | u16 queued and in-flight pictures, positive for every viewer |
@@ -87,7 +87,7 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 5.0 with the launched mode and limits, no features
+The worker offer is version 6.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
@@ -106,40 +106,40 @@ applies to a single planned byte output.
 
 Stage binds each `layerId` once to a nullable `picture` with key, width,
 height and a nullable frame with fractional x, y, width and height. A null
-picture means skip. The reader captures the immutable store at Stage.
-The adapter first checks features and reports MissingPictures for missing
-Text decisions. The adapter checks the keys in
-`Snapshot::pictures`, including projected intervals between grid frames. PictureExtent names a
-conflicting key and takes priority over MissingKeys, which lists every
-absent key once in ascending order. These refusals leave serving output
-intact and precede engine submission.
+picture means skip. Bindings alone suffice to plan the scene. MissingPictures
+identifies omitted Text decisions. PictureExtent names a key with conflicting
+extents in the plan. Each key promises identical pixels and extent across
+all stages of this worker.
 
-Send Supply with a requested key, width, height and the binary
-[pixel rows](../video/README.md#supplied-pictures). Wait for Supplied
-before the next upload. Other controls can continue. The per-picture
-ceiling and `--store-bytes` bound each upload for every delivery.
+Stage policy sets `pictureLead` and `pictureBehind` in root frames.
+`Planned.sceneBytes` includes the peak charge for that window. Include
+the request round trip, rasterisation, queueing and texture upload in the
+lead time. A longer lead costs more when several titles overlap the window.
 
-The store starts empty. An accepted new key adds its bytes. A valid repeat
-at the same extent keeps the original. Supplied echoes the key and returns
-null on success. Empty, Extent, Bytes, Length, Conflict and Full leave the
-store unchanged. An oversized payload drains without allocation and earns
-Bytes above the picture ceiling or Full above the store budget. Length
-means the rows disagree with the declared extent. A truncated record
-breaks the stream. Retain intersects stored keys with the given list.
-No other record changes the store, including rejection, denial,
-replacement and retirement.
+The engine asks for each needed input through `Governor::picture`. A hit
+shares the cached allocation immediately. A miss sends PictureRequest with
+the granted candidate or serving scope, governor request ID, key and extent.
+Several requests can coexist. Another waiter for the same key and extent
+joins that request. If the owner leaves first, PictureOwner gives the
+remaining scope the same request ID. The last waiter leaving before an
+answer sends Withdrawn with kind `picture`.
 
-The reader thread reads one payload directly into a vector outside the
-control lock. The worker keeps the Stage capture on the attempt. It can
-pin data removed from the store until that attempt ends. The engine
-snapshot contains only the plan. The producer's `Governor::picture` looks
-up the addressed session's capture and answers immediately by sharing the
-stored allocation. This callback has no wire record.
+Reply once with PictureAnswer carrying request, width, height and either
+a null reason and [packed rows](../video/README.md#supplied-pictures) or a
+reason string and no payload. A refusal, bad extent, conflicting cache entry
+or wrong length ends each waiting attempt with `refused.picture` containing
+key and reason. A crossing answer to an unseen withdrawal gets a receipt
+and has no other effect. Before Ended the worker receipts, withdraws or
+transfers each question owned by that scope.
 
-`worker::convert::PICTURE_WINDOW` sets the preparation lead to six root
-frames and retention to two. `Planned.sceneBytes` includes the largest
-simultaneous charge for that window. The store budget still covers all
-supplied keys.
+PictureReceived echoes the request for every answer. Wait for the matching
+receipt before sending another binary payload. Refusals and other controls
+can proceed. The input ceiling is 64 MiB per picture for every delivery.
+The reader reads one payload into a vector outside the control lock.
+Waiters and the cache share that allocation. The cache evicts by oldest
+demand, including hits, independently of answer order. A picture larger
+than `--store-bytes` passes straight through. Only the payload in transit
+and engine replies awaiting upload can hold additional packed bytes.
 
 ### Worked example
 
@@ -152,7 +152,7 @@ Progress may interleave.
    `["bytes"]`, the launch ceilings and no features. The worker sends HelloAck.
 2. Main sends Stage command `"1"`, view `"8"`, revision `"9"`, the document
    and paths, empty pictures, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
-   `{"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
+   `{"pictureLead":6,"pictureBehind":2,"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
    plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves
    the approved resources, then sends Grant echoing scope, command, plan and

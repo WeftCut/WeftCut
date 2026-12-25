@@ -389,7 +389,10 @@ fn cases() -> Vec<(e::EndReason, w::Reason, w::Origin)> {
                 key: 97,
                 reason: "lost".into(),
             },
-            w::Refusal::Other("picture 97: lost".into()),
+            w::Refusal::Picture(w::PictureFailure {
+                key: U(97),
+                reason: "lost".into(),
+            }),
             O::Renderer,
         ),
         (

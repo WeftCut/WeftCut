@@ -58,7 +58,10 @@ export interface Governor {
   capacity(question: Body<'Capacity'>): Lease[] | Denial
 }
 
-export type SuppliedPicture = Body<'Supply'> & {
+export class PictureRefusal extends Error {}
+
+type Raster = Pick<Body<'PictureRequest'>, 'key' | 'width' | 'height'>
+export type SuppliedPicture = Raster & {
   frame?: NonNullable<Body<'Stage'>['pictures'][number]['picture']>['frame']
 }
 
@@ -68,7 +71,7 @@ export type Spec = Omit<Body<'Stage'>, 'command' | 'delivery' | 'policy' | 'pict
 }
 export interface Worker {
   /** sent runs when the stage becomes a wire attempt. An accepted intention can still be superseded before then. */
-  stage(spec: Spec, sent?: () => void): boolean
+  stage(spec: Spec, sent?: (command: bigint) => void): boolean
   park(): boolean
   observe(sample: Omit<Body<'Observe'>, 'scope'>): boolean
   fault(problem: Body<'Fault'>): boolean
@@ -80,7 +83,7 @@ export type Exit =
   | { kind: 'signal', signal: NodeJS.Signals }
   | { kind: 'spawn', error: Error }
 export type Failure =
-  | { kind: 'deadline', operation: 'handshake' | 'stage' | 'park' | 'shutdown' | 'exit', command?: bigint }
+  | { kind: 'deadline', operation: 'handshake' | 'stage' | 'picture' | 'park' | 'shutdown' | 'exit', command?: bigint }
   | { kind: 'queue', records: number, bytes: bigint }
   | { kind: 'protocol', error: WireError }
   | { kind: 'peer', body: Body<'ProtocolError'> }
@@ -112,7 +115,7 @@ export type Event =
   | Message<'SourceFailed' | 'Planned' | 'Ready' | 'Invalid' | 'Progress' | 'Inspection' | 'Parked' | 'Bye'>
   | (Message<'Refused' | 'Ended'> & { planDenial?: Denial })
   | { kind: 'Picture', body: Body<'Picture'>, release(): void, bytes?: Uint8Array }
-  | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError, picture?: { key: bigint, error: Body<'Supplied'>['error'] | 'unavailable' | 'timeout' } }
+  | { kind: 'Unsent', view: bigint, revision: bigint, error: WireError }
   | { kind: 'GuardError', hook: 'guard' | 'release', error: Error }
   | Failed
   | { kind: 'Exit', exit: Exit }
@@ -123,7 +126,7 @@ export interface Host {
   env: NodeJS.ProcessEnv
   launch: Launch
   /** Called once per requested key. Discard work when the signal aborts. */
-  pullPicture?(picture: Readonly<Body<'Supply'>>, signal: AbortSignal): Uint8Array | null | Promise<Uint8Array | null>
+  pullPicture?(picture: Readonly<Raster>, signal: AbortSignal): Uint8Array | null | Promise<Uint8Array | null>
   rendezvous?: { name: string, accept(pid: number): void, close(): void }
   spawn?(file: string, args: string[], options: { env: NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }): Child
   guard?(pid: number): boolean | void

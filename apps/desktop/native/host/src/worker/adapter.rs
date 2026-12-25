@@ -41,11 +41,7 @@ fn invalid(why: &str) -> Rejection {
     Rejection::Invalid(w::Invalidity::Host(why.into()))
 }
 
-fn compile(
-    s: w::Stage,
-    mode: &w::Mode,
-    capture: &pictures::Capture,
-) -> Result<(e::Stage, convert::Dictionary), Rejection> {
+fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary), Rejection> {
     if s.delivery == w::Delivery::SharedIosurface && !s.require_hardware {
         return Err(invalid("IOSurface output requires hardware"));
     }
@@ -123,21 +119,6 @@ fn compile(
         },
         snapshot: e::Snapshot::scaled(&scene, s.render_divisor)?,
     };
-    let mut missing = vec![];
-    for (&key, plan) in stage.snapshot.pictures() {
-        match capture.get(&U(key)) {
-            None => missing.push(U(key)),
-            Some((stored, _)) if *stored != plan.extent => {
-                return Err(PlanError::Picture(key, PictureError::Conflict).into());
-            }
-            Some(_) => {}
-        }
-    }
-    if !missing.is_empty() {
-        return Err(Rejection::Refused(w::Reason::Refused(
-            w::Refusal::MissingKeys(missing),
-        )));
-    }
     let dictionary = convert::Dictionary {
         media,
         require_hardware: s.require_hardware,
@@ -149,7 +130,7 @@ fn compile(
 impl Desk {
     pub(super) fn adapt(&self) {
         loop {
-            let (packet, capture) = {
+            let packet = {
                 let mut b = self.lock();
                 loop {
                     if b.ending.is_some() {
@@ -172,10 +153,8 @@ impl Desk {
                 revision: packet.revision,
                 session: U(0),
             };
-            let result =
-                compile(*packet, &self.config.mode, &capture).and_then(|(stage, dictionary)| {
-                    self.submit(command, scope, stage, dictionary, capture)
-                });
+            let result = compile(*packet, &self.config.mode)
+                .and_then(|(stage, dictionary)| self.submit(command, scope, stage, dictionary));
             if let Err(why) = result {
                 let previous_scene_usable = self.lock().usable();
                 let _ = match why {
@@ -211,7 +190,6 @@ impl Desk {
         mut scope: w::Scope,
         stage: e::Stage,
         dictionary: convert::Dictionary,
-        capture: pictures::Capture,
     ) -> Result<(), Rejection> {
         let mut b = self.lock();
         let handle = match self.control.stage(stage) {
@@ -240,7 +218,6 @@ impl Desk {
             scope,
             handle,
             dictionary: Some(dictionary),
-            capture,
             grant: None,
             latest: None,
             published: None,
@@ -260,9 +237,7 @@ fn stage_passes_the_required_adapter_class_to_the_engine() {
     ] {
         let mut packet = super::tests::support::stage(1, 1);
         packet.require_hardware = required;
-        let (stage, _) = compile(packet, &w::Mode::Inspection, &Default::default())
-            .ok()
-            .unwrap();
+        let (stage, _) = compile(packet, &w::Mode::Inspection).ok().unwrap();
         assert_eq!(stage.adapter, expected);
     }
 }
@@ -289,15 +264,14 @@ fn suspension_requires_a_live_attempt_and_a_sent_notification() {
         sender: writer.sender(),
         probe: Arc::new(|_| {}),
         book: Mutex::default(),
+        pictures: Mutex::default(),
         changed: Condvar::new(),
     };
-    let (stage, dictionary) = compile(support::stage(1, 1), &desk.config.mode, &Default::default())
+    let (stage, dictionary) = compile(support::stage(1, 1), &desk.config.mode)
         .ok()
         .unwrap();
     let scope = w::tests::S;
-    desk.submit(U(2), scope, stage, dictionary, Default::default())
-        .ok()
-        .unwrap();
+    desk.submit(U(2), scope, stage, dictionary).ok().unwrap();
     let session = {
         let mut book = desk.lock();
         let mut attempt = book.candidate.take().unwrap();

@@ -1,62 +1,184 @@
-//! Reader-owned raster storage and immutable stage captures.
+//! The producer and reader share pending replies and immutable raster allocations.
 use super::*;
-use std::collections::BTreeSet;
-use weftcut_video::{description::AnchorFrame, validate_picture, PictureError};
+use weftcut_video::{description::AnchorFrame, validate_picture};
 
-type Raster = ((u32, u32), Arc<Vec<u8>>);
-pub(super) type Capture = Arc<BTreeMap<U, Raster>>;
+type Extent = (u32, u32);
+type Pixels = Arc<Vec<u8>>;
+
+struct Raster {
+    extent: Extent,
+    pixels: Pixels,
+    used: U,
+}
+
+struct Pending {
+    key: U,
+    extent: Extent,
+    owner: w::Scope,
+    used: U,
+    waiters: BTreeMap<U, (w::Scope, e::PictureReply)>,
+}
 
 #[derive(Default)]
 pub(super) struct Store {
-    held: Capture,
+    held: BTreeMap<U, Raster>,
     bytes: u64,
+    waiting: BTreeMap<U, Pending>,
+    #[cfg(test)]
+    allocations: Vec<std::sync::Weak<Vec<u8>>>,
 }
 
 impl Store {
-    pub fn supply(
-        &mut self,
-        s: &w::Supply,
-        data: Vec<u8>,
-        limit: u64,
-    ) -> Result<(), w::SupplyError> {
-        use w::SupplyError as E;
-        let extent = (s.width, s.height);
-        validate_picture(extent, data.len()).map_err(|error| match error {
-            PictureError::Empty => E::Empty,
-            PictureError::Extent => E::Extent,
-            PictureError::Bytes => E::Bytes,
-            PictureError::Length => E::Length,
-            _ => unreachable!("only packed size errors"),
-        })?;
-        if let Some((size, _)) = self.held.get(&s.key) {
-            return if *size == extent {
-                Ok(())
-            } else {
-                Err(E::Conflict)
-            };
+    fn get(&mut self, key: U, extent: Extent, used: U) -> Option<Result<Pixels, String>> {
+        let raster = self.held.get_mut(&key)?;
+        if raster.extent != extent {
+            return Some(Err("conflict".into()));
         }
-        let n = data.len() as u64;
-        if n > limit - self.bytes {
-            return Err(E::Full);
-        }
-        self.bytes += n;
-        Arc::make_mut(&mut self.held).insert(s.key, (extent, Arc::new(data)));
-        Ok(())
+        raster.used = raster.used.max(used);
+        Some(Ok(raster.pixels.clone()))
     }
 
-    pub fn retain(&mut self, keys: Vec<U>) {
-        let keep: BTreeSet<_> = keys.into_iter().collect();
-        Arc::make_mut(&mut self.held).retain(|key, (_, data)| {
-            if keep.contains(key) {
-                return true;
+    fn insert(
+        &mut self,
+        key: U,
+        extent: Extent,
+        used: U,
+        data: Vec<u8>,
+        limit: u64,
+    ) -> Result<Pixels, String> {
+        validate_picture(extent, data.len()).map_err(|_| "length")?;
+        if let Some(hit) = self.get(key, extent, used) {
+            return hit;
+        }
+        let pixels = Arc::new(data);
+        #[cfg(test)]
+        self.allocations.push(Arc::downgrade(&pixels));
+        let size = pixels.len() as u64;
+        if size <= limit {
+            self.bytes += size;
+            self.held.insert(
+                key,
+                Raster {
+                    pixels: pixels.clone(),
+                    extent,
+                    used,
+                },
+            );
+            // Admission IDs order requests even when page answers arrive out of order.
+            while self.bytes > limit {
+                let oldest = *self.held.iter().min_by_key(|(_, r)| r.used).unwrap().0;
+                self.bytes -= self.held.remove(&oldest).unwrap().pixels.len() as u64;
             }
-            self.bytes -= data.len() as u64;
-            false
+        }
+        Ok(pixels)
+    }
+}
+
+impl Desk {
+    pub(super) fn request_picture(&self, demand: e::PictureDemand, reply: e::PictureReply) {
+        // submit holds the book lock from stage through candidate installation.
+        // On this producer, ready moves the attempt to active and ended removes
+        // it only after the engine has finished issuing picture demands.
+        let scope = self
+            .lock()
+            .attempts()
+            .find(|a| a.handle.id == demand.session)
+            .unwrap()
+            .scope;
+        let request = U(reply.id().get());
+        let key = U(demand.key);
+        let extent = demand.extent;
+        let mut store = recover(self.pictures.lock());
+        if let Some(answer) = store.get(key, extent, request) {
+            let _ = reply.answer(answer);
+            return;
+        }
+        if let Some(q) = store
+            .waiting
+            .values_mut()
+            .find(|q| q.key == key && q.extent == extent)
+        {
+            q.used = request;
+            #[cfg(test)]
+            (self.probe)(Point::Joined);
+            q.waiters.insert(request, (scope, reply));
+            return;
+        }
+        store.waiting.insert(
+            request,
+            Pending {
+                key,
+                extent,
+                owner: scope,
+                used: request,
+                waiters: BTreeMap::from([(request, (scope, reply))]),
+            },
+        );
+        let _ = self.send(w::PictureRequest {
+            request,
+            scope,
+            key,
+            width: extent.0,
+            height: extent.1,
         });
     }
 
-    pub fn capture(&self) -> Capture {
-        self.held.clone()
+    pub(super) fn withdraw_picture(&self, id: U) {
+        let mut store = recover(self.pictures.lock());
+        // The reader may already have attempted to fill the closed cell.
+        let Some((&request, q)) = store
+            .waiting
+            .iter_mut()
+            .find(|(_, q)| q.waiters.contains_key(&id))
+        else {
+            return;
+        };
+        q.waiters.remove(&id);
+        let scope = q.owner;
+        if let Some(&(remaining, _)) = q.waiters.values().next() {
+            if remaining != scope {
+                q.owner = remaining;
+                let _ = self.send(w::PictureOwner {
+                    request,
+                    scope: remaining,
+                });
+            }
+        } else {
+            store.waiting.remove(&request);
+            let _ = self.send(w::Withdrawn {
+                scope,
+                request,
+                kind: w::Question::Picture,
+            });
+        }
+    }
+
+    pub(super) fn picture_answer(&self, a: w::PictureAnswer, data: Vec<u8>) {
+        let mut store = recover(self.pictures.lock());
+        let request = a.request;
+        let _ = self.send(w::PictureReceived { request });
+        let Some(q) = store.waiting.remove(&request) else {
+            return;
+        };
+        let answer = if let Some(reason) = a.reason {
+            Err(reason)
+        } else if (a.width, a.height) != q.extent {
+            Err("extent".into())
+        } else {
+            store.insert(q.key, q.extent, q.used, data, self.config.store_bytes)
+        };
+        #[cfg(test)]
+        {
+            store.allocations.retain(|p| p.strong_count() != 0);
+            let live = store
+                .allocations
+                .iter()
+                .filter_map(std::sync::Weak::upgrade);
+            (self.probe)(Point::PackedBytes(live.map(|p| p.len() as u64).sum()));
+        }
+        for (_, reply) in q.waiters.into_values() {
+            let _ = reply.answer(answer.clone());
+        }
     }
 }
 
@@ -69,32 +191,29 @@ pub(super) fn frame(f: w::AnchorFrame) -> AnchorFrame {
 }
 
 #[test]
-fn supplied_store_and_stage_share_the_read_allocation_until_both_drop_it() {
+fn cache_orders_by_demand_shares_the_read_allocation_and_releases_evictions() {
     let mut store = Store::default();
-    let spec = w::Supply {
-        key: U(0),
-        width: 1,
-        height: 1,
-    };
-    let missing = store.capture();
+    let data = vec![1; 8];
+    let address = data.as_ptr();
+    let rows = store.insert(U(1), (2, 1), U(3), data, 12).unwrap();
+    assert_eq!(address, rows.as_ptr());
+    let weak = Arc::downgrade(&rows);
+    let same = store.insert(U(1), (2, 1), U(1), vec![2; 8], 12).unwrap();
+    assert!(Arc::ptr_eq(&same, &rows));
+    drop(same);
     assert_eq!(
-        store.supply(&spec, vec![0; 4], 0),
-        Err(w::SupplyError::Full)
+        store.insert(U(1), (1, 2), U(4), vec![0; 8], 12),
+        Err("conflict".into())
     );
-    let bytes = vec![1, 2, 3, 4];
-    let address = bytes.as_ptr();
-    store.supply(&spec, bytes, 4).unwrap();
-    assert!(missing.is_empty());
-    let capture = store.capture();
-    let pixels = &capture[&spec.key].1;
-    assert_eq!(pixels.as_ptr(), address);
-    let weak = Arc::downgrade(pixels);
-    store.supply(&spec, vec![0; 4], 4).unwrap();
-    assert!(Arc::ptr_eq(pixels, &store.held[&spec.key].1));
-    store.retain(vec![]);
-    assert_eq!(store.bytes, 0);
-    assert!(store.capture().is_empty());
-    assert_eq!(pixels.as_slice(), [1, 2, 3, 4]);
-    drop(capture);
+    store.insert(U(2), (2, 1), U(2), vec![0; 8], 12).unwrap();
+    assert!(store.held.contains_key(&U(1)));
+    store.insert(U(3), (1, 1), U(4), vec![0; 4], 12).unwrap();
+    store.insert(U(4), (3, 1), U(5), vec![0; 12], 12).unwrap();
+    let large = store.insert(U(5), (4, 1), U(6), vec![5; 16], 12).unwrap();
+    assert_eq!(large.as_slice(), [5; 16]);
+    assert_eq!(store.bytes, 12);
+    assert_eq!(store.held.keys().copied().collect::<Vec<_>>(), [U(4)]);
+    assert_eq!(rows.as_slice(), [1; 8]);
+    drop(rows);
     assert!(weak.upgrade().is_none());
 }

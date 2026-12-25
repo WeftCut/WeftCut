@@ -4,7 +4,7 @@ import { rootComposition as root, type MediaItem, type Project } from '../../sta
 import { setup as budgets } from '../governor/testing/budgets'
 import type { Body } from '../wire'
 import type { Spec } from '../worker'
-import { capacity, Clock, denial, ended, inspection, invalid, launch, park, picture, plan, ready, refused, retired, rig, sample, spec } from '../worker/testing/scripted'
+import { capacity, Child, Clock, denial, ended, inspection, invalid, launch, park, picture, plan, ready, refused, retired, rig, sample, spec } from '../worker/testing/scripted'
 import { ScriptedWorker } from '../worker/testing/launch'
 import { Preparation } from './prepare'
 import { projectPicture, version } from './project'
@@ -782,7 +782,7 @@ test('a late send receipt cannot announce a superseded stage', async () => {
   const { script, events, flush } = setup({
     launch(config, send) {
       const worker = new ScriptedWorker(config, send)
-      worker.stage = (_, sent) => { receipts.push(sent!); return true }
+      worker.stage = (_, sent) => { receipts.push(() => sent!(BigInt(receipts.length))); return true }
       return worker
     },
   })
@@ -1428,4 +1428,72 @@ test('font invalidation during preparation keeps the serving worker until a succ
   expect(pending.map(s => s.aborted)).toEqual([true, false])
   expect(worker.park).not.toHaveBeenCalled()
   doc.detach()
+})
+
+test.each(['first', 'second', undefined])('a serving picture refusal maps the key to %s and ends the view immediately', async layerId => {
+  const input = (key: bigint) => ({ key, width: 1, height: 1 })
+  const { workers, events, doc, flush } = setup({
+    pictures: async () => ({ empty: null, first: input(0n), second: input(1n) }),
+  })
+  await flush()
+  const worker = workers[0]
+  worker.serve()
+  expect(doc.observe(sample)).toBe(true)
+  const picture = { key: layerId === 'first' ? 0n : layerId === 'second' ? 1n : 2n, reason: 'unavailable' }
+  worker.send({ kind: 'Ended', body: { ...ended, scope: worker.scope(), reason: { refused: { picture } } } })
+  expect(events.at(-1)).toEqual({ kind: 'refused', view: worker.last.view, revision: worker.last.revision,
+    reason: { refused: { picture: layerId ? { ...picture, layerId } : picture } } })
+  expect(doc.observe(sample)).toBe(false)
+})
+
+test('picture holds follow sent commands through rejection, same-revision restage and worker loss', async () => {
+  const release = [vi.fn(), vi.fn(), vi.fn()]
+  let index = 0
+  const { workers, doc, flush } = setup({ pictures: async () => ({}), holdPictures: () => release[index++] })
+  await flush()
+  const worker = workers[0]
+  worker.serve()
+  doc.fontsChanged()
+  await flush()
+  const calls = () => release.map(f => f.mock.calls.length)
+  expect(calls()).toEqual([0, 0, 0])
+  worker.send({ kind: 'Refused', body: { ...refused, command: 2n, scope: { ...worker.scope(), session: 0n } } })
+  expect(calls()).toEqual([0, 1, 0])
+  doc.fontsChanged()
+  await flush()
+  worker.send({ kind: 'Ended', body: { ...ended, command: 1n, scope: worker.scope(worker.stages[0]), reason: 'replaced' } })
+  expect(calls()).toEqual([1, 1, 0])
+  worker.send({ kind: 'Failure', reason: { kind: 'boundary' } })
+  expect(calls()).toEqual([1, 1, 1])
+  worker.send({ kind: 'Exit', exit: { kind: 'lost', code: 3 } })
+  expect(calls()).toEqual([1, 1, 1])
+})
+
+test('a session-zero Invalid releases the command without waiting for Ended', async () => {
+  const release = vi.fn()
+  const { workers, flush } = setup({ pictures: async () => ({}), holdPictures: () => release })
+  await flush()
+  const worker = workers[0]
+  worker.send({ kind: 'Invalid', body: { ...invalid, command: 1n, scope: { ...worker.scope(), session: 0n } } })
+  expect(release).toHaveBeenCalledOnce()
+})
+
+test('a Stage that overflows the control queue cannot acquire a hold after failure', async () => {
+  const child = new Child()
+  const write = child.stdin.write.bind(child.stdin)
+  vi.spyOn(child.stdin, 'write').mockImplementationOnce((data: Buffer) => { write(data); return false })
+  const holdPictures = vi.fn(() => vi.fn())
+  let run!: ReturnType<typeof rig>
+  const { flush, events } = setup({
+    pictures: async () => ({}), holdPictures,
+    launch(_, send) {
+      run = rig({ event: send, queue: { records: 0, bytes: 0n } }, undefined, child)
+      return run.app
+    },
+  })
+  await flush()
+  run.hello()
+  expect(events.at(-1)).toMatchObject({ kind: 'failed', cause: { kind: 'Failure', reason: { kind: 'queue' } } })
+  expect(holdPictures).not.toHaveBeenCalled()
+  child.exit(5)
 })

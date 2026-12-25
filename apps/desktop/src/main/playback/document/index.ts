@@ -2,14 +2,14 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Availability } from '../../../shared/nativeViewer'
 import type { Project } from '../../state/model'
 import type { Body, Scope } from '../wire'
-import type { Event, Worker } from '../worker'
+import { PictureRefusal, type Event, type Worker } from '../worker'
 import type { DocumentAttachment, DocumentEvent, DocumentHost, ProjectSource } from './contract'
 import { Preparation, type Prepared } from './prepare'
 import { projectPicture, type Projection } from './project'
 
 export type * from './contract'
 
-export class PictureRefusal extends Error {}
+export { PictureRefusal }
 
 type Attempt = {
   revision: bigint
@@ -24,6 +24,7 @@ type Attempt = {
 type Process = {
   worker?: Worker
   owner: Attempt
+  pictures: Map<bigint, () => void>
 }
 
 function producerFinished({ scope, reason }: Body<'Refused'>) {
@@ -135,7 +136,7 @@ class View {
     const { project, paths, renderDivisor } = prepared
     if (!this.current(attempt)) return
     if (!this.process) {
-      const process: Process = { owner: attempt }
+      const process: Process = { owner: attempt, pictures: new Map() }
       this.process = process
       const worker = this.host.launch({ mode: this.host.mode, delivery: this.host.delivery }, e => this.receive(process, e))
       if (this.process !== process) {
@@ -151,7 +152,10 @@ class View {
     const { revision } = attempt
     const accepted = process.worker!.stage({
       view, revision, project, paths, pictures: prepared.pictures, renderDivisor, policy: this.host.policy, output: 'rgba8', requireHardware: this.host.requireHardware || this.host.delivery !== 'bytes',
-    }, () => {
+    }, command => {
+      // Queue overflow can fail this process during the send, before this callback.
+      if (this.process !== process) return
+      if (prepared.pictures && this.host.holdPictures) process.pictures.set(command, this.host.holdPictures(prepared.pictures))
       process.owner = attempt
       if (this.current(attempt)) this.host.event({ kind: 'staged', view, revision, degrade: prepared.degrade })
     })
@@ -176,6 +180,16 @@ class View {
   }
 
   private receive(process: Process, e: Event) {
+    // A superseded revision can still serve while its replacement prepares.
+    if (e.kind === 'Ended' || ((e.kind === 'Refused' || e.kind === 'Invalid') && !e.body.scope.session)) {
+      process.pictures.get(e.body.command)?.()
+      process.pictures.delete(e.body.command)
+    }
+    // Exit follows either Failure or a Bye with every command settled.
+    if (e.kind === 'Failure') {
+      for (const release of process.pictures.values()) release()
+      process.pictures.clear()
+    }
     if (e.kind === 'Settled') {
       if (this.unsubscribe) this.host.event(e)
       return
@@ -246,6 +260,14 @@ class View {
           attempt.denied = true
           this.host.event({ kind: 'denied', view, revision, reason: denial, planDenial: e.planDenial })
         } else if (e.kind === 'Refused' || (typeof reason === 'object' && 'refused' in reason)) {
+          if (typeof reason === 'object' && 'refused' in reason && typeof reason.refused === 'object' && 'picture' in reason.refused) {
+            const failure = reason.refused.picture
+            const layerId = Object.entries(prepared.pictures ?? {}).find(([, p]) => p?.key === failure.key)?.[0]
+            if (layerId !== undefined) {
+              return this.host.event({ kind: 'refused', view, revision,
+                reason: { refused: { picture: { ...failure, layerId } } } })
+            }
+          }
           this.host.event({ kind: 'refused', view, revision, reason })
         } else this.fail(attempt, e)
         break

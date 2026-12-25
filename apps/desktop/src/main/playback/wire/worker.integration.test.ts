@@ -30,7 +30,7 @@ function stage(command: bigint): Message<'Stage'> {
     pictures: [], command, view: 8n, revision: 8n + command, project, paths: { bars: clip },
     delivery: 'bytes', renderDivisor: 1, output: 'rgba8', requireHardware: false,
     policy: {
-      leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
+      pictureLead: 0, pictureBehind: 0, leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
       decodeAhead: false, prepareNext: false, gpuTimeoutMs: 10000,
     },
   } }

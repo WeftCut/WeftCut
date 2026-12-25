@@ -52,7 +52,7 @@ export const inspection = {
   policy: {
     // Inspect the requested frame. Let prediction bridge short IPC stalls
     // but expire after a second without a moving editor clock.
-    leadFrames: 0, observationExpiryUs: 1_000_000n,
+    pictureLead: 0, pictureBehind: 0, leadFrames: 0, observationExpiryUs: 1_000_000n,
     // Exercise successor decode. Keep speculative cuts off while Pixi owns
     // the display so a spare never takes its last decoder.
     decodeAhead: true, prepareNext: false, cutLookaheadUs: 0n,
@@ -116,7 +116,7 @@ export const viewer = {
   storeBytes: BigInt(64 * MIB),
   // Includes registration in progress. A failed face answers immediately.
   textDeadlineMs: 10_000,
-  policy: { ...inspection.policy, leadFrames },
+  policy: { ...inspection.policy, leadFrames, pictureLead: 6, pictureBehind: 2 },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
   page: {
     capacity: outputs + 1, summaryMs: inspection.summaryMs,

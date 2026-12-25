@@ -62,8 +62,11 @@ See the [governor's decoder credits by source kind](../governor/README.md#decode
 
 An optional `pictures` provider receives the projected compositions and the
 attempt signal. The prepared stage keeps the bindings across decoder retries.
-A `PictureRefusal` during preparation or `pictureRefused` during a pull parks
-the worker and reports the reason. Invalidate affected descriptions before
+The optional `holdPictures` callback pins the descriptions when Stage is
+sent. Its release follows that command through rejection, Ended or worker
+loss. A preparation PictureRefusal or page loss parks the worker. An engine
+picture refusal reports its key and reason and the first matching layer ID
+when known. Invalidate affected descriptions before
 calling `fontsChanged()`. This prepares the current revision again, keeping
 the last submitted frame visible until the next opening delivers.
 

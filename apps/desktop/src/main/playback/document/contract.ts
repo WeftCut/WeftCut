@@ -11,7 +11,10 @@ export interface ProjectSource {
 }
 
 export type FileFacts = Pick<MediaItem, 'metadata' | 'file_size' | 'file_mtime'>
-type Reason = Body<'Ended'>['reason']
+type EndReason = Body<'Ended'>['reason']
+type Refusal = Extract<EndReason, { refused: unknown }>['refused']
+type PictureFailure = Extract<Refusal, { picture: unknown }>['picture']
+type Reason = EndReason | { refused: { picture: PictureFailure & { layerId: string } } }
 type Identity = Pick<Scope, 'view' | 'revision'>
 type Failure = Extract<Event, { kind: 'Failure' | 'Exit' | 'Unsent' | 'Invalid' | 'Ended' | 'Refused' }>
 
@@ -29,6 +32,7 @@ export type DocumentEvent =
   | Extract<Event, { kind: 'Picture' | 'Inspection' | 'Settled' }>
 
 export interface DocumentHost {
+  holdPictures?(pictures: NonNullable<Spec['pictures']>): () => void
   pictures?(compositions: import('./project').Projection['compositions'], signal: AbortSignal): Promise<Spec['pictures']>
   mode: Launch['mode']
   delivery: Launch['delivery']

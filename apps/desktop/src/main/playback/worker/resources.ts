@@ -25,6 +25,7 @@ export interface Binding {
   body: Body<'Grant'>
   pool: Pool
   count: number
+  serial: bigint
 }
 
 interface Pool {
@@ -66,7 +67,7 @@ export class Resources {
 
   acknowledged() { this.retired.clear() }
 
-  private issue(request: bigint) {
+  issue(request: bigint) {
     check(request > this.request, 'answer', 'request')
     this.request = request
   }
@@ -120,7 +121,7 @@ export class Resources {
       reservationIds: handles.map(() => ++this.reservation) }
   }
 
-  private bind(p: Quote, g: Grant, existing: Map<bigint, Lease>): Binding | Denial {
+  private bind(p: Quote, g: Grant, existing: Map<bigint, Lease>): Omit<Binding, 'serial'> | Denial {
     const { scope, command, request, plan, slots } = p
     const { decoderThreads, maxActiveDecoders, allowSpare, retainedCredits, fixed } = g
     const fits = (n: number) => Number.isInteger(n) && (slots.length ? n > 0 && n <= slots.length : n === 0)
@@ -155,10 +156,11 @@ export class Resources {
         const binding = this.bind(p, decision, existing)
         if ('reason' in binding) denial = binding
         else {
-          if (this.send({ kind: 'Grant', body: binding.body }) === undefined) return
+          const serial = this.send({ kind: 'Grant', body: binding.body })
+          if (serial === undefined) return
           accepted = true
           this.pools.add(binding.pool)
-          return binding
+          return { ...binding, serial }
         }
       } finally {
         if (!accepted) {

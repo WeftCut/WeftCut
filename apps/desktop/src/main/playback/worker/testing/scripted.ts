@@ -17,7 +17,7 @@ export const scope = { view: 7n, revision: 11n, session: 1n }
 export const next = { ...scope, revision: 12n, session: 2n }
 export const spec: Spec = {
   view: scope.view, revision: scope.revision, renderDivisor: 1, output: 'rgba8', project: {}, paths: {}, requireHardware: false,
-  policy: { leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
+  policy: { pictureLead: 0, pictureBehind: 0, leadFrames: 0, observationExpiryUs: 1000000n, cutLookaheadUs: 0n,
     decodeAhead: false, prepareNext: false, gpuTimeoutMs: 10000n },
 }
 export const sample = { epoch: 1n, sequence: 1n, audibleUs: 0n, playing: false, pageObservedUs: null, mainSendUs: null }

@@ -4,10 +4,10 @@ import type { TextParams } from '../../state/model'
 import { PictureRefusal } from '../document'
 import type { Projection } from '../document/project'
 import { maxSupplyBytes } from '../wire/codec'
-import type { Host, SuppliedPicture } from '../worker'
+import type { Host, Spec, SuppliedPicture } from '../worker'
 import { viewer } from './policy'
 
-type Entry = { id: string, picture: TextDescription | null }
+type Entry = { id: string, picture: TextDescription | null, identity?: Identity }
 type Identity = Pick<SuppliedPicture, 'key' | 'width' | 'height'>
 type Request = Exclude<TextCommand, { kind: 'forget' }>
 export const maxPictureSide = 8192
@@ -36,7 +36,10 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
   refused: (reason: string) => void) {
   let serial = 0n
   let nextKey = 0n
-  let keys = new Map<string, Identity>()
+  const keys = new Map<string, Identity>()
+  const groups = new WeakMap<NonNullable<Spec['pictures']>, Entry[]>()
+  const held = new Set<Entry[]>()
+  const known = new Set<Entry>()
   const cache = new Map<string, Entry>()
   const sources = new Map<bigint, string>()
   const pending = new Map<string, (answer: TextAnswer | Error) => void>()
@@ -44,6 +47,33 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
   function forget(ids: string[]) {
     if (!ids.length) return
     try { send({ kind: 'forget', ids }) } catch { /* page gone */ }
+  }
+
+  function collect() {
+    const live = new Set(cache.values())
+    for (const group of held) for (const entry of group) live.add(entry)
+    const unused = []
+    sources.clear()
+    keys.clear()
+    for (const entry of known) {
+      if (!live.has(entry)) {
+        known.delete(entry)
+        unused.push(entry.id)
+      } else if (entry.picture && entry.identity) {
+        keys.set(entry.picture.key, entry.identity)
+        sources.set(entry.identity.key, entry.id)
+      }
+    }
+    forget(unused)
+  }
+
+  function hold(pictures: NonNullable<Spec['pictures']>) {
+    const group = groups.get(pictures)!.slice()
+    held.add(group)
+    return () => {
+      held.delete(group)
+      collect()
+    }
   }
 
   function ask(command: Request, signal: AbortSignal) {
@@ -74,17 +104,10 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
       if (item) item.layers.push(id)
       else wanted.set(signature, { text, layers: [id] })
     }
-    const unused = []
-    for (const [signature, entry] of cache) if (!wanted.has(signature)) {
-      cache.delete(signature)
-      unused.push(entry.id)
-    }
-    forget(unused)
+    for (const signature of cache.keys()) if (!wanted.has(signature)) cache.delete(signature)
+    collect()
 
     const pictures: Record<string, SuppliedPicture | null> = Object.create(null)
-    const active = new Map<string, Identity>()
-    let total = 0n
-    sources.clear()
     for (const [signature, { text, layers }] of wanted) {
       let entry = cache.get(signature)
       if (!entry) {
@@ -96,6 +119,7 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
           if (answer.kind !== 'description') throw new PictureRefusal('TextUnavailable')
           entry = { id, picture: description(answer.picture) }
           cache.set(signature, entry)
+          known.add(entry)
         } catch (error) {
           forget([id])
           throw error
@@ -106,21 +130,18 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
       if (picture) {
         // Intern the complete page key without truncating a digest. A retired
         // number is never reassigned on a still-live worker.
-        const previous = active.get(picture.key) ?? keys.get(picture.key)
+        const previous = keys.get(picture.key)
         const key = previous?.key ?? ++nextKey
         const { width, height, frame } = picture
         if (previous && (previous.width !== width || previous.height !== height)) throw new PictureRefusal('TextConflict')
-        if (!active.has(picture.key)) {
-          total += BigInt(width * height * 4)
-          if (total > viewer.storeBytes) throw new PictureRefusal('TextStore')
-          active.set(picture.key, { key, width, height })
-          sources.set(key, id)
-        }
+        entry.identity = { key, width, height }
+        keys.set(picture.key, entry.identity)
+        sources.set(key, id)
         binding = { key, width, height, frame }
       }
       for (const layer of layers) pictures[layer] = binding
     }
-    keys = active
+    groups.set(pictures, [...cache.values()])
     return pictures
   }
 
@@ -133,13 +154,13 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
         || answer.bytes.byteLength !== width * height * 4) throw new PictureRefusal('TextPixels')
       return answer.bytes
     } catch (error) {
-      if (!signal.aborted && error instanceof PictureRefusal) refused(error.message)
+      if (!signal.aborted) throw error
       return null
     }
   }
 
   return {
-    prepare, pullPicture,
+    prepare, pullPicture, hold,
     receive(value: unknown) {
       if (!value || typeof value !== 'object') return
       const answer = value as TextAnswer
@@ -156,10 +177,9 @@ export function createTextPictures(send: (command: TextCommand) => void, changed
     },
     gone() { if (pending.size) refused('TextPageGone') },
     clear() {
-      forget([...cache.values()].map(e => e.id))
       cache.clear()
-      sources.clear()
-      keys.clear()
+      held.clear()
+      collect()
     },
   }
 }
