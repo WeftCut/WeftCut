@@ -113,8 +113,9 @@ rounding. Fractional placement uses the same linear sampler as stills.
 
 Set `snap_at_rest` to false for authored placement. When true, a whole
 turn (including zero) with stationary position rounds the transformed
-quad origin to the nearest composition pixel, half toward positive
-infinity. The draw uses that corner as its pivot. Position includes edge
+quad origin to the nearest composition pixel. Ties go right on X and up
+on Y because Pixi rounds in Y-flipped clip space.
+The draw uses that corner as its pivot. Position includes edge
 travel and must be equal at the sample and one local microsecond to
 either side, limited to the layer span. This gives identical placement on
 seek and playback. The editor compares with its last composite instead,

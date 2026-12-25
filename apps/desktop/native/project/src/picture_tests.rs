@@ -167,7 +167,7 @@ fn text_tracks_follow_the_same_local_clock_in_root_and_group() {
     assert_eq!(d.anchor, [-0.25, 0.25]);
     pictures.snap_at_rest = true;
     let d = snapshot(&document(json!([path])), &pictures).passes(300_000)[0].draws[0].params;
-    assert_eq!(d.position, [38., 9.]);
+    assert_eq!(d.position, [38., 8.]);
     assert_eq!(d.anchor, [0.; 2]);
 }
 

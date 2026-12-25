@@ -182,8 +182,13 @@ impl Transform {
             // pivot in the shader would put samples off their texel centres.
             draw.anchor = [0.; 2];
             draw.rotation = [1., 0.];
-            draw.position =
-                std::array::from_fn(|i| (position[i] - anchor[i] * extent[i] + 0.5).floor() as f32);
+            // Pixi rounds in Y-flipped clip space, so ties go right and up.
+            // Match that rule without reproducing its single-precision noise.
+            let origin = |i: usize| position[i] - anchor[i] * extent[i];
+            draw.position = [
+                (origin(0) + 0.5).floor() as f32,
+                (origin(1) - 0.5).ceil() as f32,
+            ];
         }
         draw
     }

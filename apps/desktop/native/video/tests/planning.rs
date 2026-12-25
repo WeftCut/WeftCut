@@ -938,7 +938,13 @@ fn picture_snap_follows_position_including_slides_but_ignores_opacity() {
             },
         };
         let s = Snapshot::new(&scene).unwrap();
-        s.passes(t)[0].draws[0].params
+        let seek = s.passes(t)[0].draws[0].params;
+        let playback = Snapshot::new(&scene).unwrap();
+        for i in 0..playback.grid().nearest(t).index {
+            playback.passes(playback.grid().frame(i).unwrap().position_us);
+        }
+        assert_eq!(playback.passes(t)[0].draws[0].params, seek);
+        seek
     };
     for t in [100_000, 200_000, 300_000] {
         assert_eq!(sample(true, 0., 0., t), sample(false, 0., 0., t));
@@ -955,7 +961,43 @@ fn picture_snap_follows_position_including_slides_but_ignores_opacity() {
 }
 
 #[test]
-fn picture_snap_ignores_motion_outside_the_layer_and_rounds_negative_ties_up() {
+fn picture_snap_rounds_origin_ties_right_and_up_without_resizing() {
+    let mut scene = video();
+    let l = layer(&mut scene, "timeline");
+    let mut transform = clip(l).1.clone();
+    transform.anchor = [Animated::Constant(0.5), Animated::Constant(0.5)];
+    for (centre, expected) in [
+        (4.75, [3., 2.]),
+        (5., [4., 2.]),
+        (5.25, [4., 3.]),
+        (0.75, [-1., -2.]),
+        (1., [0., -2.]),
+        (1.25, [0., -1.]),
+    ] {
+        transform.position = Position::Axes {
+            x: Animated::Constant(centre),
+            y: Animated::Constant(centre),
+        };
+        layer(&mut scene, "timeline").input = LayerInput::Picture {
+            picture: PictureSource {
+                key: 1,
+                extent: (3, 5),
+                frame: None,
+            },
+            transform: transform.clone(),
+            snap_at_rest: true,
+            motion: Default::default(),
+        };
+        let snapshot = Snapshot::new(&scene).unwrap();
+        let draw = snapshot.passes(0)[0].draws[0].params;
+        assert_eq!(draw.position, expected, "centre {centre}");
+        assert_eq!(draw.anchor, [0.; 2]);
+        assert_eq!(draw.extent, [3., 5.]);
+    }
+}
+
+#[test]
+fn picture_snap_ignores_motion_outside_the_layer_and_rounds_negative_x_ties_right() {
     let mut scene = nested();
     parent(&mut scene).rate = exact(1, 2);
     let l = layer(&mut scene, "child");
