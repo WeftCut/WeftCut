@@ -37,12 +37,12 @@ const prepare = (summary: ProjectSummary, over: Partial<PreparationInput> = {}) 
 });
 const statuses = (summary: ProjectSummary, demand: ReturnType<typeof prepare>, over: {
   statuses?: Map<string, LayerBakeStatus>; saved?: Map<string, Set<number>>; automatic?: boolean;
-  explicit?: Set<string>; preparationError?: string | null; warm?: (key: string) => number;
+  playback?: PreparationInput["playback"]; explicit?: Set<string>; preparationError?: string | null; warm?: (key: string) => number;
 } = {}) => motifLayerStatuses({
   summary, openCompositionId: ROOT_ID, fpsNum: 30, fpsDen: 1, motif: getMotif,
   statuses: over.statuses ?? new Map(), layerRanges: demand.layerRanges,
   preparationError: over.preparationError ?? null, automatic: over.automatic ?? true,
-  explicit: over.explicit ?? new Set(),
+  playback: over.playback, explicit: over.explicit ?? new Set(),
   saved: key => over.saved?.get(key),
   complete: (key, total) => (over.saved?.get(key)?.size ?? 0) >= total,
   warm: over.warm ?? (() => 0),
@@ -371,5 +371,52 @@ describe('planMotifPresence', () => {
       groups: [compositionFixture({ id: 'inner', tracks: [track([as(motif('inner-third', 0, 4_000_000), 'lower-third')])] })],
     });
     expect(ids(presence(summary, 100_000))).toEqual({ visible: ['lower-third'], next: null });
+  });
+});
+
+describe('playback preparation', () => {
+  const summary = summaryFixture({ root: { tracks: [track([
+    motif('first', 0, 1_000_000), motif('second', 1_000_000, 2_000_000),
+    motif('other', 2_000_000, 3_000_000, { seconds: 3 }),
+  ])] } });
+  const ranges = [{ start: 4, end: 7 }, { start: 11, end: 13 }];
+  const playback = () => ({ kind: 'bake' as const, id: 'r', cacheKey: prepare(summary).plan.contents[0]!.cacheKey, ranges });
+
+  it('one key spanning two layers contributes only the named runs, with the same capture as a user bake', () => {
+    const request = playback();
+    const manual = prepare(summary, { automatic: false, explicit: new Set(['first']) });
+    const { explicit: _explicit, ranges: _ranges, ...content } = manual.plan.contents[0]!;
+    const { plan } = prepare(summary, { automatic: false, playback: request });
+    expect(plan).toStrictEqual({ ...prepare(summary, { automatic: false }).plan,
+      playback: { id: request.id, content } });
+    expect(prepare(summary, { playback: { ...request, cacheKey: 'stale' } }).plan).toStrictEqual(prepare(summary).plan);
+  });
+
+  it('leaves the automatic plan and explicit promotions intact', () => {
+    const user = { explicit: new Set(['other']), promote: [['other']] };
+    const { playback: engine, ...rest } = prepare(summary, { ...user, playback: playback() }).plan;
+    expect(engine?.id).toEqual(playback().id);
+    expect(rest).toStrictEqual(prepare(summary, user).plan);
+  });
+
+  it('shows the same status as an explicit bake of the same ranges and preserves user progress', () => {
+    const request = playback();
+    const key = request.cacheKey;
+    const live = new Map([[key, { phase: 'baking' as const, done: 1, total: 5 }]]);
+    const saved = new Map([[key, new Set([2, 4])]]);
+    const automatic = false;
+    const demand = prepare(summary, { automatic, playback: request });
+    const explicit = prepare(summary, { automatic, explicit: new Set(['first']) });
+    explicit.layerRanges.set('first', ranges);
+    const input = { automatic, saved, statuses: live };
+    expect(statuses(summary, demand, { ...input, playback: request }).first)
+      .toEqual(statuses(summary, explicit, { ...input, explicit: new Set(['first']) }).first);
+    const error = statuses(summary, demand, { automatic, playback: request, preparationError: 'closed' });
+    expect(error.first).toMatchObject({ phase: 'error', error: 'closed' });
+    expect(error.other).toBeUndefined();
+    expect(statuses(summary, explicit, { ...input, playback: request, explicit: new Set(['second']) }).second)
+      .toMatchObject({ done: 2, total: 30 });
+    expect(statuses(summary, demand, { ...input, automatic: true, playback: request }).first)
+      .toMatchObject({ done: 2, total: 30 });
   });
 });

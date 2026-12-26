@@ -304,6 +304,9 @@ test('only a viewer relays text, independently of clock controls, including a re
   message({}, { kind: 'forget', ids: ['6'] })
   bridge.text!(receive)
   expect(receive).toHaveBeenCalledExactlyOnceWith(describe)
+  const bake = { kind: 'bake', id: '6', cacheKey: 'dial', ranges: [{ start: 1, end: 4 }] }
+  message({}, bake)
+  expect(receive).toHaveBeenLastCalledWith(bake)
   const raster = { kind: 'raster', id: '8', description: '7' }
   message({}, raster)
   expect(receive).toHaveBeenLastCalledWith(raster)

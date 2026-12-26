@@ -5,12 +5,12 @@ import { PictureRefusal } from '../document'
 import type { Projection } from '../document/project'
 import { maxSupplyBytes } from '../wire/codec'
 import type { Host, Spec, SuppliedPicture } from '../worker'
-import { createSequences, type MotifStore } from './motif'
+import { createSequences, type BakeFailure, type MotifStore } from './motif'
 import { viewer } from './policy'
 
 type Entry = { id: string, picture: TextDescription | null, identity?: Identity }
 type Identity = Pick<SuppliedPicture, 'key' | 'width' | 'height'>
-type Request = Exclude<PictureCommand, { kind: 'forget' }>
+type Request = Exclude<PictureCommand, { kind: 'forget' | 'bake' }>
 export const maxPictureSide = 8192
 
 function rasterInput(p: Omit<TextParams, 'graphic_role'>): RasterText {
@@ -34,10 +34,13 @@ function description(value: unknown): TextDescription | null {
 }
 
 export function createPictures(send: (command: PictureCommand) => void, changed: () => void,
-  refused: (reason: string) => void, store?: MotifStore) {
+  refused: (reason: string) => void, failed: BakeFailure, store?: MotifStore) {
   let serial = 0n
   let nextKey = 0n
-  const motifs = createSequences(() => ++nextKey, changed, store)
+  const motifs = createSequences(() => ++nextKey, () => {
+    forgetMotifs()
+    changed()
+  }, send, failed, store)
   let motifRequest: { id: string, layer: string } | undefined
   const keys = new Map<string, Identity>()
   const groups = new WeakMap<NonNullable<Spec['pictures']>, Entry[]>()
@@ -180,6 +183,9 @@ export function createPictures(send: (command: PictureCommand) => void, changed:
 
   return {
     prepare, sequences, pullPicture, hold,
+    cancelBake() {
+      if (motifs.waiting) forgetMotifs()
+    },
     receive(value: unknown) {
       if (!value || typeof value !== 'object') return
       const answer = value as PictureAnswer

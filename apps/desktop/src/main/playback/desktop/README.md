@@ -77,8 +77,19 @@ active frame store. Directory identities use the title counter and live
 until detach. The worker checks the plan's drawn indices before submission
 and reads files directly. A Stage or read refusal keeps Pixi presenting.
 Main reports any stale inventory entries to the injected workspace store.
-The first bake publication covering every range named by the refusal wakes
-the same revision. Playback makes no bake requests.
+The viewer sends the batch ID, cache key and missing runs back to the editor
+as `bake`. A shared key can have a combined layer label. The editor matches
+the key, shows progress for those runs and adds the capture inputs under
+`playback` in its [plan](../../../shared/motifs/baking.ts). The ID refers to
+the runs held by the [workspace](../../motif/bakeWorkspace.ts) subscription.
+
+The workspace promotes an engine-only key. For a key already in the plan,
+it puts the runs first in clip order and keeps user demand and retries.
+The first publication covering every named range wakes the same revision.
+A disk pause or terminal error logs the runs and cause once. Only the
+coordinator schedules retries. Preparation, parking and detach withdraw
+the subscription and send `forget`. The workspace can restore the user
+plan even if the editor exited before receiving that message.
 
 E2E viewer and copy launches can override the two picture distances with
 `WEFTCUT_E2E_VIDEO_PICTURE_LEAD` and `WEFTCUT_E2E_VIDEO_PICTURE_BEHIND`.

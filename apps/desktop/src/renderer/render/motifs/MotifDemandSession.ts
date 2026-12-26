@@ -16,6 +16,7 @@ import { getMotif, motifCatalogRevision, subscribeMotifCatalog } from "./catalog
 import { motifFontPlanningInputs, motifPlanningInputs } from './planningInputs';
 import { getFontIndex, subscribeFontIndex } from '../fonts/fontIndexStore';
 import { motifLayerStatuses, planMotifDemand, planMotifPresence, planMotifPreparation } from './motifDemand';
+import { playbackBake, subscribePlaybackBake } from '../native/bake';
 import { declareMotifPresence } from './frameTransport';
 import type { MotifPresence } from '../../../shared/motifs/frameTransport';
 import { MotifPrewarmer } from "./MotifPrewarmer";
@@ -87,6 +88,7 @@ export class MotifDemandSession {
   private bakeStatusByCacheKey = new Map<string, LayerBakeStatus>();
   private lastBakeStatusSig = '';
   private liveCacheKeys: string[] = [];
+  private playbackUnsub?: () => void;
   private intentsUnsub: (() => void) | null = null;
   private settingsUnsub: (() => void) | null = null;
   private lastPrewarmFrame = -1;
@@ -130,9 +132,12 @@ export class MotifDemandSession {
     if (this.client) this.settingsUnsub = useAppSettingsStore.subscribe((next, previous) => {
       if (next.settings.prebake_motifs !== previous.settings.prebake_motifs) this.handleProjectChanged();
     });
-    if (this.client) this.intentsUnsub = subscribePrebakeIntents(() => {
-      if (this.resolvePrebakes()) this.submitBakePlan();
-    });
+    if (this.client) {
+      this.playbackUnsub = subscribePlaybackBake(() => this.submitBakePlan());
+      this.intentsUnsub = subscribePrebakeIntents(() => {
+        if (this.resolvePrebakes()) this.submitBakePlan();
+      });
+    }
   }
 
   /// Brings the Pre-bake now intents up to this session's project, expanding
@@ -222,6 +227,7 @@ export class MotifDemandSession {
     if (this.presenceSent !== null) this.declarePresence({ visible: [], next: null, playing: false });
     this.prewarmer?.dispose();
     this.client?.dispose();
+    this.playbackUnsub?.();
     this.intentsUnsub?.();
     this.settingsUnsub?.();
     this.catalogUnsub?.();
@@ -297,6 +303,7 @@ export class MotifDemandSession {
       fpsNum: this.deps.fpsNum(), fpsDen: this.deps.fpsDen(), generation: session.generation,
       automatic: useAppSettingsStore.getState().settings.prebake_motifs,
       explicit: explicitPrebakeLayers(),
+      playback: playbackBake(),
       // Taken by this plan even if a project update supersedes its acknowledgement.
       promote: takePrebakePromotions(),
       motif: getMotif,
@@ -348,6 +355,7 @@ export class MotifDemandSession {
       preparationError: this.preparationError,
       automatic: useAppSettingsStore.getState().settings.prebake_motifs,
       explicit: explicitPrebakeLayers(),
+      playback: playbackBake(),
       saved: key => sharedBakedKeyIndex.framesFor(key),
       complete: (key, total) => sharedBakedKeyIndex.isComplete(key, total),
       warm: key => motifFrameCoverage.count(key, this.div),

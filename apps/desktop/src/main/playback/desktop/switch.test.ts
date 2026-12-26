@@ -69,6 +69,7 @@ test('packaging and the switch gate the module, subscriptions and launches befor
   await boot(false, 'true')
   await boot(true, 'viewer')
   await boot(true, 'copy')
+  expect(editor.send).not.toHaveBeenCalled()
   expect(spies.loaded).not.toHaveBeenCalled()
   expect(vi.getTimerCount()).toBe(0)
   expect(editor.eventNames()).toEqual([])

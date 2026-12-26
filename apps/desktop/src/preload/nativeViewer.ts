@@ -143,7 +143,7 @@ export function installViewer(
   bridge.exposeInMainWorld('__weftcutClock', api)
   ipc.on(viewerIpc.message, (_, message: ViewerMessage) => {
     if (message.kind === 'picture') void receiver?.bytes(message.picture, message.bytes)
-    else if (message.kind === 'describe' || message.kind === 'raster' || message.kind === 'motifs' || message.kind === 'forget') {
+    else if (message.kind === 'describe' || message.kind === 'raster' || message.kind === 'motifs' || message.kind === 'bake' || message.kind === 'forget') {
       // Until the first description is answered, main has no raster to pull.
       if (text) text(message)
       else if (message.kind !== 'forget') waiting = message

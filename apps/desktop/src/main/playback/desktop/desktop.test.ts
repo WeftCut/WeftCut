@@ -1,6 +1,8 @@
 import { getEventListeners } from 'node:events'
 import { dirname } from 'node:path'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { MotifError } from '../../../shared/motifs/errors'
+import { MOTIF_DEADLINES } from '../../../shared/motifs/tuning'
 import { hashCacheKey } from '../../../shared/motifs/cacheKey'
 import { motifFrameStem } from '../../motif/frameAddress'
 import { motifLayerParams } from '../../state/mutations/motif'
@@ -2218,7 +2220,7 @@ function preparedTitle() {
       id = command.id
       text.receive({ kind: 'description', id, picture: tile })
     } else if (command.kind === 'forget') forgotten.push(...command.ids)
-  }, vi.fn(), vi.fn())
+  }, vi.fn(), vi.fn(), vi.fn())
   const signal = new AbortController().signal
   const preparation = text.prepare(projectPicture(p, 1).compositions, signal)
   return { preparation, text, forgotten, id: id!, replace: () => text.prepare({}, signal) }
@@ -2251,10 +2253,12 @@ const dialKey = '../dial'
 const plateKey = 'plate'
 function withMotifs() {
   const bake = bakeStore(dialKey, plateKey)
+  const commands: PictureCommand[] = []
   const requests: Extract<PictureCommand, { kind: 'motifs' }>[] = []
   let describe = ({ view, grid }: MotifInput): MotifDecision =>
     ({ ...dial, cacheKey: String(view.props.content), grid })
   const f = fixture({ motifStore: bake.motifStore, viewer: { gpu: null, luid: null, texture: vi.fn(), send(message) {
+    if (message.kind === 'bake' || message.kind === 'forget') commands.push(message)
     if (message.kind === 'motifs') {
       requests.push(message)
       f.app.textAnswer!({ kind: 'sequences', id: message.id, decisions: message.layers.map(describe) })
@@ -2274,7 +2278,7 @@ function withMotifs() {
   const group = Object.values(p.compositions).find(c => c !== root)!
   group.fps = { num: 25, den: 1 }
   group.tracks[0].layers = [make('inside'), make('other', plateKey)]
-  return { ...f, bake, root, media, requests, setDescribe(value: typeof describe) { describe = value } }
+  return { ...f, bake, root, media, requests, commands, setDescribe(value: typeof describe) { describe = value } }
 }
 
 test('Motif Stage and read refusals wait for exactly the named frames on the same revision', async () => {
@@ -2412,5 +2416,101 @@ test('a catalog change retries only the matching Motif refusal and a replaced pr
   for (let i = 0; i < dial.frames; i++) await write(dialKey, i)
   await flush()
   expect(workers[1].stages).toHaveLength(1)
+  app.quit()
+})
+
+async function refusedMotif() {
+  const f = withMotifs()
+  await f.bake.discover()
+  f.app.editorLoaded()
+  await flush()
+  const worker = f.workers[0]
+  const ranges = [{ start: 0, end: 1 }, { start: 2, end: 3 }]
+  const absent = { key: worker.last.sequences!.one!.key, layer: 'one, inside', ranges }
+  const reason = { refused: { absent } }
+  expect(f.commands).toEqual([])
+  worker.send({ kind: 'Refused', body: { ...refused, scope: { ...worker.scope(), session: 0n }, reason } })
+  const id = f.requests[0].id
+  expect(f.commands).toEqual([{ kind: 'bake', id, cacheKey: dialKey, ranges }])
+  const content = { cacheKey: dialKey, hash: hashCacheKey(dialKey), contentFrames: dial.frames,
+    capture: { motifId: 'dial', contentHash: 'h', propsJson: '{}', width: dial.width, height: dial.height,
+      fpsNum: 30, fpsDen: 1, durationS: 1 } }
+  const live = [dialKey, plateKey].map(cacheKey => ({ cacheKey, hash: hashCacheKey(cacheKey) }))
+  const demand = { generation: 1, contents: [], live, collect: false, playback: { id, content } }
+  return { ...f, worker, demand, id, ranges }
+}
+
+test('a shared Motif refusal promotes exactly its holes and coverage restages the same revision unaided', async () => {
+  const { app, worker, bake, demand, commands, id, ranges } = await refusedMotif()
+  const jobs = vi.spyOn(bake.workspace.jobs, 'reconcile')
+  await bake.workspace.reconcile(demand)
+  expect(jobs.mock.calls[0][0]).toMatchObject({ contents: [{ ...demand.playback.content, ranges }], promoteKeys: [dialKey] })
+  expect(jobs.mock.calls[0][0].retryKeys).toBeUndefined()
+  const revision = worker.last.revision
+  await vi.runAllTimersAsync()
+  expect(bake.capture.persist.mock.calls.map(([address]) => address))
+    .toEqual([0, 2].map(frame => ({ frame, hash: hashCacheKey(dialKey) })))
+  expect(worker.stages.map(s => s.revision)).toEqual([revision, revision])
+  expect(commands).toContainEqual({ kind: 'forget', ids: [id] })
+  worker.serve()
+  app.quit()
+})
+
+test.each(['revision', 'closed view', 'park', 'closed project'])('%s withdraws playback from the next plan even if the page vanishes', async end => {
+  const { app, project, worker, bake, demand, commands, id } = await refusedMotif()
+  await bake.workspace.reconcile(demand)
+  expect(bake.workspace.snapshot().statuses[dialKey]).toMatchObject({ total: 2 })
+  if (end === 'revision') project.edit(p => { rootComposition(p).duration_us++ })
+  if (end === 'closed view') app.editorGone()
+  if (end === 'closed project') app.workspaceChanging()
+  if (end === 'park') app.availability('hidden')
+  await flush()
+  expect(commands).toContainEqual({ kind: 'forget', ids: [id] })
+  expect(bake.workspace.snapshot().statuses).toEqual({})
+  expect(bake.capture.persist).not.toHaveBeenCalled()
+  const stages = worker.stages.length
+  await bake.workspace.reconcile(demand)
+  await flush()
+  expect(bake.workspace.snapshot().statuses).toEqual({})
+  expect(bake.capture.persist).not.toHaveBeenCalled()
+  expect(worker.stages).toHaveLength(stages)
+  app.quit()
+})
+
+test.each(['content', 'disk', 'transient'] as const)('a %s bake failure is logged once with the absent runs and leaves Pixi presenting', async code => {
+  const { app, worker, bake, demand, log, control, commands, events } = await refusedMotif()
+  const failures = () => log.failure.mock.calls.map(([line]) => line).filter(line => line.includes('bakeFailed'))
+  bake.capture.persist.mockRejectedValue(new MotifError(code, 'cannot save dial'))
+  await bake.workspace.reconcile(demand)
+  await flush()
+  if (code === 'transient') {
+    expect(failures()).toEqual([])
+    await vi.runAllTimersAsync()
+    expect(bake.capture.persist).toHaveBeenCalledTimes(MOTIF_DEADLINES.bakeFailures)
+  }
+  await bake.workspace.reconcile(demand)
+  expect(failures()).toEqual([expect.stringContaining('absent layer one, inside frames [0, 1), [2, 3)')])
+  expect(failures()[0]).toContain('cannot save dial')
+  expect(events.at(-1)?.kind).toBe('refused')
+  expect(control).toHaveBeenLastCalledWith({ kind: 'clear', reason: 'refused' })
+  expect(worker.stages).toHaveLength(1)
+  expect(commands.map(c => c.kind)).toEqual(['bake'])
+  app.quit()
+})
+
+test('a reset withdraws an in-flight bake before the replacement can describe its Motifs', async () => {
+  const { app, bake, demand, commands, id } = await refusedMotif()
+  let release!: () => void
+  const inFlight = new Promise<void>(resolve => { release = resolve })
+  bake.capture.persist.mockReturnValue(inFlight)
+  await bake.workspace.reconcile(demand)
+  await flush()
+  const { isCurrent } = bake.capture.persist.mock.calls[0][2]
+  expect(isCurrent()).toBe(true)
+  app.filesChanged()
+  expect(isCurrent()).toBe(false)
+  expect(commands).toContainEqual({ kind: 'forget', ids: [id] })
+  release()
+  await flush()
   app.quit()
 })

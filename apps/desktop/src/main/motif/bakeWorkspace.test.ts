@@ -249,3 +249,91 @@ describe('Motif workspace ownership', () => {
     expect(h.retain).toHaveBeenLastCalledWith([rasterDir(listed.hash)]);
   });
 });
+
+describe('viewer demand', () => {
+  const key = 'tide';
+  const request = { id: 'scene', cacheKey: key, ranges: [{ start: 3, end: 4 }, { start: 5, end: 6 }] };
+  const tide = { ...content(key), contentFrames: 8 };
+  const sky = { ...content('sky'), contentFrames: tide.contentFrames };
+  const playback = { id: request.id, content: tide };
+  const live = [tide, sky];
+
+  it('orders missing runs before earlier automatic clips, even for the same key, without extending the bake', async () => {
+    vi.useFakeTimers();
+    const { workspace, persist } = await fixture();
+    persist.mockImplementation(async () => {});
+    const full = { ...tide, ranges: [{ start: 0, end: 8 }] };
+    const base = { ...plan([sky, full]), sequence: [sky, full] };
+    const stop = workspace.playbackStore()!.subscribe(request, vi.fn());
+    await workspace.reconcile({ ...base, playback });
+    const addresses = () => persist.mock.calls.map(([address]) => address);
+    await vi.runAllTimersAsync();
+    const frames = Array.from({ length: full.contentFrames }, (_, frame) => ({ hash: tide.hash, frame }));
+    expect(addresses().slice(0, 2)).toEqual([frames[3], frames[5]]);
+    expect(addresses()[2]).toEqual({ hash: sky.hash, frame: 0 });
+    expect(addresses().slice(3).sort((a, b) => a.frame - b.frame)).toEqual(frames.filter(f => f.frame !== 3 && f.frame !== 5));
+    stop();
+    await vi.runAllTimersAsync();
+    expect(workspace.snapshot().statuses[key]).toMatchObject({ phase: 'ready', total: full.contentFrames });
+  });
+
+  it('keeps an explicit promotion behind the viewer and never replays the retry on withdrawal', async () => {
+    vi.useFakeTimers();
+    const { workspace } = await fixture();
+    const reconcile = vi.spyOn(workspace.jobs, 'reconcile');
+    const stop = workspace.playbackStore()!.subscribe(request, vi.fn());
+    const base = { ...plan([{ ...sky, explicit: true }]), live, sequence: [sky] };
+    await workspace.reconcile({ ...base, playback, promoteKeys: ['sky'], retryKeys: ['sky'] });
+    expect(reconcile.mock.lastCall![0]).toMatchObject({ promoteKeys: [key, 'sky'], retryKeys: ['sky'] });
+    stop();
+    expect(reconcile.mock.lastCall![0]).toEqual(base);
+    expect(Object.keys(workspace.snapshot().statuses)).toEqual(['sky']);
+  });
+
+  it('keeps engine-only frames separate from other user ranges of the same content', async () => {
+    vi.useFakeTimers();
+    const { workspace } = await fixture();
+    const stop = workspace.playbackStore()!.subscribe(request, vi.fn());
+    await workspace.reconcile({ ...plan([tide]), playback });
+    expect(workspace.snapshot().statuses[key].total).toBe(3);
+    stop();
+    expect(workspace.snapshot().statuses[key].total).toBe(1);
+  });
+
+  it('rejects persistent, unretained or invalid viewer captures at the plan boundary', () => {
+    for (const bad of [{ ...tide, explicit: true }, content('stray'), content(key, 0)]) {
+      expect(() => validateBakePlan({ ...plan([]), live, playback: { ...playback, content: bad } }))
+        .toThrow('Invalid Motif bake plan');
+    }
+  });
+
+  it('drops late plans for an old batch or a different key and keeps the latest user plan on withdrawal', async () => {
+    vi.useFakeTimers();
+    const { workspace } = await fixture();
+    const stop = workspace.playbackStore()!.subscribe(request, vi.fn());
+    await workspace.reconcile({ ...plan([]), live, playback });
+    for (const stale of [{ ...playback, id: 'previous' }, { ...playback, content: sky }]) {
+      await workspace.reconcile({ ...plan([]), live, playback: stale });
+      expect(workspace.snapshot().statuses).toEqual({});
+    }
+    await workspace.reconcile(plan([sky]));
+    stop();
+    expect(Object.keys(workspace.snapshot().statuses)).toEqual(['sky']);
+  });
+
+  it('a closing view cannot restore its plan or consume publications from a reopened workspace', async () => {
+    vi.useFakeTimers();
+    const { workspace, setSession, root } = await fixture();
+    const listener = vi.fn();
+    const stop = workspace.playbackStore()!.subscribe(request, listener);
+    await workspace.reconcile({ ...plan([]), live, playback });
+    listener.mockClear();
+    setSession(null);
+    workspace.sync();
+    setSession({ root, generation: 1 });
+    await workspace.reconcile(plan([sky]));
+    stop();
+    expect(Object.keys(workspace.snapshot().statuses)).toEqual(['sky']);
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

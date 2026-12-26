@@ -4,6 +4,8 @@ import type { AnimTrack, LayerSummary, TrackSummary } from '../../ipc';
 import { compositionFixture, groupLayerFixture, ROOT_ID, summaryFixture } from '../../testing/summaryFixture';
 import type { LookaheadTarget } from './motifDemand';
 import { MotifDemandSession } from './MotifDemandSession';
+import { setPlaybackBake } from '../native/bake';
+import { hashCacheKey } from '../../../shared/motifs/cacheKey';
 import { requestPrebake } from './prebakeIntents';
 import { sharedBakedKeyIndex } from './motifFrameSource';
 import { useMotifBakeStatusStore } from '../../timeline/motifBakeStatusStore';
@@ -356,4 +358,32 @@ describe('MotifDemandSession', () => {
       expect(useMotifBakeStatusStore.getState().byLayer.visible).toMatchObject({ phase: 'ready', done: 30, total: 30 });
     } finally { service.dispose(); vi.restoreAllMocks(); }
   });
+});
+
+it('replans on viewer demand alone, shows its exact progress and restores the original serialized plan', () => {
+  vi.stubGlobal('document', {});
+  state.automatic = false;
+  const summary = summaryFixture({ root: { tracks: [track([motif('dial', 0, 2_000_000)])] } });
+  const service = new MotifDemandSession({ projectSummary: () => summary, openCompositionId: () => ROOT_ID,
+    fpsNum: () => 30, fpsDen: () => 1, currentTimeUs: () => 0, playing: () => false });
+  try {
+    service.handleProjectChanged();
+    const { generation, live: [{ cacheKey }] } = bake.mock.lastCall![0];
+    const original = JSON.stringify({ generation, contents: [], live: [{ cacheKey, hash: hashCacheKey(cacheKey) }],
+      collect: true, sequence: [] });
+    expect(JSON.stringify(bake.mock.lastCall![0])).toBe(original);
+    const ranges = [{ start: 3, end: 6 }, { start: 9, end: 10 }];
+    const request = { kind: 'bake' as const, id: 'watch', cacheKey, ranges };
+    state.statuses = { [cacheKey]: { phase: 'baking', done: 1, total: 4 } };
+    state.coverage = { [cacheKey]: [0, 4, 7] };
+    setPlaybackBake(request);
+    expect(bake.mock.lastCall![0]).toMatchObject({ contents: [], playback: { id: 'watch', content: { cacheKey } } });
+    expect(useMotifBakeStatusStore.getState().byLayer.dial).toEqual(state.statuses[cacheKey]);
+    setPlaybackBake();
+    expect(JSON.stringify(bake.mock.lastCall![0])).toBe(original);
+    service.dispose();
+    bake.mockClear();
+    setPlaybackBake(request);
+    expect(bake).not.toHaveBeenCalled();
+  } finally { service.dispose(); setPlaybackBake(); }
 });

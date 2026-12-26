@@ -2,6 +2,7 @@ import type { PictureIdentity, Summary } from '../../../shared/nativeViewer'
 import type { DocumentEvent } from '../document'
 import type { Body, Scope } from '../wire'
 import type { Attempt, Event } from '../worker'
+import type { BakeFailure } from './motif'
 import { inspection } from './policy'
 
 export interface Log {
@@ -44,6 +45,10 @@ function sourceReport(clips: Body<'Planned'>['clips']) {
     }
   }
   return [...sources.values()]
+}
+
+function absent({ layer, ranges }: Parameters<BakeFailure>[0]) {
+  return `absent layer ${layer} frames ${ranges.map(({ start, end }) => `[${start}, ${end})`).join(', ')}`
 }
 
 export function playbackLog(sink: Log) {
@@ -101,9 +106,7 @@ export function playbackLog(sink: Log) {
       const report = event.kind === 'serving' ? { ...event, ...ready.get(event.scope) } : event
       if (event.kind === 'refused' && typeof event.reason === 'object' && 'refused' in event.reason
         && typeof event.reason.refused === 'object' && 'absent' in event.reason.refused) {
-        const { layer, ranges } = event.reason.refused.absent
-        const detail = ranges.map(({ start, end }) => `[${start}, ${end})`).join(', ')
-        line(json({ ...event, detail: `absent layer ${layer} frames ${detail}` }), true)
+        line(json({ ...event, detail: absent(event.reason.refused.absent) }), true)
         return
       }
       line(json(report), event.kind === 'failed' || event.kind === 'denied' || event.kind === 'refused')
@@ -139,5 +142,8 @@ export function playbackLog(sink: Log) {
       sink.diagnostic(`[native-video] ${name} ${json(event)}`)
     }
   }
-  return { line, document, launch, cancel, picture, serving, summary }
+  const bakeFailed: BakeFailure = (missing, error) => {
+    line(json({ detail: absent(missing), bakeFailed: error }), true)
+  }
+  return { line, document, bakeFailed, launch, cancel, picture, serving, summary }
 }

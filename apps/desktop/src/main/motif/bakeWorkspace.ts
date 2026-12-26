@@ -6,7 +6,7 @@ import { hashCacheKey } from '../../shared/motifs/cacheKey';
 import { MotifError, motifSuperseded } from '../../shared/motifs/errors';
 import { fitsMotifFrame, isDurationS } from '../../shared/motifs/limits';
 import { isMotifFontFaces } from '../../shared/motifs/fontProps';
-import type { MotifBakePlan, MotifBakePause, MotifBakeSnapshot } from '../../shared/motifs/baking';
+import type { MotifBakeContent, MotifPlaybackRequest, MotifBakePlan, MotifBakePause, MotifBakeSnapshot } from '../../shared/motifs/baking';
 
 export interface BakeWorkspaceDeps {
   session(): { generation: number; root: string } | null;
@@ -19,11 +19,15 @@ export interface BakeWorkspaceDeps {
   framesInFlight: number;
 }
 
-/** Binds queue, storage and disk retention to a Workspace session. No renderer
- * lifetime owns these jobs. Retention is registered before inventory/admission. */
+interface PlaybackWait extends MotifPlaybackRequest {
+  listener(snapshot: MotifBakeSnapshot): void;
+  base?: MotifBakePlan;
+}
+
+/** Binds queue, storage and disk retention to a Workspace session.
+ * Retention is registered before inventory/admission. */
 export class MotifBakeWorkspace {
-  private current: { generation: number; root: string; store: MotifFrameStore } | null = null;
-  private readonly listeners = new Set<(snapshot: MotifBakeSnapshot) => void>();
+  private current: { generation: number; root: string; store: MotifFrameStore; playback?: PlaybackWait } | null = null;
   private sizes = new Map<string, Map<number, number>>();
   private inventoryChanges = new Map<string, Map<number, number | null>>();
   private live = new Set<string>();
@@ -79,7 +83,7 @@ export class MotifBakeWorkspace {
       pause: () => this.deps.pause(),
       publish: snapshot => {
         this.deps.publish(snapshot);
-        for (const listener of this.listeners) listener(snapshot);
+        this.current?.playback?.listener(snapshot);
       },
       collect: async live => {
         const session = this.requireSession();
@@ -166,9 +170,14 @@ export class MotifBakeWorkspace {
       root: session.root,
       snapshot: () => this.jobs.snapshot(),
       reportMiss: (hash: string, frame: number) => session.store.reportMiss(hash, frame),
-      subscribe: (listener: (snapshot: MotifBakeSnapshot) => void) => {
-        this.listeners.add(listener);
-        return () => this.listeners.delete(listener);
+      subscribe: (request: MotifPlaybackRequest, listener: (snapshot: MotifBakeSnapshot) => void) => {
+        const wait: PlaybackWait = { ...request, listener };
+        session.playback = wait;
+        return () => {
+          session.playback = undefined;
+          // The page may already be gone. Never replay a user retry on withdrawal.
+          if (wait.base && this.current === session) void this.jobs.reconcile(wait.base);
+        };
       },
     };
   }
@@ -181,13 +190,32 @@ export class MotifBakeWorkspace {
     if (!plan.collect) this.bootstrap = true;
     this.live = new Set([...plan.live.map(item => item.hash), ...plan.contents.map(item => item.hash)]);
     this.retain();
-    const snapshot = await this.jobs.reconcile(plan);
+    const snapshot = await this.jobs.reconcile(this.withPlayback(plan, session.playback));
     if (this.current === session && this.revision === revision && plan.collect
       && [...plan.live, ...plan.contents].every(item => snapshot.coverage[item.cacheKey] !== undefined)) {
       this.bootstrap = false;
       this.retain();
     }
     return snapshot;
+  }
+  private withPlayback(plan: MotifBakePlan, wait?: PlaybackWait): MotifBakePlan {
+    if (!wait) return plan;
+    wait.base = undefined;
+    const { cacheKey, ranges } = wait;
+    if (plan.playback?.id !== wait.id || plan.playback.content.cacheKey !== cacheKey) return plan;
+    const content = { ...plan.playback.content, ranges };
+    const { live, generation, contents, sequence, collect } = plan;
+    wait.base = { live, generation, contents, sequence, collect };
+    const user = contents.find(c => c.cacheKey === cacheKey);
+    // Promotion drains a whole key. For an automatic bake of the same
+    // content, put the missing runs first in clip order instead.
+    return {
+      ...plan,
+      contents: user ? contents.map(c => c === user ? { ...c, ranges: [...ranges, ...c.ranges] } : c)
+        : [...contents, content],
+      sequence: [{ cacheKey, ranges }, ...(sequence ?? [])],
+      promoteKeys: user ? plan.promoteKeys : [cacheKey, ...(plan.promoteKeys ?? [])],
+    };
   }
   snapshot(): MotifBakeSnapshot { this.sync(); return this.jobs.snapshot(); }
   wake(): void { this.jobs.wake(); }
@@ -200,10 +228,13 @@ export function validateBakePlan(plan: MotifBakePlan): void {
     || plan.contents.length > 10000 || plan.live.length > 10000 || typeof plan.collect !== 'boolean') invalid();
   for (const keys of [plan.retryKeys, plan.promoteKeys]) if (keys !== undefined && (!Array.isArray(keys) || keys.length > 10000
     || keys.some(key => typeof key !== 'string' || key.length > 1_000_000))) invalid();
-  for (const item of [...plan.live, ...plan.contents]) {
+  const playback = plan.playback && { ...plan.playback.content, ranges: [] };
+  const contents: MotifBakeContent[] = playback ? [...plan.contents, playback] : plan.contents;
+  for (const item of [...plan.live, ...contents]) {
     if (!item || typeof item.cacheKey !== 'string' || item.cacheKey.length > 1_000_000 || item.hash !== hashCacheKey(item.cacheKey)) invalid();
   }
-  for (const content of plan.contents) {
+  if (playback && ('explicit' in playback || !plan.live.some(c => c.cacheKey === playback.cacheKey))) invalid();
+  for (const content of contents) {
     const c = content.capture;
     if (!c || typeof c.motifId !== 'string' || typeof c.contentHash !== 'string' || typeof c.propsJson !== 'string'
       || !Number.isSafeInteger(content.contentFrames) || content.contentFrames < 1

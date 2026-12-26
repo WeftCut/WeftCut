@@ -87,7 +87,7 @@ function journal(app: ElectronApplication) {
   })
 }
 
-async function offscreenCountdown(page: Page) {
+async function offscreenTitle(page: Page) {
   await project(page)
   const trackId = await invokeCmd<string>(page, 'add_track')
   const title = await invokeCmd<string>(page, 'add_text_layer', {
@@ -96,11 +96,14 @@ async function offscreenCountdown(page: Page) {
   await waitForLayer(page, title)
   // Past the Motif, so even an idle preview cannot prewarm it before the refusal.
   await seek(page, 110)
-  await shown(page, 110)
-  const layerId = await page.evaluate(() => window.__weftcutTest!.addMotifLayer({
+  const previous = (await shown(page, 110)).revision
+  return { title, previous }
+}
+
+function countdown(page: Page) {
+  return page.evaluate(() => window.__weftcutTest!.addMotifLayer({
     motifId: 'countdown', durationUs: 2_000_000, props: { seconds: 2 },
   }))
-  return { title, layerId }
 }
 
 async function refusedFrames(app: ElectronApplication, layer: string, start: number, end: number) {
@@ -112,19 +115,22 @@ test('automatic preparation of a trimmed countdown hands off with both hidden en
   test.setTimeout(8 * timeout)
   const { app, page } = await launchApp({ chromiumSwitches: textCanvasSwitches })
   try {
-    const { layerId } = await offscreenCountdown(page)
+    const { previous } = await offscreenTitle(page)
+    // Keep intermediate, untrimmed revisions from requesting their own frames.
+    await setRefusal(page, true)
+    const layerId = await countdown(page)
     const start = 10, end = 35
     await invokeCmd(page, 'trim_layer', { layerId, edge: 'in', newTUs: us(start) })
     await invokeCmd(page, 'trim_layer', { layerId, edge: 'out', newTUs: us(end) })
+    await setRefusal(page, false)
     await refusedFrames(app, layerId, start, end)
-    await pixi(page)
     const revision = (await journal(app)).findLast(e => e.kind === 'refused')!.revision
     const key = await page.evaluate(id => window.__weftcutTest!.cacheKeyForLayer(id), layerId)
     const dir = join(await invokeCmd<string>(page, 'workspace_dir'), 'Cache', 'raster', hashCacheKey(key!))
     await invokeCmd(page, 'app_settings_set', { patch: { prebake_motifs: true } })
     await expect.poll(async () => (await invokeCmd<MotifBakeSnapshot>(page, 'motif_bake_snapshot')).statuses[key!],
       { timeout }).toMatchObject({ phase: 'ready', done: end - start, total: end - start })
-    expect((await shown(page, 110)).revision).toBe(revision)
+    expect((await shown(page, 110, 1, previous)).revision).toBe(revision)
     const files = (await readdir(dir)).filter(name => name.endsWith('.wfrm'))
     expect(files.sort()).toEqual(Array.from({ length: end - start }, (_, i) => `${start + i}.wfrm`).sort())
     await seek(page, start)
@@ -137,12 +143,12 @@ test('the last stored frame takes over from Pixi and a title edit reuses the dis
   test.setTimeout(8 * timeout)
   const { app, page } = await launchApp({ chromiumSwitches: textCanvasSwitches })
   try {
-    const { title, layerId } = await offscreenCountdown(page)
+    const { title, previous } = await offscreenTitle(page)
+    const layerId = await countdown(page)
     await refusedFrames(app, layerId, 0, 50)
-    await pixi(page)
     const refusal = (await journal(app)).findLast(e => e.kind === 'refused')!
     const dir = await bake(page, layerId, 50)
-    const first = await shown(page, 110)
+    const first = await shown(page, 110, 1, previous)
     expect(first.revision).toBe(refusal.revision)
     await seek(page, 12)
     const before = await shown(page, 12)
@@ -194,6 +200,39 @@ async function compare(page: Page, layerId: string, samples: Sample[], divisor =
       .toBeLessThanOrEqual(interiorTolerance)
   }
 }
+
+test('the viewer bakes an unseen Motif with pre-bake off and draws the same frames as Pixi @serial', async () => {
+  test.setTimeout(8 * timeout)
+  const { app, page } = await launchApp({ chromiumSwitches: textCanvasSwitches })
+  try {
+    const { previous } = await offscreenTitle(page)
+    const layerId = await countdown(page)
+    await refusedFrames(app, layerId, 0, 50)
+    const revision = (await journal(app)).findLast(e => e.kind === 'refused')!.revision
+    expect((await shown(page, 110, 1, previous)).revision).toBe(revision)
+    await compare(page, layerId, [[0, 0], [27, 27], [49, 49]])
+  } finally { await app.close() }
+})
+
+test('the viewer bakes two unseen Motifs one after the other and then takes over @serial', async () => {
+  test.setTimeout(8 * timeout)
+  const { app, page } = await launchApp({ chromiumSwitches: textCanvasSwitches })
+  try {
+    const { previous } = await offscreenTitle(page)
+    // Both layers reach the viewer in one revision: a refusal names one content.
+    await setRefusal(page, true)
+    const first = await countdown(page)
+    const second = await page.evaluate(() => window.__weftcutTest!.addMotifLayer({
+      motifId: 'countdown', durationUs: 1_000_000, props: { seconds: 1 },
+    }))
+    await setRefusal(page, false)
+    const { revision } = await shown(page, 110, 1, previous)
+    const asked = (await journal(app)).filter(e => e.kind === 'refused' && e.revision === revision)
+      .flatMap(e => e.reason?.refused?.absent?.layer ?? [])
+    expect(new Set(asked)).toEqual(new Set([first, second]))
+    await compare(page, second, [[0, 0], [12, 12], [24, 24]])
+  } finally { await app.close() }
+})
 
 function retime(page: Page, id: string, num: number, den: number) {
   return invokeCmd(page, 'retime_layers', { layerIds: [id], target: { kind: 'Rate', value: { num, den } } })

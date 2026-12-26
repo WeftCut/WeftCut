@@ -8,6 +8,7 @@ import * as descriptor from '../motifs/motifFrameDescriptor'
 import { motifFrameDescriptor } from '../motifs/motifFrameDescriptor'
 import { resetMotifPreview, setMotifPreviewProps } from '../motifs/previewOverlay'
 import { servePictures } from './text'
+import { playbackBake, setPlaybackBake, subscribePlaybackBake } from './bake'
 import { describeMotif } from './motif'
 
 const rate = { num: 7, den: 3 }
@@ -104,4 +105,35 @@ test('a null descriptor refuses the Motif while an unexpected service failure su
     expect(describeMotif(input)).toEqual({ reason: 'invalid' })
     expect(() => describeMotif(input)).toThrow(fault)
   } finally { describe.mockRestore() }
+})
+
+test('only the live Motif batch can request work, and forgetting or invalidating it releases that work', () => {
+  const answers: PictureAnswer[] = []
+  const receive = servePictures(answer => answers.push(answer))
+  const command = { kind: 'motifs' as const, id: 'a', layers: [input] }
+  const request = { kind: 'bake' as const, id: 'a', cacheKey: 'dial', ranges: [{ start: 4, end: 5 }] }
+  const changed = vi.fn()
+  const unsubscribe = subscribePlaybackBake(changed)
+  try {
+    receive({ ...command, id: 'complete' })
+    receive({ kind: 'forget', ids: ['complete'] })
+    expect(changed).not.toHaveBeenCalled()
+    answers.length = 0
+    receive(command)
+    receive({ ...request, id: 'old' })
+    receive({ kind: 'forget', ids: ['title'] })
+    expect(changed).not.toHaveBeenCalled()
+    receive(request)
+    receive({ kind: 'forget', ids: ['title'] })
+    expect(playbackBake()).toEqual(request)
+    receive({ kind: 'forget', ids: ['a'] })
+    expect(playbackBake()).toBeUndefined()
+    receive(request)
+    expect(playbackBake()).toBeUndefined()
+    receive(command)
+    receive(request)
+    setProjectMotifs()
+    expect(playbackBake()).toBeUndefined()
+    expect(answers.map(a => a.kind)).toEqual(['sequences', 'sequences', 'motifsChanged'])
+  } finally { unsubscribe(); setPlaybackBake() }
 })

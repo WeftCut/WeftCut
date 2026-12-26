@@ -4,7 +4,7 @@
 // result (MotifDemandSession).
 
 import type { ProjectSummary } from "../../ipc";
-import type { MotifBakePlan, MotifFrameRange } from "../../../shared/motifs/baking";
+import type { MotifPlaybackRequest, MotifBakePlan, MotifFrameRange } from "../../../shared/motifs/baking";
 import type { MotifContentRef, MotifFramePriority, MotifPresence } from "../../../shared/motifs/frameTransport";
 import type { MotifReaderDiv } from "../../../shared/motifs/readerProtocol";
 import { motifWarmPhase, type LayerBakeStatus } from "../../timeline/motifBakeStatusStore";
@@ -238,6 +238,7 @@ export interface PreparationInput {
   automatic: boolean;
   /** Motif layers demanded at full content (Pre-bake now). */
   explicit: ReadonlySet<string>;
+  playback?: MotifPlaybackRequest | undefined;
   /** The Motif layers of each Pre-bake now awaiting its one retry and
    * promotion, newest request first. */
   promote: readonly (readonly string[])[];
@@ -250,6 +251,16 @@ export interface PreparationDemand {
   layerRanges: Map<string, MotifFrameRange[]>;
   /** Every cache key a live layer can read, deduped. */
   liveCacheKeys: string[];
+}
+
+function bakeContent(desc: MotifFrameDescriptor) {
+  return {
+    cacheKey: desc.cacheKey, hash: hashCacheKey(desc.cacheKey),
+    contentFrames: desc.contentDurationFrames,
+    capture: { motifId: desc.motifId, contentHash: desc.contentHash,
+      propsJson: JSON.stringify(desc.canonicalProps), width: desc.renderW, height: desc.renderH,
+      fpsNum: desc.fpsNum, fpsDen: desc.fpsDen, durationS: desc.durationS, ...(desc.fonts ? { fonts: desc.fonts } : {}) },
+  };
 }
 
 /// The durable preparation `input` demands of main.
@@ -285,6 +296,11 @@ export function planMotifPreparation(input: PreparationInput): PreparationDemand
     const local = (time: number) => (placed.clock ? localAt(placed.clock, time) : compositionLocalUs(time - placed.offsetUs, fpsNum, fpsDen)) - layer.t_start_us;
     const desc = motifFrameDescriptor(layer.params, local(placed.tStartUs), durationUs, fpsNum, fpsDen, motif);
     if (!desc) continue;
+    // The worker combines placements of a key and can skip interior frames.
+    // Its ranges are independent of the preview's root-grid approximation.
+    if (input.playback?.cacheKey === desc.cacheKey) {
+      plan.playback = { id: input.playback.id, content: bakeContent(desc) };
+    }
     const rank = promote.findIndex(ids => ids.includes(layer.id));
     if (rank >= 0) {
       retryKeys.add(desc.cacheKey);
@@ -309,14 +325,8 @@ export function planMotifPreparation(input: PreparationInput): PreparationDemand
     plan.sequence.push({ cacheKey: desc.cacheKey, ranges: [range] });
     const existing = contents.get(desc.cacheKey);
     if (existing) { existing.ranges.push(range); if (full) existing.explicit = true; continue; }
-    contents.set(desc.cacheKey, {
-      ...(full ? { explicit: true } : {}),
-      cacheKey: desc.cacheKey, hash: hashCacheKey(desc.cacheKey),
-      contentFrames: desc.contentDurationFrames, ranges: [range],
-      capture: { motifId: motif.manifest.id, contentHash: motif.manifest.content_hash ?? '',
-        propsJson: JSON.stringify(desc.canonicalProps), width: desc.renderW, height: desc.renderH,
-        fpsNum, fpsDen, durationS: desc.durationS, ...(desc.fonts ? { fonts: desc.fonts } : {}) },
-    });
+    const { capture, ...content } = bakeContent(desc);
+    contents.set(desc.cacheKey, { ...(full ? { explicit: true } : {}), ...content, ranges: [range], capture });
   }
   plan.contents = [...contents.values()];
   if (retryKeys.size) {
@@ -340,6 +350,7 @@ export interface LayerStatusInput {
   preparationError: string | null;
   automatic: boolean;
   explicit: ReadonlySet<string>;
+  playback?: MotifPlaybackRequest | undefined;
   /** Saved frames of a cache key, when its inventory is known. */
   saved: (cacheKey: string) => ReadonlySet<number> | undefined;
   /** Whether every one of `total` frames of a cache key is saved. */
@@ -362,10 +373,12 @@ export function motifLayerStatuses(input: LayerStatusInput): Record<string, Laye
     const desc = motifFrameDescriptor(layer.params, 0, durationUs, input.fpsNum, input.fpsDen, motif);
     if (!desc) return;
     let live = input.statuses.get(desc.cacheKey);
-    if (input.preparationError && (input.automatic || input.explicit.has(layer.id))) {
+    const playback = input.playback?.cacheKey === desc.cacheKey ? input.playback : undefined;
+    const user = input.automatic || input.explicit.has(layer.id);
+    if (input.preparationError && (user || playback)) {
       live = { phase: 'error', done: 0, total: desc.contentDurationFrames, error: input.preparationError };
     }
-    const requested = input.layerRanges.get(layer.id);
+    const requested = playback && !user ? playback.ranges : input.layerRanges.get(layer.id);
     const saved = input.saved(desc.cacheKey);
     if (requested && saved) {
       const ranges: MotifFrameRange[] = [];

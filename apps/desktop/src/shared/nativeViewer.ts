@@ -1,4 +1,5 @@
 import type { ExactTime, TimingFields } from './timeMapping'
+import type { MotifPlaybackRequest } from './motifs/baking'
 import type { RasterText } from './rasterText'
 
 export const viewerIpc = {
@@ -116,6 +117,7 @@ export interface MotifDescription {
 export type MotifDecision = MotifDescription | { reason: string }
 
 export type PictureCommand =
+  | ({ kind: 'bake' } & MotifPlaybackRequest)
   | { kind: 'motifs', id: string, layers: MotifInput[] }
   | { kind: 'describe', id: string, text: RasterText }
   | { kind: 'raster', id: string, description: string }

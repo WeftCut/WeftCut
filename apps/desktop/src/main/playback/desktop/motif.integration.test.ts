@@ -57,6 +57,8 @@ test('desktop stages only drawn Motif frames over the real wire, reuses resident
     let resolution!: (setting: PlaybackResolution) => void
     let settled!: () => void
     const closed = new Promise<void>(resolve => { settled = resolve })
+    const inventories: number[][] = []
+    bake.capture.persist.mockImplementation(address => bake.write(cacheKey, address.frame, frame(40)))
     const host = createPlayback({
       motifStore: bake.motifStore, delivery: 'bytes', project: () => script, exists: existsSync, budgets: setup().options,
       process: { ...installed, binary, guard() {}, release() {} },
@@ -67,6 +69,15 @@ test('desktop stages only drawn Motif frames over the real wire, reuses resident
           cacheKey, width: 4, height: 4, frames: 10, grid,
           startUs: { num: 100_000, den: 3 }, rate: { num: 2, den: 3 },
         }] })
+        if (message.kind === 'bake') {
+          inventories.push(bake.workspace.snapshot().coverage[cacheKey])
+          const ref = { cacheKey: message.cacheKey, hash: hashCacheKey(message.cacheKey) }
+          void bake.workspace.reconcile({ generation: 1, live: [ref], contents: [], collect: false,
+            playback: { id: message.id, content: { ...ref, contentFrames: 10, capture: {
+              motifId: 'pattern', contentHash: '', propsJson: '{}', width: 4, height: 4,
+              fpsNum: grid.num, fpsDen: grid.den, durationS: 1,
+            } } } })
+        }
         if (message.kind === 'picture') {
           results.push([message.picture.width, message.picture.height, ...message.bytes.slice(0, 4)])
           host.acknowledge!(message.picture.id)
@@ -96,21 +107,20 @@ test('desktop stages only drawn Motif frames over the real wire, reuses resident
     const absence = { kind: 'refused', reason: { refused: { absent: { key: 1n, layer, ranges: [{ start: 1, end: 2 }] } } } }
     expect(await next()).toMatchObject(absence)
     expect(report).toHaveBeenCalledExactlyOnceWith(hashCacheKey(cacheKey), 1)
-    expect(bake.workspace.snapshot().coverage[cacheKey]).toEqual([0, 2])
-    await bake.write(cacheKey, 1, frame(40))
+    expect(inventories.shift()).toEqual([0, 2])
     expect(await next()).toEqual([4, 4, 40, 240, 0, 255])
     renameSync(file, file + '.held')
     script.edit(project => { root(project).duration_us += 100_000 })
     expect(await next()).toEqual([4, 4, 40, 240, 0, 255])
     resolution('half')
     expect(await next()).toMatchObject(absence)
-    expect(bake.workspace.snapshot().coverage[cacheKey]).toEqual([0, 2])
-    await bake.write(cacheKey, 1, frame(40))
+    expect(inventories.shift()).toEqual([0, 2])
     expect(await next()).toEqual([2, 2, 40, 60, 0, 255])
     resolution('quarter')
     expect(await next()).toEqual([1, 1, 40, 15, 0, 255])
     host.quit()
     await closed
     expect(workers.size).toBe(1)
-    expect(bake.capture.persist).not.toHaveBeenCalled()
+    expect(bake.capture.persist.mock.calls.map(([address]) => address))
+      .toEqual(report.mock.calls.map(([hash, frame]) => ({ hash, frame })))
   })

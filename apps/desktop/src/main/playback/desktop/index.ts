@@ -70,7 +70,7 @@ export function createPlayback(desktop: Desktop) {
   let quitting = false
   let attached: ProjectSource | undefined
   const pictures = desktop.viewer && createPictures(message => desktop.viewer!.send(message),
-    () => document.picturesChanged(), reason => document.pictureRefused(reason), desktop.motifStore)
+    () => document.picturesChanged(), reason => document.pictureRefused(reason), log.bakeFailed, desktop.motifStore)
   const clock = pageClock(message => {
     try { desktop.control(message) }
     catch { log.line('Editor document unavailable', true) }
@@ -216,7 +216,10 @@ export function createPlayback(desktop: Desktop) {
       if (!watching || event.kind === 'resumed') return
       if ('view' in event) {
         const scope = { view: String(event.view), revision: String(event.revision) }
-        if (event.kind === 'preparing' || event.kind === 'parked') current?.reset()
+        if (event.kind === 'preparing' || event.kind === 'parked') {
+          pictures?.cancelBake()
+          current?.reset()
+        }
         if (event.kind === 'preparing') {
           handover?.supersede(scope)
           page?.preparing()

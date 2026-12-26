@@ -2,6 +2,7 @@ import type { MotifFontFace } from './frameTransport';
 
 /** Disk demand is independent of the authored content duration/cache identity. */
 export interface MotifFrameRange { start: number; end: number }
+export interface MotifPlaybackRequest { id: string; cacheKey: string; ranges: MotifFrameRange[] }
 export interface MotifBakeContent {
   /** Explicit full preparation survives renderer reload while content remains live. */
   explicit?: boolean;
@@ -48,6 +49,9 @@ export const MOTIF_BAKE_READY_EVENT = 'motif:bake-ready';
 export interface MotifBakePlan {
   generation: number;
   contents: MotifBakeContent[];
+  /** The picture request ID references the worker's exact runs in main.
+   * Only the capture inputs travel back with the user's plan. */
+  playback?: { id: string; content: Omit<MotifBakeContent, 'ranges' | 'explicit'> };
   /** Timeline clip order; repeated content can have different visible ranges. */
   sequence?: { cacheKey: string; ranges: MotifFrameRange[] }[];
   /** One user action: prepend these contents in the supplied order. */
