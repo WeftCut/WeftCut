@@ -3,6 +3,7 @@ import type { ExportPlanRequest } from '../shared/export-resources';
 import { tryExportPlan, waitForResourceChange, releaseResourceId, decoderResourceMiB, queueExport } from './resources';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { resourceAllocation } from '../shared/resource-policy';
+import { documentOwner } from './frameCarrier/documentOwner';
 import type { ResourceStatus } from '../shared/resource-policy';
 import { reserveResources, createMemoryPressure, MEMORY_SAMPLE_TTL_MS, resourceSnapshot, setResourceActivity, processTreeMemory, noteProcessMemory, type ResourceMemorySample } from './resources';
 
@@ -15,8 +16,9 @@ export function resolveExportFinalization(senderId: number, token: unknown): num
   return id;
 }
 
-/** Owner-scoped renderer leases. Reload/renderer death returns every outstanding
- * lease. A sender cannot release another window's allocation. */
+/** Owner-scoped renderer leases. They belong to the sender's document: its end
+ * (`documentOwner`) returns every outstanding lease. A sender cannot release
+ * another window's allocation. */
 export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceStatus; allocation: ReturnType<typeof resourceAllocation> }) => void, exportResources?: { prepare(sender: Electron.WebContents): void; retire(sender: Electron.WebContents, id: number): void }) {
   const owners = new Map<number, { releases: Map<string, () => void>; pending: Map<string, AbortController>; playing: boolean }>();
   const pressure = createMemoryPressure();
@@ -33,26 +35,17 @@ export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceS
     }
   };
   const ownerFor = (sender: Electron.WebContents) => {
-    let owner = owners.get(sender.id);
-    if (owner) return owner;
-    owner = { releases: new Map(), pending: new Map(), playing: false };
+    const known = owners.get(sender.id);
+    if (known) return known;
+    const owner = { releases: new Map<string, () => void>(), pending: new Map<string, AbortController>(), playing: false };
     owners.set(sender.id, owner);
-    const clear = () => {
-      const old = owners.get(sender.id);
-      if (!old) return;
+    documentOwner(sender).onGone(() => {
       owners.delete(sender.id);
       finalizationOwners.delete(sender.id);
-      sender.removeListener('destroyed', clear);
-      sender.removeListener('render-process-gone', clear);
-      sender.removeListener('did-start-navigation', navigation);
-      for (const pending of old.pending.values()) pending.abort();
-      for (const release of old.releases.values()) release();
+      for (const pending of owner.pending.values()) pending.abort();
+      for (const release of owner.releases.values()) release();
       publish();
-    };
-    sender.once('destroyed', clear);
-    sender.once('render-process-gone', clear);
-    const navigation = (d: { isMainFrame: boolean; isSameDocument: boolean }) => { if (d.isMainFrame && !d.isSameDocument) clear(); };
-    sender.on('did-start-navigation', navigation);
+    });
     publish();
     return owner;
   };

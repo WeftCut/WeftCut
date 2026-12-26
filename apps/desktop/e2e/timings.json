@@ -1,29 +1,29 @@
 {
   "$comment": "Measured e2e cost per OS, read by e2e/slices.mjs to pack the CI split. Refresh with `npm run e2e:timings -- <green run id>`; never edit by hand.",
-  "run": 46934983263,
-  "commit": "416c73754c88eb1ebcce0ae806e97c86052bb362",
-  "measured": "2026-12-02",
+  "run": 51692982677,
+  "commit": "721c030be408b0872a3a80ebe18b75b5c2122a83",
+  "measured": "2026-12-25",
   "seconds": {
     "parallel": {
       "agent-panel.spec.ts": {
-        "ubuntu-latest": 22,
-        "windows-latest": 18,
+        "ubuntu-latest": 19,
+        "windows-latest": 21,
         "macos-latest": 42
       },
       "app-quit.spec.ts": {
-        "macos-latest": 17,
+        "macos-latest": 9,
         "ubuntu-latest": 3,
-        "windows-latest": 4
+        "windows-latest": 5
       },
       "audio-denoise.spec.ts": {
-        "ubuntu-latest": 13,
-        "windows-latest": 14,
+        "ubuntu-latest": 15,
+        "windows-latest": 16,
         "macos-latest": 23
       },
       "audio-import.spec.ts": {
-        "macos-latest": 14,
-        "ubuntu-latest": 8,
-        "windows-latest": 12
+        "macos-latest": 32,
+        "ubuntu-latest": 7,
+        "windows-latest": 11
       },
       "audio-pan-preview.spec.ts": {
         "ubuntu-latest": 0,
@@ -31,69 +31,74 @@
         "macos-latest": 0
       },
       "audio-transitions.spec.ts": {
-        "macos-latest": 15,
-        "ubuntu-latest": 15,
-        "windows-latest": 14
+        "macos-latest": 28,
+        "ubuntu-latest": 13,
+        "windows-latest": 20
       },
       "audio-transport.spec.ts": {
         "ubuntu-latest": 6,
-        "windows-latest": 6,
+        "windows-latest": 8,
         "macos-latest": 8
       },
       "audio-waveform-alignment.spec.ts": {
-        "ubuntu-latest": 19,
-        "windows-latest": 24,
+        "ubuntu-latest": 18,
+        "windows-latest": 25,
         "macos-latest": 37
       },
       "audio.spec.ts": {
-        "macos-latest": 145,
-        "ubuntu-latest": 163,
-        "windows-latest": 128
+        "macos-latest": 157,
+        "ubuntu-latest": 176,
+        "windows-latest": 96
       },
       "caption-corpus.spec.ts": {
-        "macos-latest": 14,
+        "macos-latest": 27,
         "ubuntu-latest": 10,
-        "windows-latest": 11
+        "windows-latest": 12
       },
       "clipboard.spec.ts": {
         "macos-latest": 4,
-        "ubuntu-latest": 4,
-        "windows-latest": 1
+        "ubuntu-latest": 1,
+        "windows-latest": 2
       },
       "cloud-keys.spec.ts": {
-        "macos-latest": 3,
+        "macos-latest": 4,
         "ubuntu-latest": 1,
         "windows-latest": 2
       },
       "color-conformance.spec.ts": {
-        "macos-latest": 43,
-        "ubuntu-latest": 47,
-        "windows-latest": 31
+        "macos-latest": 48,
+        "ubuntu-latest": 48,
+        "windows-latest": 51
+      },
+      "color-picker.spec.ts": {
+        "macos-latest": 13,
+        "ubuntu-latest": 6,
+        "windows-latest": 16
       },
       "colorpick.spec.ts": {
-        "macos-latest": 23,
-        "ubuntu-latest": 20,
-        "windows-latest": 13
+        "macos-latest": 29,
+        "ubuntu-latest": 16,
+        "windows-latest": 26
       },
       "companion-page.spec.ts": {
-        "macos-latest": 30,
-        "ubuntu-latest": 19,
-        "windows-latest": 22
+        "macos-latest": 28,
+        "ubuntu-latest": 24,
+        "windows-latest": 21
       },
       "composition-scope.spec.ts": {
-        "ubuntu-latest": 8,
+        "ubuntu-latest": 7,
         "windows-latest": 6,
         "macos-latest": 7
       },
       "composition-tabs.spec.ts": {
         "ubuntu-latest": 26,
-        "windows-latest": 25,
+        "windows-latest": 23,
         "macos-latest": 34
       },
       "conformance.spec.ts": {
-        "macos-latest": 19,
+        "macos-latest": 22,
         "ubuntu-latest": 42,
-        "windows-latest": 27
+        "windows-latest": 36
       },
       "crop.spec.ts": {
         "windows-latest": 0,
@@ -106,7 +111,7 @@
         "windows-latest": 0
       },
       "decode-probe-isolation.spec.ts": {
-        "macos-latest": 38,
+        "macos-latest": 26,
         "ubuntu-latest": 0,
         "windows-latest": 0
       },
@@ -116,18 +121,18 @@
         "macos-latest": 0
       },
       "dev-splash-toggle.spec.ts": {
-        "macos-latest": 6,
+        "macos-latest": 7,
         "ubuntu-latest": 4,
-        "windows-latest": 4
+        "windows-latest": 5
       },
       "diagnostic-report.spec.ts": {
-        "macos-latest": 13,
+        "macos-latest": 16,
         "ubuntu-latest": 11,
-        "windows-latest": 18
+        "windows-latest": 17
       },
       "dock-integration-acceptance.spec.ts": {
         "ubuntu-latest": 45,
-        "windows-latest": 48,
+        "windows-latest": 51,
         "macos-latest": 62
       },
       "dock-tab-overflow.spec.ts": {
@@ -136,39 +141,39 @@
         "macos-latest": 6
       },
       "dock-workspace.spec.ts": {
-        "ubuntu-latest": 57,
-        "windows-latest": 54,
+        "ubuntu-latest": 59,
+        "windows-latest": 50,
         "macos-latest": 61
       },
       "dragdrop.spec.ts": {
-        "ubuntu-latest": 10,
-        "windows-latest": 18,
+        "ubuntu-latest": 9,
+        "windows-latest": 11,
         "macos-latest": 15
       },
       "driver-diagnostics.spec.ts": {
-        "ubuntu-latest": 13,
+        "ubuntu-latest": 12,
         "windows-latest": 14,
         "macos-latest": 19
       },
       "edit-latency.spec.ts": {
-        "ubuntu-latest": 9,
+        "ubuntu-latest": 7,
         "windows-latest": 8,
         "macos-latest": 9
       },
       "effects-smoke.spec.ts": {
-        "macos-latest": 54,
-        "ubuntu-latest": 61,
-        "windows-latest": 41
+        "macos-latest": 49,
+        "ubuntu-latest": 50,
+        "windows-latest": 44
       },
       "export-cancel.spec.ts": {
-        "macos-latest": 108,
-        "ubuntu-latest": 469,
-        "windows-latest": 231
+        "macos-latest": 66,
+        "ubuntu-latest": 60,
+        "windows-latest": 65
       },
       "export-finalization-retry.spec.ts": {
-        "macos-latest": 51,
-        "ubuntu-latest": 75,
-        "windows-latest": 81
+        "macos-latest": 38,
+        "ubuntu-latest": 106,
+        "windows-latest": 91
       },
       "export-native-wedges.spec.ts": {
         "macos-latest": 0,
@@ -176,8 +181,8 @@
         "windows-latest": 0
       },
       "export-presets.spec.ts": {
-        "ubuntu-latest": 13,
-        "windows-latest": 12,
+        "ubuntu-latest": 12,
+        "windows-latest": 14,
         "macos-latest": 17
       },
       "export-prores-fidelity.spec.ts": {
@@ -185,159 +190,169 @@
         "ubuntu-latest": 0,
         "windows-latest": 0
       },
+      "export-quit.spec.ts": {
+        "macos-latest": 16,
+        "ubuntu-latest": 15,
+        "windows-latest": 16
+      },
       "export-range-audio.spec.ts": {
-        "macos-latest": 113,
-        "ubuntu-latest": 201,
-        "windows-latest": 136
+        "macos-latest": 119,
+        "ubuntu-latest": 205,
+        "windows-latest": 179
       },
       "export-repeat.spec.ts": {
-        "ubuntu-latest": 11,
+        "ubuntu-latest": 13,
         "windows-latest": 9,
         "macos-latest": 11
       },
       "export-resource-admission.spec.ts": {
-        "macos-latest": 247,
-        "ubuntu-latest": 389,
-        "windows-latest": 202
+        "macos-latest": 237,
+        "ubuntu-latest": 223,
+        "windows-latest": 271
+      },
+      "export-software-retry.spec.ts": {
+        "macos-latest": 11,
+        "ubuntu-latest": 6,
+        "windows-latest": 7
       },
       "export-stalled-encoder.spec.ts": {
-        "macos-latest": 16,
+        "macos-latest": 14,
         "ubuntu-latest": 10,
-        "windows-latest": 8
+        "windows-latest": 9
       },
       "export_codecs.spec.ts": {
-        "macos-latest": 84,
-        "ubuntu-latest": 108,
-        "windows-latest": 81
+        "macos-latest": 111,
+        "ubuntu-latest": 107,
+        "windows-latest": 73
       },
       "export_eos_tail.spec.ts": {
-        "macos-latest": 41,
-        "ubuntu-latest": 100,
-        "windows-latest": 48
+        "macos-latest": 37,
+        "ubuntu-latest": 69,
+        "windows-latest": 53
       },
       "export_overlap_same_source.spec.ts": {
-        "macos-latest": 83,
-        "ubuntu-latest": 226,
-        "windows-latest": 94
+        "macos-latest": 78,
+        "ubuntu-latest": 158,
+        "windows-latest": 120
       },
       "ffmpeg-orphans.spec.ts": {
-        "macos-latest": 11,
-        "ubuntu-latest": 7,
-        "windows-latest": 8
+        "macos-latest": 19,
+        "ubuntu-latest": 13,
+        "windows-latest": 14
       },
       "file-open.spec.ts": {
         "macos-latest": 18,
         "ubuntu-latest": 10,
-        "windows-latest": 11
+        "windows-latest": 13
       },
       "focus-regions.spec.ts": {
-        "ubuntu-latest": 16,
-        "windows-latest": 19,
+        "ubuntu-latest": 18,
+        "windows-latest": 18,
         "macos-latest": 26
       },
       "fonts.spec.ts": {
         "macos-latest": 7,
-        "ubuntu-latest": 6,
+        "ubuntu-latest": 5,
         "windows-latest": 6
       },
       "fs-guard.spec.ts": {
         "ubuntu-latest": 2,
-        "windows-latest": 7,
+        "windows-latest": 4,
         "macos-latest": 7
       },
       "group-export-conformance.spec.ts": {
-        "ubuntu-latest": 28,
-        "windows-latest": 17,
+        "ubuntu-latest": 22,
+        "windows-latest": 25,
         "macos-latest": 29
       },
       "group-export-nested.spec.ts": {
-        "ubuntu-latest": 9,
+        "ubuntu-latest": 12,
         "windows-latest": 10,
         "macos-latest": 13
       },
       "group-media-pool.spec.ts": {
-        "ubuntu-latest": 14,
-        "windows-latest": 12,
+        "ubuntu-latest": 15,
+        "windows-latest": 14,
         "macos-latest": 18
       },
       "group-render-nested.spec.ts": {
-        "ubuntu-latest": 9,
-        "windows-latest": 5,
+        "ubuntu-latest": 6,
+        "windows-latest": 6,
         "macos-latest": 8
       },
       "group-timeline.spec.ts": {
-        "ubuntu-latest": 21,
+        "ubuntu-latest": 22,
         "windows-latest": 18,
         "macos-latest": 32
       },
       "hardware-diagnostics.spec.ts": {
         "macos-latest": 11,
         "ubuntu-latest": 12,
-        "windows-latest": 7
+        "windows-latest": 8
       },
       "highlights.spec.ts": {
-        "macos-latest": 16,
+        "macos-latest": 10,
         "ubuntu-latest": 7,
-        "windows-latest": 8
+        "windows-latest": 7
       },
       "history-panel.spec.ts": {
         "ubuntu-latest": 5,
-        "windows-latest": 5,
+        "windows-latest": 6,
         "macos-latest": 8
       },
       "import-reopen.spec.ts": {
         "ubuntu-latest": 1,
-        "windows-latest": 2,
+        "windows-latest": 3,
         "macos-latest": 3
       },
       "keyframe-batch.spec.ts": {
-        "ubuntu-latest": 21,
-        "windows-latest": 21,
+        "ubuntu-latest": 18,
+        "windows-latest": 29,
         "macos-latest": 32
       },
       "keyframe-color.spec.ts": {
-        "ubuntu-latest": 12,
+        "ubuntu-latest": 13,
         "windows-latest": 7,
         "macos-latest": 13
       },
       "keyframe-conformance.spec.ts": {
         "ubuntu-latest": 36,
-        "windows-latest": 31,
+        "windows-latest": 28,
         "macos-latest": 58
       },
       "keyframe-effects.spec.ts": {
-        "ubuntu-latest": 14,
-        "windows-latest": 14,
+        "ubuntu-latest": 16,
+        "windows-latest": 18,
         "macos-latest": 22
       },
       "layout-theme.spec.ts": {
-        "ubuntu-latest": 29,
-        "windows-latest": 35,
+        "ubuntu-latest": 30,
+        "windows-latest": 55,
         "macos-latest": 50
       },
       "link-duplicate.spec.ts": {
-        "ubuntu-latest": 5,
-        "windows-latest": 6,
+        "ubuntu-latest": 6,
+        "windows-latest": 14,
         "macos-latest": 8
       },
       "link-override.spec.ts": {
-        "ubuntu-latest": 11,
+        "ubuntu-latest": 8,
         "windows-latest": 6,
         "macos-latest": 9
       },
       "link-visibility.spec.ts": {
         "ubuntu-latest": 6,
-        "windows-latest": 6,
+        "windows-latest": 5,
         "macos-latest": 11
       },
       "mcp-editing-workflow.spec.ts": {
-        "ubuntu-latest": 7,
-        "windows-latest": 6,
+        "ubuntu-latest": 5,
+        "windows-latest": 7,
         "macos-latest": 9
       },
       "mcp-export.spec.ts": {
-        "ubuntu-latest": 18,
-        "windows-latest": 17,
+        "ubuntu-latest": 26,
+        "windows-latest": 27,
         "macos-latest": 29
       },
       "mcp-flip.spec.ts": {
@@ -355,18 +370,18 @@
         "windows-latest": 5
       },
       "mcp-server.spec.ts": {
-        "ubuntu-latest": 9,
-        "windows-latest": 9,
+        "ubuntu-latest": 8,
+        "windows-latest": 10,
         "macos-latest": 6
       },
       "media-gif-animated.spec.ts": {
         "ubuntu-latest": 18,
-        "windows-latest": 20,
+        "windows-latest": 21,
         "macos-latest": 37
       },
       "media-image-preview.spec.ts": {
         "ubuntu-latest": 4,
-        "windows-latest": 5,
+        "windows-latest": 6,
         "macos-latest": 8
       },
       "media-import.spec.ts": {
@@ -380,14 +395,14 @@
         "macos-latest": 2
       },
       "menu.spec.ts": {
-        "macos-latest": 11,
+        "macos-latest": 9,
         "ubuntu-latest": 0,
         "windows-latest": 0
       },
       "model-settings.spec.ts": {
-        "macos-latest": 23,
+        "macos-latest": 20,
         "ubuntu-latest": 14,
-        "windows-latest": 16
+        "windows-latest": 20
       },
       "motif-bake.spec.ts": {
         "windows-latest": 0,
@@ -395,49 +410,49 @@
         "macos-latest": 0
       },
       "motif-bitmap-capture.spec.ts": {
-        "macos-latest": 10,
-        "ubuntu-latest": 7,
-        "windows-latest": 7
+        "macos-latest": 9,
+        "ubuntu-latest": 8,
+        "windows-latest": 9
       },
       "motif-capture-first-frame.spec.ts": {
-        "macos-latest": 17,
-        "ubuntu-latest": 13,
-        "windows-latest": 14
+        "macos-latest": 20,
+        "ubuntu-latest": 11,
+        "windows-latest": 15
       },
       "motif-capture-load.spec.ts": {
         "macos-latest": 23,
-        "ubuntu-latest": 20,
+        "ubuntu-latest": 19,
         "windows-latest": 21
       },
       "motif-capture-revisions.spec.ts": {
-        "macos-latest": 6,
-        "ubuntu-latest": 5,
+        "macos-latest": 7,
+        "ubuntu-latest": 4,
         "windows-latest": 6
       },
       "motif-capture-small.spec.ts": {
-        "macos-latest": 14,
-        "ubuntu-latest": 8,
-        "windows-latest": 11
+        "macos-latest": 16,
+        "ubuntu-latest": 9,
+        "windows-latest": 12
       },
       "motif-capture-versions.spec.ts": {
-        "macos-latest": 15,
+        "macos-latest": 13,
         "ubuntu-latest": 9,
         "windows-latest": 11
       },
       "motif-capture.spec.ts": {
         "macos-latest": 6,
-        "ubuntu-latest": 4,
-        "windows-latest": 4
+        "ubuntu-latest": 3,
+        "windows-latest": 5
       },
       "motif-codecs.spec.ts": {
-        "macos-latest": 36,
-        "ubuntu-latest": 25,
-        "windows-latest": 25
+        "macos-latest": 34,
+        "ubuntu-latest": 21,
+        "windows-latest": 26
       },
       "motif-export.spec.ts": {
-        "macos-latest": 25,
+        "macos-latest": 23,
         "ubuntu-latest": 16,
-        "windows-latest": 19
+        "windows-latest": 23
       },
       "motif-frame-reader.spec.ts": {
         "windows-latest": 0,
@@ -450,12 +465,12 @@
         "macos-latest": 0
       },
       "motif-library.spec.ts": {
-        "ubuntu-latest": 9,
-        "windows-latest": 8,
+        "ubuntu-latest": 7,
+        "windows-latest": 11,
         "macos-latest": 16
       },
       "motif-lifecycle.spec.ts": {
-        "macos-latest": 6,
+        "macos-latest": 7,
         "ubuntu-latest": 4,
         "windows-latest": 5
       },
@@ -465,8 +480,8 @@
         "macos-latest": 0
       },
       "motif-params-page.spec.ts": {
-        "ubuntu-latest": 17,
-        "windows-latest": 22,
+        "ubuntu-latest": 24,
+        "windows-latest": 25,
         "macos-latest": 22
       },
       "motif-partial-bake.spec.ts": {
@@ -477,31 +492,31 @@
       "motif-preview-hold.spec.ts": {
         "macos-latest": 13,
         "ubuntu-latest": 10,
-        "windows-latest": 11
+        "windows-latest": 21
       },
       "motif-preview.spec.ts": {
         "macos-latest": 7,
         "ubuntu-latest": 5,
-        "windows-latest": 5
+        "windows-latest": 6
       },
       "motif-protocol.spec.ts": {
         "ubuntu-latest": 1,
-        "windows-latest": 1,
+        "windows-latest": 3,
         "macos-latest": 2
       },
       "motif-trust.spec.ts": {
-        "macos-latest": 57,
-        "ubuntu-latest": 42,
-        "windows-latest": 53
+        "macos-latest": 70,
+        "ubuntu-latest": 44,
+        "windows-latest": 59
       },
       "motif-workspace.spec.ts": {
         "ubuntu-latest": 5,
-        "windows-latest": 6,
+        "windows-latest": 7,
         "macos-latest": 5
       },
       "motion-path.spec.ts": {
-        "ubuntu-latest": 17,
-        "windows-latest": 18,
+        "ubuntu-latest": 18,
+        "windows-latest": 31,
         "macos-latest": 24
       },
       "move-to-composition.spec.ts": {
@@ -510,13 +525,18 @@
         "macos-latest": 7
       },
       "native-shims.spec.ts": {
-        "macos-latest": 12,
-        "ubuntu-latest": 2,
-        "windows-latest": 6
+        "macos-latest": 11,
+        "ubuntu-latest": 3,
+        "windows-latest": 7
+      },
+      "native-viewer.spec.ts": {
+        "macos-latest": 0,
+        "ubuntu-latest": 0,
+        "windows-latest": 0
       },
       "pauses.spec.ts": {
         "ubuntu-latest": 27,
-        "windows-latest": 32,
+        "windows-latest": 38,
         "macos-latest": 58
       },
       "perfhud.spec.ts": {
@@ -525,24 +545,29 @@
         "macos-latest": 0
       },
       "performance-settings.spec.ts": {
-        "macos-latest": 35,
-        "ubuntu-latest": 24,
+        "macos-latest": 31,
+        "ubuntu-latest": 25,
         "windows-latest": 28
       },
       "playhead-restack.spec.ts": {
-        "ubuntu-latest": 19,
-        "windows-latest": 11,
+        "ubuntu-latest": 16,
+        "windows-latest": 12,
         "macos-latest": 15
       },
       "popup-overflow.spec.ts": {
-        "macos-latest": 12,
-        "ubuntu-latest": 9,
-        "windows-latest": 10
+        "macos-latest": 14,
+        "ubuntu-latest": 10,
+        "windows-latest": 11
       },
       "preview-canvas-layout.spec.ts": {
-        "ubuntu-latest": 31,
-        "windows-latest": 12,
+        "ubuntu-latest": 18,
+        "windows-latest": 13,
         "macos-latest": 14
+      },
+      "preview-gpu-loss.spec.ts": {
+        "windows-latest": 0,
+        "ubuntu-latest": 0,
+        "macos-latest": 0
       },
       "preview-gpu-order.spec.ts": {
         "windows-latest": 0,
@@ -550,9 +575,9 @@
         "macos-latest": 0
       },
       "preview-grid.spec.ts": {
-        "macos-latest": 39,
-        "ubuntu-latest": 26,
-        "windows-latest": 27
+        "macos-latest": 44,
+        "ubuntu-latest": 27,
+        "windows-latest": 34
       },
       "preview-hw-color.spec.ts": {
         "windows-latest": 0,
@@ -565,9 +590,9 @@
         "macos-latest": 0
       },
       "preview-lite-color.spec.ts": {
-        "macos-latest": 33,
-        "ubuntu-latest": 36,
-        "windows-latest": 23
+        "macos-latest": 39,
+        "ubuntu-latest": 29,
+        "windows-latest": 27
       },
       "preview-motif-raster-gc.spec.ts": {
         "windows-latest": 0,
@@ -579,20 +604,25 @@
         "ubuntu-latest": 0,
         "macos-latest": 0
       },
+      "preview-past-end.spec.ts": {
+        "macos-latest": 21,
+        "ubuntu-latest": 19,
+        "windows-latest": 15
+      },
       "preview-reopen-stress.spec.ts": {
         "windows-latest": 0,
         "ubuntu-latest": 0,
         "macos-latest": 0
       },
       "preview-sw-color.spec.ts": {
-        "macos-latest": 120,
-        "ubuntu-latest": 117,
-        "windows-latest": 71
+        "macos-latest": 103,
+        "ubuntu-latest": 96,
+        "windows-latest": 82
       },
       "preview-sw-conformance.spec.ts": {
-        "macos-latest": 20,
-        "ubuntu-latest": 12,
-        "windows-latest": 9
+        "macos-latest": 13,
+        "ubuntu-latest": 10,
+        "windows-latest": 12
       },
       "preview-sw-families.spec.ts": {
         "windows-latest": 0,
@@ -600,24 +630,24 @@
         "macos-latest": 0
       },
       "preview-sync.spec.ts": {
-        "macos-latest": 9,
+        "macos-latest": 10,
         "ubuntu-latest": 6,
-        "windows-latest": 6
+        "windows-latest": 8
       },
       "project-fonts.spec.ts": {
-        "macos-latest": 84,
-        "ubuntu-latest": 58,
-        "windows-latest": 61
+        "macos-latest": 83,
+        "ubuntu-latest": 52,
+        "windows-latest": 64
       },
       "project-motifs.spec.ts": {
-        "macos-latest": 23,
-        "ubuntu-latest": 13,
-        "windows-latest": 13
+        "macos-latest": 18,
+        "ubuntu-latest": 11,
+        "windows-latest": 16
       },
       "project-pack.spec.ts": {
-        "macos-latest": 9,
-        "ubuntu-latest": 6,
-        "windows-latest": 6
+        "macos-latest": 10,
+        "ubuntu-latest": 5,
+        "windows-latest": 7
       },
       "property-panel.spec.ts": {
         "ubuntu-latest": 4,
@@ -626,46 +656,51 @@
       },
       "publication-protocol.spec.ts": {
         "ubuntu-latest": 8,
-        "windows-latest": 9,
+        "windows-latest": 19,
         "macos-latest": 12
       },
+      "recording.spec.ts": {
+        "macos-latest": 0,
+        "ubuntu-latest": 90,
+        "windows-latest": 34
+      },
       "resource-machine.spec.ts": {
-        "macos-latest": 11,
-        "ubuntu-latest": 9,
-        "windows-latest": 5
+        "macos-latest": 14,
+        "ubuntu-latest": 7,
+        "windows-latest": 6
       },
       "resource-memory.spec.ts": {
-        "macos-latest": 2,
+        "macos-latest": 3,
         "ubuntu-latest": 1,
         "windows-latest": 2
       },
       "resource-recovery.spec.ts": {
-        "macos-latest": 108,
+        "macos-latest": 113,
         "ubuntu-latest": 107,
-        "windows-latest": 113
+        "windows-latest": 126
       },
       "resource-single-slot.spec.ts": {
-        "macos-latest": 25,
-        "ubuntu-latest": 40,
-        "windows-latest": 32
+        "macos-latest": 26,
+        "ubuntu-latest": 51,
+        "windows-latest": 43
       },
       "role-mixer-audition.spec.ts": {
-        "macos-latest": 14,
+        "macos-latest": 15,
         "ubuntu-latest": 12,
-        "windows-latest": 11
+        "windows-latest": 13
       },
       "safestorage.spec.ts": {
-        "macos-latest": 6,
+        "macos-latest": 5,
         "ubuntu-latest": 4,
         "windows-latest": 4
       },
       "save-failure-quit.spec.ts": {
         "macos-latest": 55,
-        "ubuntu-latest": 49,
-        "windows-latest": 48
+        "ubuntu-latest": 45,
+        "windows-latest": 56
       },
       "save-failure-status.spec.ts": {
-        "macos-latest": 11,
+        "macos-latest": 12,
         "ubuntu-latest": 10,
         "windows-latest": 11
       },
@@ -674,48 +709,53 @@
         "windows-latest": 10,
         "macos-latest": 13
       },
+      "shortcuts.spec.ts": {
+        "macos-latest": 68,
+        "ubuntu-latest": 46,
+        "windows-latest": 54
+      },
       "shots-panel.spec.ts": {
-        "ubuntu-latest": 5,
-        "windows-latest": 6,
+        "ubuntu-latest": 6,
+        "windows-latest": 8,
         "macos-latest": 11
       },
       "single-instance.spec.ts": {
-        "macos-latest": 8,
-        "ubuntu-latest": 3,
+        "macos-latest": 7,
+        "ubuntu-latest": 2,
         "windows-latest": 3
       },
       "smoke.spec.ts": {
-        "macos-latest": 3,
+        "macos-latest": 2,
         "ubuntu-latest": 1,
         "windows-latest": 2
       },
       "status-bar-layout.spec.ts": {
-        "macos-latest": 41,
-        "ubuntu-latest": 32,
-        "windows-latest": 25
+        "macos-latest": 33,
+        "ubuntu-latest": 26,
+        "windows-latest": 31
       },
       "subtitle-pool-drop.spec.ts": {
-        "ubuntu-latest": 5,
+        "ubuntu-latest": 4,
         "windows-latest": 5,
         "macos-latest": 5
       },
       "text-box-cjk-export.spec.ts": {
-        "ubuntu-latest": 6,
+        "ubuntu-latest": 7,
         "windows-latest": 7,
         "macos-latest": 8
       },
       "text-box-gizmo.spec.ts": {
-        "ubuntu-latest": 16,
-        "windows-latest": 16,
+        "ubuntu-latest": 14,
+        "windows-latest": 15,
         "macos-latest": 23
       },
       "text-correction.spec.ts": {
         "ubuntu-latest": 14,
-        "windows-latest": 16,
+        "windows-latest": 19,
         "macos-latest": 24
       },
       "text-shadow.spec.ts": {
-        "ubuntu-latest": 2,
+        "ubuntu-latest": 1,
         "windows-latest": 2,
         "macos-latest": 4
       },
@@ -725,28 +765,33 @@
         "macos-latest": 13
       },
       "time-remapping.spec.ts": {
-        "ubuntu-latest": 21,
-        "windows-latest": 17,
+        "ubuntu-latest": 18,
+        "windows-latest": 21,
         "macos-latest": 20
       },
       "timeline-drop-strip.spec.ts": {
-        "ubuntu-latest": 5,
-        "windows-latest": 5,
+        "ubuntu-latest": 4,
+        "windows-latest": 6,
         "macos-latest": 5
       },
+      "timeline-fixed-rows-follow-scroll.spec.ts": {
+        "macos-latest": 13,
+        "ubuntu-latest": 10,
+        "windows-latest": 13
+      },
       "timeline-layout.spec.ts": {
-        "ubuntu-latest": 74,
-        "windows-latest": 24,
+        "ubuntu-latest": 46,
+        "windows-latest": 35,
         "macos-latest": 17
       },
       "timeline-markers.spec.ts": {
-        "ubuntu-latest": 24,
-        "windows-latest": 20,
+        "ubuntu-latest": 18,
+        "windows-latest": 23,
         "macos-latest": 21
       },
       "timeline-marquee.spec.ts": {
         "ubuntu-latest": 18,
-        "windows-latest": 22,
+        "windows-latest": 24,
         "macos-latest": 22
       },
       "timeline-raise-to-strip.spec.ts": {
@@ -755,42 +800,47 @@
         "macos-latest": 5
       },
       "timeline-ripple-delete.spec.ts": {
-        "ubuntu-latest": 45,
-        "windows-latest": 33,
+        "ubuntu-latest": 33,
+        "windows-latest": 35,
         "macos-latest": 27
       },
       "timeline-selection-focus.spec.ts": {
-        "macos-latest": 9,
+        "macos-latest": 10,
         "ubuntu-latest": 7,
-        "windows-latest": 7
+        "windows-latest": 8
       },
       "timeline-snap-feedback.spec.ts": {
-        "macos-latest": 103,
-        "ubuntu-latest": 70,
-        "windows-latest": 78
+        "macos-latest": 117,
+        "ubuntu-latest": 71,
+        "windows-latest": 92
       },
       "timeline-split-delete-race.spec.ts": {
-        "ubuntu-latest": 9,
+        "ubuntu-latest": 6,
         "windows-latest": 6,
         "macos-latest": 6
       },
+      "timeline-window.spec.ts": {
+        "macos-latest": 17,
+        "ubuntu-latest": 11,
+        "windows-latest": 13
+      },
       "track-reorder.spec.ts": {
-        "ubuntu-latest": 13,
+        "ubuntu-latest": 12,
         "windows-latest": 12,
         "macos-latest": 14
       },
       "transitions-wysiwyg.spec.ts": {
-        "ubuntu-latest": 48,
-        "windows-latest": 26,
+        "ubuntu-latest": 31,
+        "windows-latest": 28,
         "macos-latest": 27
       },
       "ts-actor-flip.spec.ts": {
-        "ubuntu-latest": 2,
+        "ubuntu-latest": 1,
         "windows-latest": 2,
         "macos-latest": 2
       },
       "ts-actor-motif-flip.spec.ts": {
-        "ubuntu-latest": 5,
+        "ubuntu-latest": 6,
         "windows-latest": 6,
         "macos-latest": 6
       },
@@ -800,45 +850,50 @@
         "macos-latest": 2
       },
       "vlm-settings.spec.ts": {
-        "macos-latest": 4,
+        "macos-latest": 5,
         "ubuntu-latest": 1,
-        "windows-latest": 3
+        "windows-latest": 4
+      },
+      "white-balance-gamma.spec.ts": {
+        "macos-latest": 13,
+        "ubuntu-latest": 7,
+        "windows-latest": 7
       },
       "window-chrome-frameless.spec.ts": {
         "macos-latest": 0,
         "ubuntu-latest": 6,
-        "windows-latest": 5
+        "windows-latest": 4
       },
       "window-chrome.spec.ts": {
-        "macos-latest": 16,
-        "ubuntu-latest": 11,
-        "windows-latest": 11
+        "macos-latest": 14,
+        "ubuntu-latest": 9,
+        "windows-latest": 14
       },
       "window-geometry.spec.ts": {
-        "macos-latest": 18,
-        "ubuntu-latest": 12,
-        "windows-latest": 9
+        "macos-latest": 15,
+        "ubuntu-latest": 9,
+        "windows-latest": 11
       },
       "window-visible.spec.ts": {
-        "macos-latest": 2,
+        "macos-latest": 3,
         "ubuntu-latest": 1,
         "windows-latest": 2
       }
     },
     "serial": {
-      "macos-latest": 631,
+      "macos-latest": 517,
       "ubuntu-latest": 329,
-      "windows-latest": 332
+      "windows-latest": 364
     },
     "package": {
-      "windows-latest": 107,
-      "ubuntu-latest": 128,
-      "macos-latest": 123
+      "macos-latest": 193,
+      "windows-latest": 96,
+      "ubuntu-latest": 138
     },
     "decodeBench": {
-      "windows-latest": 26,
-      "ubuntu-latest": 18,
-      "macos-latest": 28
+      "macos-latest": 24,
+      "ubuntu-latest": 15,
+      "windows-latest": 28
     }
   }
 }

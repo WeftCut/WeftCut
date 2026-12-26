@@ -6,9 +6,9 @@ import type { WebContents } from 'electron'
 /** The document currently loaded in one `WebContents`. */
 export interface DocumentOwner {
   /** Runs `gone` once when the document goes away: the contents is destroyed,
-   * its render process is gone, or its main frame starts loading another
-   * document (reload included). Returns the unsubscribe; calling it after
-   * `gone` ran is a no-op. */
+   * its render process is gone, or its main frame commits another document
+   * (reload included). Returns the unsubscribe; calling it after `gone` ran is
+   * a no-op. */
   onGone(gone: () => void): () => void
 }
 
@@ -44,21 +44,21 @@ function track(contents: WebContents): Tracked {
       catch (error) { console.warn('[main] document owner cleanup failed', error) }
     }
   }
-  const navigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
-    if (details.isMainFrame && !details.isSameDocument) fire()
-  }
   const entry: Tracked = {
     callbacks: new Set(),
     detach: () => {
       tracked.delete(contents)
       contents.removeListener('destroyed', fire)
       contents.removeListener('render-process-gone', fire)
-      contents.removeListener('did-start-navigation', navigation)
+      contents.removeListener('did-navigate', fire)
     },
   }
   tracked.set(contents, entry)
   contents.once('destroyed', fire)
   contents.once('render-process-gone', fire)
-  contents.on('did-start-navigation', navigation)
+  // The outgoing document keeps running, and asking, from the start of a
+  // navigation until the commit; a cancelled navigation never commits. Only
+  // `did-navigate` (main frame, another document) separates the two documents.
+  contents.once('did-navigate', fire)
   return entry
 }

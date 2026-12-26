@@ -87,7 +87,7 @@ import { UnsupportedClipCard } from "./UnsupportedClipCard";
 import type { PixiPreviewHandle } from "./pixiPreviewFlag";
 import { useExportPreviewSuspension } from "./exportPreviewSuspension";
 import { paceSystemTicker } from "./pixiSystemTicker";
-import { webgpuDeviceOf } from "./webgpuDevice";
+import { presentedDevices } from "./webgpuDevice";
 import {
   setPixiPresentationVisible,
 } from "./previewPresentation";
@@ -101,6 +101,10 @@ interface Props {
   previewDecodableOf?: ((mediaId: string) => boolean) | undefined;
   visible?: boolean;
   backgroundExportActive?: boolean;
+  /// Pixi replaced its GPU device after losing the old one (a GPU process
+  /// crash, a driver reset). Everything this preview holds on the GPU belonged
+  /// to the old device, so the owner mounts a fresh preview in its place.
+  onDeviceReplaced?: (() => void) | undefined;
 }
 
 const LOG = "[weftcut/pixi]";
@@ -205,7 +209,7 @@ function sameHostBox(a: HostBox, b: HostBox): boolean {
 }
 
 export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPreview(
-  { previewDecodableOf, visible = true, backgroundExportActive = false },
+  { previewDecodableOf, visible = true, backgroundExportActive = false, onDeviceReplaced },
   ref,
 ) {
   const { t } = useTranslation();
@@ -221,6 +225,8 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
+  const deviceReplacedRef = useRef(onDeviceReplaced);
+  deviceReplacedRef.current = onDeviceReplaced;
   // Yield synchronously so preparation cannot race a React render to decoder
   // admission. Async onInit reads the same hold before starting its ticker.
   useLayoutEffect(() => useExportPreviewSuspension.subscribe(({ by }) => {
@@ -318,8 +324,9 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
   // Compositor and PlaybackEngine against it.
   const handleInit = useCallback(
     (app: Application) => {
-      // The device dies one microtask after Pixi's own teardown, and not a
-      // moment sooner. @pixi/react destroys the Application asynchronously
+      // Every device this Application presented from (the first, and each one
+      // Pixi restored after a loss) dies one microtask after Pixi's own
+      // teardown, and not a moment sooner. @pixi/react destroys the Application asynchronously
       // after this component's cleanup; inside that one synchronous
       // `Application.destroy()` Pixi destroys the stage, then the renderer, and
       // the stage's `destroyed` event is the public hook in between — the
@@ -327,7 +334,9 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
       // Pixi has released the canvas swap chain and its textures reproduces the
       // Electron 44 freeze exactly as leaving it to the garbage collector does.
       // See docs/notes/electron-chromium-behavior.md.
-      const device = webgpuDeviceOf(app.renderer);
+      const devices = presentedDevices(app.renderer, () => {
+        if (applicationRef.current === app) deviceReplacedRef.current?.();
+      });
       app.stage.once("destroyed", () => queueMicrotask(() => {
         try {
           // @pixi/react calls app.destroy() without renderer options. Drain
@@ -335,7 +344,7 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
           // Preview is this realm's only Application; exports own Workers.
           GlobalResourceRegistry.release();
         } finally {
-          device?.destroy();
+          for (const device of devices) device.destroy();
         }
       }));
       // LANDMINE: the Compositor and PlaybackEngine live exactly as long as

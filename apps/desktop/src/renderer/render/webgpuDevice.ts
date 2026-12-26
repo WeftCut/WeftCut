@@ -19,6 +19,23 @@ export function webgpuDeviceOf(renderer: unknown): GPUDevice | null {
   return gpu?.device ?? null;
 }
 
+/// Follows the devices `renderer` presents from: the one it has now and each
+/// one Pixi's restore installs after a loss (`contextChange`). `replaced` runs
+/// at each such restore. The returned list is live and is what the owner
+/// destroys after Pixi's teardown: the restored device needs it as much as the
+/// first one did, and destroying a lost one is harmless.
+export function presentedDevices(renderer: unknown, replaced?: () => void): readonly GPUDevice[] {
+  const devices: GPUDevice[] = [];
+  const adopt = (): void => {
+    const device = webgpuDeviceOf(renderer);
+    if (device && !devices.includes(device)) devices.push(device);
+  };
+  adopt();
+  (renderer as { runners?: { contextChange?: { add(item: { contextChange(): void }): void } } } | null | undefined)
+    ?.runners?.contextChange?.add({ contextChange: () => { adopt(); replaced?.(); } });
+  return devices;
+}
+
 const guarded = new WeakSet<GPUDevice>();
 
 /// Makes `copyExternalImageToTexture` on `device`'s queue a no-op once the

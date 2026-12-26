@@ -6,7 +6,7 @@ import { PreviewAudioEngine } from "./PreviewAudioEngine";
 import { useProjectStore } from "../../state/projectStore";
 import { previewRenderTargetId, useCompositionAnchorStore } from "../../state/compositionAnchorStore";
 import { previewLocalUs, setPlayheadFromPreview } from "../../state/playheadProjection";
-import { playheadTimeUs } from "../../state/playheadStore";
+import { playheadTimeUs, setPlayheadTimeUs } from "../../state/playheadStore";
 import { layerFxState, readyAudioPath, useAudioFxStore } from "../../state/audioFxStore";
 import { registerTransport, releaseTransport, setTransportSnapshot } from "../../state/playbackStore";
 import { subscribeRoleGainOverrides } from "./roleGainOverrides";
@@ -48,11 +48,15 @@ export function startPreviewAudioSession(): () => void {
     const nextTarget = previewRenderTargetId();
     const nextProjectId = summary?.project_id ?? null;
     const retarget = target !== nextTarget || projectId !== nextProjectId;
+    const replaced = projectId !== undefined && projectId !== nextProjectId;
+    // The transport's own emits are muted during a sync, so a replaced
+    // project moves the playhead here: both start the new project at zero.
+    if (replaced) setPlayheadTimeUs(0);
     const position = previewLocalUs(playheadTimeUs());
     syncing = true;
     try {
       engine.setProject(summary, nextTarget);
-      if (retarget) engine.seek(projectId !== undefined && projectId !== nextProjectId ? 0 : position);
+      if (retarget) engine.seek(replaced ? 0 : position);
       target = nextTarget; projectId = nextProjectId;
     } finally { syncing = false; }
   };
