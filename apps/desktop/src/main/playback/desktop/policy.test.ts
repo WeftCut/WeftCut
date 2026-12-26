@@ -15,7 +15,7 @@ test('the E2E viewer lead sizes every destination, queue and launch', async () =
   for (const mode of ['viewer', 'copy']) {
     for (const lead of [0, 1, 2]) {
       const { viewer, inspection } = await policy(mode, String(lead))
-      expect(viewer.policy).toMatchObject({ leadFrames: lead, pictureLead: 6, pictureBehind: 2 })
+      expect(viewer.policy).toMatchObject({ leadFrames: lead, pictureLead: 3, pictureBehind: 1 })
       expect(inspection.policy).toMatchObject({ pictureLead: 0, pictureBehind: 0 })
       const outputs = 1 + lead
       expect(viewer.outputCount).toBe(outputs)

@@ -301,7 +301,7 @@ fn blur_chain_on_supplied_pixels_keeps_clamps_and_order() {
         let _h = run.start(supplied::supplied(vec![layer], 1));
         let frame = run.picture();
         let want = filtered(SIZE, [1, 0, 3, 2], &chain, |x, y| {
-            working(pixels[(2 * y + x) as usize])
+            resident(pixels[(2 * y + x) as usize])
         });
         matches_image(&frame, &want);
         pictures.push(frame.bytes);
@@ -440,7 +440,9 @@ fn blur_of_group_uses_its_composite_and_the_childs_retimed_strength() {
     lock(&run.rasters).insert(1.into(), Arc::new(top.repeat(4)));
     let mut h = run.start(candidate(scene, OutputFormat::Rgba8));
     for (frame, strength) in [(run.picture(), 0.375), (run.seek(&mut h, 2, PERIOD), 1.125)] {
-        let ink = filtered(SIZE, [1, 0, 3, 2], &[(Blur, strength)], |_, _| working(top));
+        let ink = filtered(SIZE, [1, 0, 3, 2], &[(Blur, strength)], |_, _| {
+            resident(top)
+        });
         let want = filtered(SIZE, [0, 0, 4, 4], &[(Blur, 0.75)], |x, y| {
             let a = ink[(4 * y + x) as usize];
             let b = working([180, 112, 173, 255]);

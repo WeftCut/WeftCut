@@ -160,7 +160,7 @@ fn changing_device_decodes_the_still_again() {
     let next = other.graphics.configure_scene(
         &stage,
         Clock::manual().0,
-        s.gpu.take_stills(),
+        s.gpu.take_stills(LIMIT).unwrap(),
         || reused.get(),
         |event| {
             reused.set(event == StillEvent::Reused);

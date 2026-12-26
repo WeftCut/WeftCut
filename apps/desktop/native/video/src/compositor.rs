@@ -7,13 +7,14 @@ use super::{
 mod effects;
 mod filters;
 mod still;
-use super::scene::FramePlan;
+use super::{pictures::PictureFormat, scene::FramePlan};
+use std::time::Duration;
 pub use still::{StillError, StillEvent, StillFailure, Stills};
 use weftcut_color::{ColorChain, ColorDesc};
 pub use wgpu;
 use wgpu::*;
 
-/// Every picture composition writes to. `WORKING_BYTES` is its size in a quote.
+/// Half-float composition targets and deep resident pictures.
 pub const WORKING_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
 /// What the finished picture is handed over as. Both are premultiplied.
@@ -37,8 +38,9 @@ pub struct Pipeline {
     capture: Option<RenderPipeline>,
     neighbourhood: Option<RenderPipeline>,
     sampler: Sampler,
-    image: RenderPipeline,
-    image16: RenderPipeline,
+    picture: ImagePipeline,
+    image: ImagePipeline,
+    image16: ImagePipeline,
     output: Option<RenderPipeline>,
     planes: Vec<(PlaneLayout, ColorDesc, RenderPipeline)>,
 }
@@ -56,10 +58,13 @@ impl Commands {
     /// Submit recorded conversions when no draw follows, for example before
     /// committing a new decoder binding. A draw submits its own batch.
     pub fn submit(self) -> Result<()> {
+        self.submit_index().map(drop)
+    }
+
+    fn submit_index(self) -> Result<SubmissionIndex> {
         self.queue
             .submit([self.encoder.finish()])
-            .ok_or("submission failed")?;
-        Ok(())
+            .ok_or_else(|| "submission failed".into())
     }
 }
 
@@ -87,6 +92,28 @@ impl PlaneInput {
     /// The premultiplied working picture to sample after an upload.
     pub fn sample(&self) -> &Sample {
         &self.picture
+    }
+}
+
+#[derive(Clone)]
+struct ImagePipeline {
+    source: TextureFormat,
+    resident: TextureFormat,
+    pipeline: RenderPipeline,
+}
+
+impl ImagePipeline {
+    fn new(device: &Device, color: ColorDesc, resident: TextureFormat) -> Result<Self> {
+        let (load, source) = PictureFormat::from_source(color).select(
+            (PICTURE, TextureFormat::Rgba8Unorm),
+            (PICTURE16, TextureFormat::Rgba16Uint),
+        );
+        let pipeline = conversion(device, load, color, ColorDesc::WORKING, resident)?;
+        Ok(Self {
+            source,
+            resident,
+            pipeline,
+        })
     }
 }
 
@@ -126,6 +153,8 @@ pub struct Compositor {
     out: Option<Conversion>,
     resources: Vec<Sample>,
     stills: Stills,
+    picture_uploads: Vec<u64>,
+    picture_submission: Option<SubmissionIndex>,
 }
 
 impl Compositor {
@@ -174,7 +203,7 @@ impl Compositor {
         };
         let effects = effects::Effects::new(&mut gpu, snapshot)?;
         let mut compositor = Self::targets(gpu, width, height, prepared.images, snapshot, effects);
-        // Output changes can change the pipeline while the working texture stays valid.
+        // Output changes can change the pipeline while the resident texture stays valid.
         for (key, sample) in std::mem::take(&mut compositor.stills.pictures) {
             let sample = compositor.sample(&sample.view, &sample.view);
             compositor.stills.pictures.insert(key, sample);
@@ -191,9 +220,15 @@ impl Compositor {
                         texture.clone()
                     } else {
                         let pixels = prepared.decoded.remove(&id).ok_or("missing still pixels")?;
-                        let texture = compositor.convert_image(
+                        let format = if pixels.as_rgba16().is_some() {
+                            PictureFormat::Wide
+                        } else {
+                            PictureFormat::Rgba8
+                        };
+                        let (texture, _, _) = compositor.convert_image(
                             pixels.as_bytes(),
-                            pixels.as_rgba16().is_some(),
+                            format,
+                            &compositor.gpu.image,
                             resource.size(),
                         )?;
                         compositor.stills.insert(id, texture.clone());
@@ -219,46 +254,82 @@ impl Compositor {
         &self.stills
     }
 
-    /// Release views and bindings together with the working texture.
-    pub fn retain_pictures(&mut self, keep: impl Fn(crate::PictureId) -> bool) {
-        self.stills.retain_pictures(|key, _| keep(key));
+    /// Byte charges since the last wait. wgpu can release the actual textures
+    /// as soon as their submissions complete, even while playback is paused.
+    pub fn picture_uploads(&self) -> &[u64] {
+        &self.picture_uploads
     }
 
-    /// Convert validated packed rows with the same colour path as a file still.
+    /// Draws can still reference a departing texture even after its upload completes.
+    fn finish_pictures(&mut self, timeout: Duration) -> Result<()> {
+        if let Some(index) = &self.picture_submission {
+            self.device().poll(PollType::Wait {
+                submission_index: Some(index.clone()),
+                timeout: Some(timeout),
+            })?;
+            self.picture_submission = None;
+            self.picture_uploads.clear();
+        }
+        Ok(())
+    }
+
+    /// Release departing textures before allocating their replacements.
+    pub fn retain_pictures(
+        &mut self,
+        keep: impl Fn(crate::PictureId) -> bool,
+        timeout: Duration,
+    ) -> Result<()> {
+        if self.stills.pictures.keys().any(|&id| !keep(id)) {
+            self.finish_pictures(timeout)?;
+            self.stills.retain_pictures(|key, _| keep(key));
+        }
+        Ok(())
+    }
+
+    /// Submit validated rows. Dropping the source handle alone cannot free its slot.
     pub fn upload_picture(
         &mut self,
         key: crate::PictureId,
-        size: (u32, u32),
+        plan: &crate::PicturePlan,
         pixels: &[u8],
+        timeout: Duration,
     ) -> Result<()> {
-        let texture = self.convert_image(pixels, false, size)?;
+        if self.picture_uploads.len() == crate::MAX_PICTURE_UPLOADS {
+            self.finish_pictures(timeout)?;
+        }
+        let (texture, bytes, index) =
+            self.convert_image(pixels, plan.format, &self.gpu.picture, plan.extent)?;
+        self.picture_uploads.push(bytes);
+        self.picture_submission = Some(index);
         let view = self.view(&texture);
         self.stills.pictures.insert(key, self.sample(&view, &view));
         Ok(())
     }
 
     /// Move the reusable images into the next scene's handover at retirement.
-    pub fn take_stills(&mut self) -> Stills {
-        std::mem::take(&mut self.stills)
+    pub fn take_stills(&mut self, timeout: Duration) -> Result<Stills> {
+        self.finish_pictures(timeout)?;
+        Ok(std::mem::take(&mut self.stills))
     }
 
     fn compile(device: Device, queue: Queue, output: OutputFormat) -> Result<Pipeline> {
         let pipeline = effects::plain(&device);
-        let convert = |from, to, format| conversion(&device, PICTURE, from, to, format);
-        let image = convert(ColorDesc::SRGB_STRAIGHT, ColorDesc::WORKING, WORKING_FORMAT)?;
-        let image16 = conversion(
+        let picture =
+            ImagePipeline::new(&device, ColorDesc::SRGB_STRAIGHT, TextureFormat::Rgba8Unorm)?;
+        let image = ImagePipeline::new(&device, ColorDesc::SRGB_STRAIGHT, WORKING_FORMAT)?;
+        let image16 = ImagePipeline::new(
             &device,
-            PICTURE16,
             ColorDesc {
                 bits: Some(16),
                 ..ColorDesc::SRGB_STRAIGHT
             },
-            ColorDesc::WORKING,
             WORKING_FORMAT,
         )?;
         let output = match output {
             OutputFormat::Working => None,
-            OutputFormat::Rgba8 => Some(convert(
+            OutputFormat::Rgba8 => Some(conversion(
+                &device,
+                PICTURE,
                 ColorDesc::WORKING,
                 ColorDesc::RGBA8_PREMULTIPLIED,
                 TextureFormat::Rgba8Unorm,
@@ -277,6 +348,7 @@ impl Compositor {
             filtered: None,
             capture: None,
             neighbourhood: None,
+            picture,
             image,
             image16,
             output,
@@ -302,6 +374,8 @@ impl Compositor {
         let working = target(&gpu.device, width, height, WORKING_FORMAT, usage);
         let mut compositor = Self {
             stills,
+            picture_uploads: Vec::new(),
+            picture_submission: None,
             scene: std::sync::Arc::downgrade(&snapshot.scene),
             plan: FramePlan::new(snapshot),
             made: std::cell::Cell::new(1 + u64::from(effects.is_some())),
@@ -514,14 +588,12 @@ impl Compositor {
     fn convert_image(
         &self,
         pixels: &[u8],
-        wide: bool,
+        depth: PictureFormat,
+        rgba8: &ImagePipeline,
         (width, height): (u32, u32),
-    ) -> Result<Texture> {
-        let (format, pipeline) = if wide {
-            (TextureFormat::Rgba16Uint, &self.gpu.image16)
-        } else {
-            (TextureFormat::Rgba8Unorm, &self.gpu.image)
-        };
+    ) -> Result<(Texture, u64, SubmissionIndex)> {
+        let image = depth.select(rgba8, &self.gpu.image16);
+        let format = image.source;
         let row = width
             .checked_mul(
                 format
@@ -546,12 +618,21 @@ impl Compositor {
             source.size(),
         );
 
-        let to = self.working_image((width, height));
+        let to = target(
+            self.device(),
+            width,
+            height,
+            image.resident,
+            TextureUsages::TEXTURE_BINDING,
+        );
         let mut commands = self.commands();
-        self.conversion(pipeline, &[self.view(&source)], self.view(&to))
+        self.conversion(&image.pipeline, &[self.view(&source)], self.view(&to))
             .encode(&mut commands.encoder);
-        commands.submit()?;
-        Ok(to)
+        Ok((
+            to,
+            u64::from(row) * u64::from(height),
+            commands.submit_index()?,
+        ))
     }
 
     fn conversion(
@@ -739,7 +820,11 @@ impl Compositor {
         if let Some(out) = &self.out {
             out.encode(&mut commands.encoder);
         }
-        commands.submit()
+        let index = commands.submit_index()?;
+        if !self.stills.pictures.is_empty() {
+            self.picture_submission = Some(index);
+        }
+        Ok(())
     }
 
     /// Canvas dimensions in pixels.
@@ -948,7 +1033,7 @@ mod tests {
     #[test]
     fn quoted_pixel_sizes_are_those_of_the_formats() {
         let bytes = |format: TextureFormat| format.block_copy_size(None).map(u64::from);
-        assert_eq!(bytes(TextureFormat::Rgba16Uint), Some(crate::STILL_BYTES));
+        assert_eq!(bytes(TextureFormat::Rgba16Uint), Some(crate::RGBA16_BYTES));
         assert_eq!(bytes(WORKING_FORMAT), Some(crate::WORKING_BYTES));
         assert_eq!(bytes(TextureFormat::Rgba8Unorm), Some(crate::RGBA8_BYTES));
     }

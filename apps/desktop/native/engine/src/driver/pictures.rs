@@ -108,7 +108,11 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
                 .and_then(Renderer::surface)
                 .ok_or(INVALID)?;
             let wanted = self.stage.snapshot.resident_pictures(index, window);
-            surface.gpu.retain_pictures(|id| wanted.contains(&id));
+            surface.graphics.render(
+                surface
+                    .gpu
+                    .retain_pictures(|id| wanted.contains(&id), surface.gpu_timeout()),
+            )?;
             surface.gpu.stills().pictures()
         };
         let needed = |id: PictureId| {
@@ -255,11 +259,20 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             let Input::Received(pixels, read) = pending.input else {
                 unreachable!()
             };
-            let extent = snapshot.pictures()[&key.key].extent;
+            let plan = &snapshot.pictures()[&key.key];
             let start = Instant::now();
-            surface
-                .graphics
-                .render(surface.gpu.upload_picture(key, extent, &pixels))?;
+            surface.graphics.render(surface.gpu.upload_picture(
+                key,
+                plan,
+                &pixels,
+                surface.gpu_timeout(),
+            ))?;
+            #[cfg(test)]
+            assert_picture_quote(
+                snapshot,
+                surface.gpu.stills().pictures().iter(),
+                surface.gpu.picture_uploads(),
+            );
             let stats = &mut self.pictures.stats;
             stats.peak = stats.peak.max(surface.gpu.stills().pictures().len());
             if let Some(read) = read {
@@ -295,12 +308,32 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
 }
 
 #[cfg(test)]
+fn assert_picture_quote<'a>(
+    snapshot: &Snapshot,
+    held: impl Iterator<Item = (&'a PictureId, &'a weftcut_video::compositor::Sample)>,
+    uploads: &[u64],
+) {
+    assert!(uploads.len() <= weftcut_video::MAX_PICTURE_UPLOADS);
+    let mut bytes: u64 = uploads.iter().sum();
+    for (key, sample) in held {
+        let t = sample.texture();
+        assert_eq!(
+            (t.width(), t.height()),
+            snapshot.pictures()[&key.key].extent
+        );
+        bytes += u64::from(t.width())
+            * u64::from(t.height())
+            * u64::from(t.format().block_copy_size(None).unwrap());
+    }
+    assert!(bytes <= snapshot.demand().picture_bytes);
+}
+
+#[cfg(test)]
 impl Driver<Video, MemoryBinding> {
     pub(crate) fn resident_pictures(&self) -> Vec<u64> {
         self.resident_ids().iter().map(|id| id.key).collect()
     }
     pub(crate) fn resident_ids(&self) -> Vec<PictureId> {
-        use weftcut_video::{STILL_BYTES, WORKING_BYTES};
         let mut keys = vec![];
         for scene in self.current.iter().chain(&self.candidate) {
             let live = scene
@@ -313,18 +346,9 @@ impl Driver<Video, MemoryBinding> {
                 .pictures()
                 .iter()
                 .chain(live.into_iter().flat_map(|s| s.gpu.stills().pictures()));
-            let mut bytes = 0;
-            for (&key, sample) in held {
-                let t = sample.texture();
-                assert_eq!(
-                    (t.width(), t.height()),
-                    scene.stage.snapshot.pictures()[&key.key].extent
-                );
-                bytes +=
-                    u64::from(t.width()) * u64::from(t.height()) * (WORKING_BYTES + STILL_BYTES);
-                keys.push(key);
-            }
-            assert!(bytes <= scene.stage.snapshot.demand().picture_bytes);
+            let uploads = live.map_or(&[][..], |s| s.gpu.picture_uploads());
+            assert_picture_quote(&scene.stage.snapshot, held.clone(), uploads);
+            keys.extend(held.map(|(&key, _)| key));
         }
         keys.sort_unstable();
         keys

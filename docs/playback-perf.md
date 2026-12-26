@@ -316,15 +316,16 @@ the frame budget and the signed p1/p50 arrival margins.
 
 Margin counts root frames from the predicted page clock at installation
 to the frame's first use. The engine draws ahead of that clock, so its
-own lead contributes to the margin. With `--lead 2` and `--picture-lead 6`,
-a prompt upload can arrive eight frames early. A negative margin means
+own lead contributes to the margin. With `--lead 2` and `--picture-lead 3`,
+a prompt upload can arrive five frames early. A negative margin means
 the page clock has already passed first use.
 
 Packed cache hits contribute uploads without reads. Fully resident loops
 can have no uploads.
 Empty distributions print a dash. Tail percentiles cannot be added.
-The quoted bytes are the planned peak including conversion allowance.
-The observed peak counts simultaneous working textures. Neither measures
+The quoted bytes include the peak of the window's distinct premultiplied
+textures at the packed resolution plus one largest upload texture for
+the scene. The observed peak counts simultaneous resident textures. Neither measures
 driver allocations.
 
 After pause the benchmark seeks to the empty lead-in, then to an interior

@@ -272,7 +272,10 @@ impl Video {
         stop(&mut self.workers, c, &mut failures);
         if failures.is_empty() {
             if let Some(s) = &mut self.surface {
-                handover.stills = s.gpu.take_stills();
+                match s.graphics.render(s.gpu.take_stills(s.gpu_timeout())) {
+                    Ok(stills) => handover.stills = stills,
+                    Err(e) => failures.push(e),
+                }
             }
         }
         (handover, failures)

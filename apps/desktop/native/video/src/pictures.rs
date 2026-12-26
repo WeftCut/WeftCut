@@ -1,10 +1,56 @@
 //! Root frame ranges for supplied images and the peak of their residency windows.
 use crate::{
-    description::PictureSource, scene::Size, timing::Clock, PlanError, Snapshot, STILL_BYTES,
-    WORKING_BYTES,
+    description::PictureSource, scene::Size, timing::Clock, PlanError, Snapshot, RGBA16_BYTES,
+    RGBA8_BYTES, WORKING_BYTES,
 };
 use std::{collections::BTreeMap, ops::Range};
+use weftcut_color::ColorDesc;
 use weftcut_playback::Grid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PictureFormat {
+    Rgba8,
+    Wide,
+}
+
+impl PictureFormat {
+    pub(crate) fn from_source(color: ColorDesc) -> Self {
+        match color.bits {
+            Some(..=8) => Self::Rgba8,
+            _ => Self::Wide,
+        }
+    }
+
+    pub(crate) fn select<T>(self, rgba8: T, wide: T) -> T {
+        match self {
+            Self::Rgba8 => rgba8,
+            Self::Wide => wide,
+        }
+    }
+
+    pub(crate) fn packed(self) -> u64 {
+        self.select(RGBA8_BYTES, RGBA16_BYTES)
+    }
+
+    fn resident(self) -> u64 {
+        self.select(RGBA8_BYTES, WORKING_BYTES)
+    }
+}
+
+#[test]
+fn source_depth_selects_both_packed_and_resident_precision() {
+    for bits in [Some(7), Some(8), Some(9), Some(10), Some(16), None] {
+        let format = PictureFormat::from_source(ColorDesc {
+            bits,
+            ..ColorDesc::SRGB_STRAIGHT
+        });
+        let expected = match bits {
+            Some(7 | 8) => (PictureFormat::Rgba8, RGBA8_BYTES, RGBA8_BYTES),
+            _ => (PictureFormat::Wide, RGBA16_BYTES, WORKING_BYTES),
+        };
+        assert_eq!((format, format.packed(), format.resident()), expected);
+    }
+}
 
 /// Distances from the render frame on the root grid. Zero covers just the draw.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -82,6 +128,11 @@ impl Placement {
 }
 
 impl PictureSource {
+    // Both kinds of host binding currently supply straight sRGB bytes.
+    pub(crate) fn format(self) -> PictureFormat {
+        PictureFormat::from_source(ColorDesc::SRGB_STRAIGHT)
+    }
+
     fn first(self) -> PictureId {
         PictureId {
             key: self.key,
@@ -97,6 +148,9 @@ struct Run {
     through: u64,
 }
 
+/// Upload sources per scene. A full batch retires before the next allocation.
+pub const MAX_PICTURE_UPLOADS: usize = 1;
+
 /// Maximum number of distinct sampled runs across all placements. Bounds
 /// planning storage even for a sparse sequence on a very long timeline.
 pub const MAX_PICTURE_RUNS: usize = 1 << 20;
@@ -106,6 +160,7 @@ pub struct PicturePlan {
     /// Packed dimensions at the requested divisor.
     pub extent: Size,
     pub logical: Size,
+    pub(crate) format: PictureFormat,
     first: PictureId,
     runs: Vec<Run>,
 }
@@ -118,6 +173,7 @@ impl PicturePlan {
         Self {
             extent: (w.div_ceil(d), h.div_ceil(d)),
             logical: source.extent,
+            format: source.format(),
             first,
             runs: vec![],
         }
@@ -194,10 +250,17 @@ impl PicturePlan {
         }
     }
 
+    fn area(&self) -> u64 {
+        u64::from(self.extent.0) * u64::from(self.extent.1)
+    }
+
+    fn upload_bytes(&self) -> u64 {
+        self.area() * self.format.packed()
+    }
+
     /// Check a host answer against the quoted packed size.
     pub fn validate(&self, length: usize) -> Result<(), crate::PictureError> {
-        let (w, h) = self.extent;
-        if length != (w * h * 4) as usize {
+        if length as u64 != self.upload_bytes() {
             return Err(crate::PictureError::Length);
         }
         Ok(())
@@ -286,9 +349,10 @@ impl Snapshot {
     /// Quote the same window that will be used at render time.
     pub fn set_picture_window(&mut self, window: PictureWindow) -> Result<(), PlanError> {
         let mut events = Vec::new();
-        for plan in self.pictures.values() {
-            let (w, h) = plan.extent;
-            let bytes = (u64::from(w) * u64::from(h) * (WORKING_BYTES + STILL_BYTES)) as i64;
+        let mut upload = 0;
+        for plan in self.pictures.values().filter(|p| !p.runs.is_empty()) {
+            upload = upload.max(plan.upload_bytes());
+            let bytes = (plan.area() * plan.format.resident()) as i64;
             let mut ends = std::collections::HashMap::new();
             for run in &plan.runs {
                 let span = window.expand(&run.draw);
@@ -298,7 +362,7 @@ impl Snapshot {
                 *end = span.end;
             }
         }
-        let peak = crate::schedule::peak(events);
+        let peak = crate::schedule::peak(events) + upload * MAX_PICTURE_UPLOADS as u64;
         let d = &mut self.demand;
         let update = |bytes: u64| {
             (bytes - d.picture_bytes)

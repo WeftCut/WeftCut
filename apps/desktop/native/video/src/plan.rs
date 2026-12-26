@@ -1,5 +1,6 @@
 use super::{
     animation::Transform,
+    pictures::PictureFormat,
     scene::{Input, Layer, Resource, Scene, Size, Transition},
     schedule,
     timing::Clock,
@@ -39,30 +40,30 @@ pub enum PictureError {
     Frame,
 }
 
-/// Check packed input when its rows arrive.
+/// Check straight RGBA8 input when its rows arrive.
 pub fn validate_picture(extent: Size, length: usize) -> std::result::Result<(), PictureError> {
-    if length as u64 != packed_size(extent)? {
+    if length as u64 != packed_size(extent, PictureFormat::Rgba8)? {
         return Err(PictureError::Length);
     }
     Ok(())
 }
 
-fn packed_size(extent: Size) -> std::result::Result<u64, PictureError> {
-    let expected = raster_bytes(extent)?;
+fn packed_size(extent: Size, format: PictureFormat) -> std::result::Result<u64, PictureError> {
+    let expected = raster_bytes(extent, format)?;
     if expected > MAX_PICTURE_BYTES {
         return Err(PictureError::Bytes);
     }
     Ok(expected)
 }
 
-fn raster_bytes((w, h): Size) -> std::result::Result<u64, PictureError> {
+fn raster_bytes((w, h): Size, format: PictureFormat) -> std::result::Result<u64, PictureError> {
     if w.min(h) == 0 {
         return Err(PictureError::Empty);
     }
     if w.max(h) > MAX_PICTURE_SIDE {
         return Err(PictureError::Extent);
     }
-    Ok(u64::from(w) * u64::from(h) * RGBA8_BYTES)
+    Ok(u64::from(w) * u64::from(h) * format.packed())
 }
 
 /// A typed scene cannot be compiled.
@@ -656,7 +657,8 @@ impl<'a> Builder<'a> {
                         } else {
                             packed_size
                         };
-                        validate(extent).map_err(|why| PlanError::Picture(key, why))?;
+                        validate(extent, picture.format())
+                            .map_err(|why| PlanError::Picture(key, why))?;
                         let plan = self
                             .pictures
                             .entry(key)
@@ -944,7 +946,7 @@ impl Snapshot {
             .try_fold(2 * effect_bytes, |total, resource| {
                 let resource_bytes = match resource {
                     // The upload lives beside the still while it is converted.
-                    Resource::Image(..) => WORKING_BYTES + crate::STILL_BYTES,
+                    Resource::Image(..) => WORKING_BYTES + crate::RGBA16_BYTES,
                     Resource::Target(..) | Resource::White => WORKING_BYTES,
                 };
                 total.checked_add(area(resource.size())?.checked_mul(resource_bytes)?)

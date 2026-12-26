@@ -114,8 +114,10 @@ Supply tightly packed straight-alpha sRGB RGBA8, top row first. The logical
 dimensions are 1 through 8192. Set the divisor to one for a full-size host,
 or choose a supported reduction before planning. Divide each dimension
 rounding up for the packed rows. The transform and anchor still use the
-logical dimensions. The still upload
-path converts Rgba8Unorm to premultiplied Rgba16Float. At unit scale,
+logical dimensions. A GPU pass reads straight texels individually and
+premultiplies before any filtering. The source depth selects the resident
+format. RGBA8 rows become premultiplied Rgba8Unorm. Deeper inputs use
+Rgba16Float. At unit scale,
 full opacity, zero rotation and divisor one, an integer **top left**
 lands samples on texel centres. Over transparent black the RGBA8 target
 quantises the working premultiplied channels. Opaque pixels and alpha
@@ -153,15 +155,22 @@ The initial demand covers simultaneous draws. Call
 `Snapshot::set_picture_window` to quote preparation and retention too.
 The planner expands the ranges by the window, counts overlapping ranges
 of a shared frame once and sweeps the changes in bytes, releasing before acquiring
-at a tie. `Demand::picture_bytes` is the largest live sum. Both
-`scene_bytes` and `texture_bytes` include that peak. Each packed pixel
-reserves `WORKING_BYTES + STILL_BYTES`, including room for conversion.
+at a tie. `Demand::picture_bytes` adds the largest sampled upload to
+the peak sum of resident textures. Both use the packed dimensions. An
+RGBA8 frame costs `RGBA8_BYTES` per pixel in each role. A key without
+draws costs nothing. Both `scene_bytes` and `texture_bytes` include this
+quote. It counts texture payloads, excluding CPU rows, wgpu's internal
+staging buffers and driver allocation overhead.
 
 Direct compositor users can query `Snapshot::resident_pictures` at the root
 frame index. Filter transferred `Stills` to the receiving window and
 matching extents. Call `Compositor::retain_pictures` before adding inputs,
 check the rows with `PicturePlan::validate`, then call `upload_picture` for
-each missing `PictureId`. A draw referencing an absent frame fails.
+each missing `PictureId` with its plan. Give both operations a GPU timeout.
+The queue orders the conversion before the draw. The compositor waits
+for the preceding submission that used pictures before another upload
+or an eviction. `take_stills` waits for the same work before handover.
+A draw referencing an absent frame fails.
 
 ## Still files
 
@@ -181,7 +190,9 @@ eight-bit precision and one or three components before decoding. PNG sRGB
 rendering intent does not change the source encoding. PNG samples
 through eight bits expand to RGBA8. Sixteen-bit PNG expands to RGBA16 and
 uploads as integers. Normalization by 65535 and the straight-sRGB chain
-precede storage in the same half-float working format as every other input.
+precede storage in the half-float working format. Each distinct file
+reserves a working texture and a full RGBA16 upload. File preparation
+can hold decoded rows for every file and submit several conversions.
 
 File refusals carry a `StillFailure` with the scene path and a typed reason.
 The engine reports `Refusal::Still` for metadata and read errors

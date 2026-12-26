@@ -50,8 +50,8 @@ Main sends `forget` when the last reference disappears. The per-picture
 extent and byte ceilings apply independently of `viewer.storeBytes`.
 
 The [worker ledger](../worker/README.md#host-pictures) pulls only when
-the engine requests a missing input. The viewer policy starts with six
-root frames of lead and two behind. Main sends `raster` with the
+the engine requests a missing input. The [viewer policy](policy.ts) requests three
+root frames ahead and retains one behind. Main sends `raster` with the
 corresponding description ID. Pixi's
 canvas readback allocates straight RGBA8. A byte view shares that storage.
 The context bridge and Electron IPC copy binary data, then the wire encoder

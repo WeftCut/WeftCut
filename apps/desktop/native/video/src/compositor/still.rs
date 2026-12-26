@@ -16,7 +16,7 @@ pub struct Stills {
     pub(super) pictures: HashMap<crate::PictureId, super::Sample>,
 }
 
-/// A distinct source was decoded or its working picture survived a revision.
+/// A distinct source was decoded or its resident texture survived a revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StillEvent {
     /// The source yielded new pixels.
@@ -246,6 +246,11 @@ pub(super) struct Prepared {
 }
 
 impl Stills {
+    /// Converted textures shared by placements of the same file.
+    pub fn images(&self) -> impl Iterator<Item = &Texture> {
+        self.images.values()
+    }
+
     /// Resident host pictures, including textures in transit between scenes.
     pub fn pictures(&self) -> &HashMap<crate::PictureId, super::Sample> {
         &self.pictures

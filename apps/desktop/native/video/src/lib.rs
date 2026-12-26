@@ -8,7 +8,7 @@ mod animation;
 /// Types a host supplies to the scene planner.
 pub mod description;
 mod pictures;
-pub use pictures::{PictureId, PicturePlan, PictureWindow, MAX_PICTURE_RUNS};
+pub use pictures::{PictureId, PicturePlan, PictureWindow, MAX_PICTURE_RUNS, MAX_PICTURE_UPLOADS};
 mod plan;
 mod scene;
 mod schedule;
@@ -158,11 +158,11 @@ impl Clip {
     }
 }
 
-/// Bytes per pixel of the largest accepted still upload (RGBA16).
-pub const STILL_BYTES: u64 = 8;
-/// Bytes per pixel of an RGBA8 decoded picture or output.
+/// Bytes per pixel of straight RGBA in four 16-bit integer channels.
+pub const RGBA16_BYTES: u64 = 8;
+/// Bytes per pixel of packed RGBA8 rows, resident RGBA8 textures and delivery.
 pub const RGBA8_BYTES: u64 = 4;
-/// Bytes per pixel of every picture composition writes to.
+/// Bytes per pixel of a half-float working texture.
 pub const WORKING_BYTES: u64 = 8;
 
 const WORD_BYTES: u64 = size_of::<u32>() as u64;

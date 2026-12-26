@@ -161,7 +161,7 @@ fn cancellation_after_a_match_prevents_the_next_metadata_read() {
     let result = first.graphics.configure_scene(
         &candidate(scene, OutputFormat::Rgba8),
         Clock::manual().0,
-        first.gpu.take_stills(),
+        first.gpu.take_stills(LIMIT).unwrap(),
         || flag.get(),
         |event| flag.set(event == StillEvent::Reused),
     );

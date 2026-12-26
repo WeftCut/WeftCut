@@ -17,6 +17,10 @@ fn solid_track(red: u8) -> Track {
         .remove(0)
 }
 
+fn resident(c: [u8; 4]) -> [f64; 4] {
+    supplied::premultiplied(c).map(|v| f64::from(v) / 255.)
+}
+
 fn reference(src: [f64; 4], kind: EffectKind, amount: f64) -> [f64; 4] {
     let [r, g, b, a] = src;
     if a == 0. {
@@ -87,7 +91,7 @@ fn effects_match_straight_colour_reference_at_and_beyond_the_slider() {
             let _h = run.start(supplied::supplied(vec![tile], 1));
             let p = run.picture();
             for (i, src) in samples.into_iter().enumerate() {
-                pixel(&p, i % 3, i / 3, reference(working(src), kind, amount));
+                pixel(&p, i % 3, i / 3, reference(resident(src), kind, amount));
             }
             pixel(&p, 3, 0, [0.; 4]);
         }

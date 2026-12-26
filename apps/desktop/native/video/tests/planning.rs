@@ -899,6 +899,7 @@ fn picture_lookup_skips_a_child_outside_the_parent_trim() {
     assert!(Snapshot::new(&s).unwrap().pictures().is_empty());
     layer(&mut s, "child").interval.start -= 1;
     let snapshot = Snapshot::new(&s).unwrap();
+    assert_eq!(snapshot.demand().picture_bytes, 0);
     assert!(snapshot.pictures()[&7]
         .draws(0)
         .cloned()
@@ -1069,8 +1070,8 @@ fn cue(id: usize, key: u64, width: u32, interval: std::ops::Range<i64>) -> Layer
 
 #[test]
 fn picture_peak_counts_only_simultaneous_keys_including_both_policy_edges() {
-    use weftcut_video::{PictureWindow, STILL_BYTES, WORKING_BYTES};
-    let cost = STILL_BYTES + WORKING_BYTES;
+    use weftcut_video::{PictureWindow, RGBA8_BYTES};
+    let frame = 2 * RGBA8_BYTES;
     let mut scene = video();
     let root = scene.compositions.get_mut("timeline").unwrap();
     root.frame_rate = (10, 1);
@@ -1083,7 +1084,7 @@ fn picture_peak_counts_only_simultaneous_keys_including_both_policy_edges() {
             })
             .collect();
         let mut s = Snapshot::new(&scene).unwrap();
-        let canvas = s.demand().texture_bytes - 2 * cost;
+        let canvas = s.demand().texture_bytes - 2 * frame;
         for (lead, behind, keys) in [
             (0, 0, 1),
             (1, 0, 2),
@@ -1094,8 +1095,8 @@ fn picture_peak_counts_only_simultaneous_keys_including_both_policy_edges() {
         ] {
             let window = PictureWindow { lead, behind };
             s.set_picture_window(window).unwrap();
-            assert_eq!(s.demand().scene_bytes, 2 * cost * keys);
-            assert_eq!(s.demand().texture_bytes, canvas + 2 * cost * keys);
+            assert_eq!(s.demand().scene_bytes, (keys + 1) * frame);
+            assert_eq!(s.demand().texture_bytes, canvas + (keys + 1) * frame);
             let middle = &s.pictures()[&1];
             for frame in 0..30 {
                 assert_eq!(
@@ -1109,7 +1110,7 @@ fn picture_peak_counts_only_simultaneous_keys_including_both_policy_edges() {
 
 #[test]
 fn picture_union_survives_trims_rates_and_transition_captures() {
-    use weftcut_video::{PictureWindow, TextureSource, STILL_BYTES, WORKING_BYTES};
+    use weftcut_video::{PictureWindow, TextureSource, RGBA8_BYTES, WORKING_BYTES};
     let mut s = nested();
     s.compositions.get_mut("timeline").unwrap().frame_rate = (10, 1);
     parent(&mut s).source_in = exact(100_001, 2);
@@ -1154,25 +1155,23 @@ fn picture_union_survives_trims_rates_and_transition_captures() {
             assert_eq!(plan.resident(i, Default::default()).next().is_some(), drawn);
         }
     }
-    let cost = STILL_BYTES + WORKING_BYTES;
-    assert_eq!(s.demand().picture_bytes, 5 * cost);
+    let pictures = (2 + 3 + 3) * RGBA8_BYTES;
+    assert_eq!(s.demand().picture_bytes, pictures);
     s.set_picture_window(PictureWindow {
         lead: u32::MAX,
         behind: u32::MAX,
     })
     .unwrap();
-    assert_eq!(s.demand().picture_bytes, 5 * cost);
+    assert_eq!(s.demand().picture_bytes, pictures);
     assert_eq!(
         s.demand().scene_bytes,
-        5 * cost + 3 * 320 * 240 * WORKING_BYTES
+        pictures + 3 * 320 * 240 * WORKING_BYTES
     );
 }
 
 #[test]
 fn picture_requote_checks_canvas_overflow_without_changing_the_previous_demand() {
-    use weftcut_video::{
-        PictureWindow, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE, RGBA8_BYTES, STILL_BYTES, WORKING_BYTES,
-    };
+    use weftcut_video::{PictureWindow, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE, RGBA8_BYTES};
     let mut scene = video();
     let root = scene.compositions.get_mut("timeline").unwrap();
     // The two canvases cost 2^64 - 2^32 bytes. Keep that last 2^32
@@ -1181,7 +1180,7 @@ fn picture_requote_checks_canvas_overflow_without_changing_the_previous_demand()
     root.frame_rate = (10, 1);
     let limit = MAX_PICTURE_SIDE;
     let rows = MAX_PICTURE_BYTES / RGBA8_BYTES / u64::from(limit);
-    let cost = u64::from(limit) * rows * (WORKING_BYTES + STILL_BYTES);
+    let cost = u64::from(limit) * rows * RGBA8_BYTES;
     let count = (1u64 << 32).div_ceil(cost);
     root.duration_us = count as i64 * 100_000;
     root.tracks[0].layers = (0..count)
@@ -1204,8 +1203,8 @@ fn picture_requote_checks_canvas_overflow_without_changing_the_previous_demand()
         })
         .is_err());
     assert_eq!(s.demand().texture_bytes, before);
-    assert_eq!(s.demand().scene_bytes, cost);
-    assert_eq!(s.demand().picture_bytes, cost);
+    assert_eq!(s.demand().scene_bytes, 2 * cost);
+    assert_eq!(s.demand().picture_bytes, 2 * cost);
 }
 
 fn adjustment(amount: Animated<f64>) -> Effect {
@@ -1635,7 +1634,7 @@ fn sequence_samples_exact_parent_trims_phases_and_rates_on_the_content_grid() {
 #[test]
 fn sequence_window_and_quote_are_the_union_of_exact_draws_even_for_shared_frames() {
     use std::collections::BTreeSet;
-    use weftcut_video::{PictureWindow, TextureSource, STILL_BYTES, WORKING_BYTES};
+    use weftcut_video::{PictureWindow, TextureSource, RGBA8_BYTES};
     for divisor in [1, 2, 4] {
         let mut s = video();
         let seq = PictureSequence {
@@ -1687,7 +1686,7 @@ fn sequence_window_and_quote_are_the_union_of_exact_draws_even_for_shared_frames
             .collect();
         let d = u64::from(divisor);
         let area = 7u64.div_ceil(d) * 5u64.div_ceil(d);
-        for (lead, behind) in [(0, 0), (1, 0), (0, 3), (6, 2), (60, 60)] {
+        for (lead, behind) in [(0, 0), (1, 0), (0, 3), (3, 1), (60, 60)] {
             let window = PictureWindow { lead, behind };
             snap.set_picture_window(window).unwrap();
             let mut peak = 0;
@@ -1719,7 +1718,7 @@ fn sequence_window_and_quote_are_the_union_of_exact_draws_even_for_shared_frames
             }
             assert_eq!(
                 snap.demand().picture_bytes,
-                peak * (STILL_BYTES + WORKING_BYTES)
+                (peak + area.max(2)) * RGBA8_BYTES
             );
         }
     }

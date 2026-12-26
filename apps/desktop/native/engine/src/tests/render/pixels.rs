@@ -484,6 +484,40 @@ fn still_layers_require_still_media() {
     );
 }
 
+/// A file's depth is unknown when the scene is quoted, so every still is
+/// quoted and held in the working format, an 8-bit one included.
+#[test]
+fn an_eight_bit_still_file_is_resident_in_the_working_format() {
+    let files = Stills::new();
+    let s = tile(&files);
+    image::ImageBuffer::from_fn(8, 8, |x, _| Rgba([(x as u8) * 16, 0, 0, 255u8]))
+        .save(files.0.join("tile.png"))
+        .unwrap();
+    let mut stage = candidate(s, OutputFormat::Working);
+    let plan = plan::quote(
+        &mut stage,
+        None,
+        &Factory(false),
+        PlanId::new(1).unwrap(),
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        plan.scene_bytes,
+        8 * 8 * (weftcut_video::RGBA16_BYTES + weftcut_video::WORKING_BYTES)
+    );
+    let surface = surface_for(&stage);
+    assert_eq!(
+        surface
+            .gpu
+            .stills()
+            .images()
+            .map(wgpu::Texture::format)
+            .collect::<Vec<_>>(),
+        [wgpu::TextureFormat::Rgba16Float]
+    );
+}
+
 #[test]
 fn sixteen_bit_stills_preserve_sub_byte_differences_in_working_space() {
     let files = Stills::new();
@@ -503,7 +537,17 @@ fn sixteen_bit_stills_preserve_sub_byte_differences_in_working_space() {
     .unwrap();
     assert_eq!(
         plan.scene_bytes,
-        8 * 8 * (weftcut_video::STILL_BYTES + weftcut_video::WORKING_BYTES)
+        8 * 8 * (weftcut_video::RGBA16_BYTES + weftcut_video::WORKING_BYTES)
+    );
+    let surface = surface_for(&stage);
+    assert_eq!(
+        surface
+            .gpu
+            .stills()
+            .images()
+            .map(wgpu::Texture::format)
+            .collect::<Vec<_>>(),
+        [wgpu::TextureFormat::Rgba16Float]
     );
     let _h = run.start(stage);
     let pixels = run.picture().halves;

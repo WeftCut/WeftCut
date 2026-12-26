@@ -122,10 +122,14 @@ impl<'a> Target<'a> {
     }
 }
 impl video::Surface {
+    pub(crate) fn gpu_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.gpu_timeout_ms.into())
+    }
+
     pub(crate) fn wait_for_copy(&self, index: Option<wgpu::SubmissionIndex>) -> video::Result<()> {
         self.gpu.device().poll(wgpu::PollType::Wait {
             submission_index: Some(index.ok_or("copy submission failed")?),
-            timeout: Some(std::time::Duration::from_millis(self.gpu_timeout_ms.into())),
+            timeout: Some(self.gpu_timeout()),
         })?;
         Ok(())
     }
@@ -342,7 +346,7 @@ pub struct PictureArrival {
     pub total_us: u64,
     /// Wait and read including decode, absent on a packed row hit.
     pub file_us: Option<(u64, u64)>,
-    /// Synchronous upload including conversion submission.
+    /// Wait for the upload slot, write the rows and submit conversion.
     pub upload_us: u64,
 }
 

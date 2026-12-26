@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::render::pixels::supplied::{raster, supplied};
-use weftcut_video::{STILL_BYTES, WORKING_BYTES};
+use weftcut_video::RGBA8_BYTES;
 
 pub(super) fn rows(key: u64) -> Arc<Vec<u8>> {
     Arc::new([key as u8, 0, 0, 255].repeat(4))
@@ -47,7 +47,7 @@ fn picture_window_prepares_on_the_lead_releases_after_the_tail_and_reasks_on_ret
     p.g.prompt = true;
     assert_eq!(p.frame(1, 0, &[]), [0; 64]);
     assert!(p.inputs().is_empty());
-    assert_eq!(p.g.scene_bytes, 2 * 4 * (STILL_BYTES + WORKING_BYTES));
+    assert_eq!(p.g.scene_bytes, 3 * 4 * RGBA8_BYTES);
     let mut first = vec![];
     for (index, resident, requests) in [
         (1, &[31][..], &[31][..]),
@@ -504,6 +504,11 @@ fn sequence_arrival_limit_marks_only_the_overfull_batch() {
     for (demand, reply) in p.g.requests.iter().zip(p.g.delayed.drain(..)) {
         reply.stored(Ok(rows(demand.id.key)), None).unwrap();
     }
+    p.tick();
+    assert_eq!(
+        p.d.resident_pictures(),
+        layers.iter().map(|l| l.0).collect::<Vec<_>>()
+    );
     let first = p.picture(1);
     assert_eq!(first.arrivals.len(), ARRIVAL_LIMIT);
     assert!(first.overflow);
@@ -599,7 +604,7 @@ fn picture_seek_orders_by_first_use_and_only_retains_the_tail() {
         p.g.requests.iter().map(|r| r.first_use).collect::<Vec<_>>(),
         [2, 4, 5, 6]
     );
-    assert_eq!(p.g.scene_bytes, 5 * 4 * (STILL_BYTES + WORKING_BYTES));
+    assert_eq!(p.g.scene_bytes, 6 * 4 * RGBA8_BYTES);
     p.seek(3, 5 * PERIOD);
     p.frame(3, 5, &[10, 30, 60]);
     assert_eq!(p.inputs(), [80, 60, 30, 10]);

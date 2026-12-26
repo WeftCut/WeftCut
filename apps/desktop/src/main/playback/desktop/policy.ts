@@ -132,8 +132,8 @@ export const viewer = {
   // Includes registration in progress. A failed face answers immediately.
   textDeadlineMs: 10_000,
   policy: { ...inspection.policy, leadFrames,
-    pictureLead: pictureOverride(pictureVariables.pictureLead, 6),
-    pictureBehind: pictureOverride(pictureVariables.pictureBehind, 2) },
+    pictureLead: pictureOverride(pictureVariables.pictureLead, 3),
+    pictureBehind: pictureOverride(pictureVariables.pictureBehind, 1) },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
   page: {
     capacity: outputs + 1, summaryMs: inspection.summaryMs,

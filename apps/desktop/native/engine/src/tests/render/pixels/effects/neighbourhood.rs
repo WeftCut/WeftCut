@@ -166,6 +166,15 @@ const CHART: [[u8; 4]; 16] = [
     [52, 122, 236, 255],
 ];
 
+// At a neutral key the shader divides colour differences by 0.0001.
+// Even the capture's half-float rounding can switch a matte completely.
+fn captured(c: [u8; 4]) -> Pixel {
+    resident(c).map(|v| {
+        let step = 2f64.powi(v.max(2f64.powi(-14)).log2().floor() as i32 - 10);
+        (v / step).round_ties_even() * step
+    })
+}
+
 fn tile() -> Layer {
     let mut l = supplied::raster(1, 0.);
     let LayerInput::Picture { picture, .. } = &mut l.input else {
@@ -189,7 +198,7 @@ fn sharpen_matches_straight_taps_through_transparency_and_clamps_before_premulti
     let plain = render(&run, vec![]);
     for amount in [-50., 0., 25., 65., 100., 155.] {
         let steps = vec![effect(Sharpen, amount)];
-        let want = evaluate(CHART.map(working).into(), 4, [1.; 2], &steps);
+        let want = evaluate(CHART.map(captured).into(), 4, [1.; 2], &steps);
         let frame = render(&run, steps);
         matches_image(&frame, &want);
         if amount <= 0. {
@@ -197,6 +206,17 @@ fn sharpen_matches_straight_taps_through_transparency_and_clamps_before_premulti
         }
         assert_eq!(&frame.bytes[28..32], &plain.bytes[28..32]);
     }
+    run.stop();
+}
+
+#[test]
+fn sharpen_reads_the_premultiplied_byte_even_for_a_faint_neighbour() {
+    let run = Run::new();
+    let mut chart = [[127, 0, 0, 1]; 16];
+    chart[5] = [51, 0, 0, 255];
+    lock(&run.rasters).insert(1.into(), Arc::new(chart.concat()));
+    let result = render(&run, vec![effect(Sharpen, 100.)]);
+    assert_eq!(&result.bytes[20..24], &[255, 0, 0, 255]);
     run.stop();
 }
 
@@ -269,7 +289,7 @@ fn chroma_key_matches_each_control_and_the_dominant_channel_ties() {
     let mut baseline = None;
     for k in cases {
         let steps = vec![key(k)];
-        let want = evaluate(CHART.map(working).into(), 4, [1.; 2], &steps);
+        let want = evaluate(CHART.map(captured).into(), 4, [1.; 2], &steps);
         let frame = render(&run, steps);
         matches_image(&frame, &want);
         if let Some(ref bytes) = baseline {
@@ -288,7 +308,7 @@ fn expanding_the_matte_preserves_an_isolated_foreground_texel() {
     pixels[5] = [192, 64, 96, 255];
     lock(&run.rasters).insert(1.into(), Arc::new(pixels.concat()));
     let steps = vec![key([0., 1., 0., 0.5, 0., 1., 1., 0., 1.5, 1.])];
-    let want = evaluate(pixels.map(working).into(), 4, [1.; 2], &steps);
+    let want = evaluate(pixels.map(captured).into(), 4, [1.; 2], &steps);
     matches_image(&render(&run, steps), &want);
     run.stop();
 }
@@ -324,7 +344,7 @@ fn mixed_chains_keep_clamps_order_and_the_padded_filter_edge() {
         let pad = usize::from(steps.iter().any(|e| e.kind == Blur));
         let width = 4 + 2 * pad;
         let mut pixels = vec![[0.; 4]; width * width];
-        for (i, p) in CHART.map(working).into_iter().enumerate() {
+        for (i, p) in CHART.map(captured).into_iter().enumerate() {
             pixels[(i / 4 + pad) * width + i % 4 + pad] = p;
         }
         let result = evaluate(pixels, width, [1.; 2], &steps);
@@ -375,7 +395,7 @@ fn reduced_grids_sample_one_composition_pixel_and_fractional_matte_distances() {
                 ..layers(&[80])
             });
             let grid = (0..w * w)
-                .map(|i| working(chart[(i / w * 16 + i % w) * d]))
+                .map(|i| captured(chart[(i / w * 16 + i % w) * d]))
                 .collect();
             let want = evaluate(grid, w, pixel_size, std::slice::from_ref(&filter));
             matches_image(&run.picture(), &want);
@@ -432,7 +452,7 @@ fn supplied_pixels_are_faded_before_keying_and_group_sharpen_precedes_crop_and_t
     lock(&run.rasters).insert(1.into(), Arc::new(CHART.concat()));
     let mut h = run.start(candidate(scene, OutputFormat::Rgba8));
     matches_image(&run.picture(), &[[0.; 4]; 16]);
-    let input = CHART.map(|p| working(p).map(|v| v * 0.375));
+    let input = CHART.map(|p| resident(p).map(|v| v * 0.375));
     let mut want = evaluate(
         input.into(),
         4,
@@ -536,7 +556,7 @@ fn key_uses_the_editor_radius_cutoffs_and_minimum_clip_and_screen_intervals() {
     for (shrink, feather) in [(0.009, 0.), (0.01, 0.), (0., 0.009), (0., 0.01), (0., -1.)] {
         let k = [0., 1., 0., 0.5, 0., 0.005, 1., feather, shrink, 1.];
         let steps = vec![key(k)];
-        let want = evaluate(stripe.map(working).repeat(4), 4, [1.; 2], &steps);
+        let want = evaluate(stripe.map(resident).repeat(4), 4, [1.; 2], &steps);
         matches_image(&render(&run, steps), &want);
     }
     let clipped = render(
@@ -571,7 +591,7 @@ fn taps_stop_at_the_layer_edge_inside_a_larger_pair() {
     ] {
         let mut layer = supplied::raster(1, 1.);
         layer.effects = vec![step];
-        let pixels = evaluate(patch.map(working).into(), 2, [1.; 2], &layer.effects);
+        let pixels = evaluate(patch.map(resident).into(), 2, [1.; 2], &layer.effects);
         let mut want = [[0.; 4]; 16];
         want[1..3].copy_from_slice(&pixels[..2]);
         want[5..7].copy_from_slice(&pixels[2..]);

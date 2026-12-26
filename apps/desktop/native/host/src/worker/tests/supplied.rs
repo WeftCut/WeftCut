@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use weftcut_video::{STILL_BYTES, WORKING_BYTES};
+use weftcut_video::RGBA8_BYTES;
 
 pub(super) fn park(app: &mut App, scope: Scope) {
     app.send(Park {
@@ -193,7 +193,7 @@ fn both_distances_are_quoted_but_only_the_lead_is_requested_on_seek() {
         };
         assert_eq!(
             p.scene_bytes,
-            U(u64::from(1 + lead + behind) * 2 * (STILL_BYTES + WORKING_BYTES))
+            U((u64::from(1 + lead + behind) + 1) * 2 * RGBA8_BYTES)
         );
         app.send(app.grant(&p));
         app.next(Kind::Ready);

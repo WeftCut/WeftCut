@@ -134,7 +134,11 @@ At render index `i` the window includes every `PictureId` drawn from `i - behind
 through `i + lead`, inclusive. This uses the frame the scheduler dispatched,
 including its playback lead. A seek, startup or recovery jump can enter
 a window partway through. The engine drops departing views and bindings
-before uploading anything new. Request missing frames for the current
+before uploading anything new. It waits through the last use before
+eviction or handover. There is one upload source per scene. Each arrival
+waits for that slot to clear before allocating, even when several replies
+arrive at the same tick. GPU waits use the host's operation timeout.
+Request missing frames for the current
 draw first, then upcoming frames in order of first use. The tail only
 retains resident frames. Startup and seeks never fetch past draws.
 
@@ -172,7 +176,7 @@ the serving textures before retiring the old scene. It uses the candidate's
 latest observation, falling back to the old render position and then zero.
 The old scene can continue rendering while missing rows arrive. A failure
 here leaves it usable. A successful handover keeps only matching identities and
-extents in the new window on the same device. Each inherited working texture
+extents in the new window on the same device. Each inherited resident texture
 counts towards `stills_reused`. Subsequent failures end the installed attempt.
 The scene quote includes the [peak picture charge](../video/README.md#supplied-pictures).
 The candidate peak still includes the old footprint in full.

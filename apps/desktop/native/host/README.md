@@ -183,7 +183,7 @@ discards its result if withdrawal won the race.
 `Planned.sequences` is null without a sequence. Otherwise it lists the
 compiled layer IDs, shared picture keys, logical sizes and frame counts,
 the actual picture lead and tail, and the plan's peak `pictureBytes`.
-That charge includes conversion space for all supplied pictures.
+That charge includes one conversion slot shared by all supplied pictures.
 
 `Picture.inputs` is null when there were no resident supplied pictures.
 `drawn` counts distinct textures required at the dispatched root index.
@@ -199,9 +199,9 @@ and original `firstUse`. The following times use one monotonic clock.
 - `file.waitUs` runs from that same demand to the start of the reader job.
   `file.readUs` includes open, read, decode and scaling. On a packed row
   hit `file` is null.
-- `uploadUs` covers the synchronous upload and conversion submission.
-  Residency means the next draw can use the texture in queue order.
-  There is no GPU fence or display time in this interval.
+- `uploadUs` covers waiting for the preceding upload slot, writing the
+  rows and submitting conversion. The next draw can sample in queue order.
+  Completion of this conversion and display are outside the interval.
 - `margin` subtracts the predicted root index at installation from
   `firstUse`. A negative value means the clock has passed first use.
 
@@ -222,7 +222,7 @@ Progress may interleave.
    `["bytes"]`, the launch ceilings and no features. The worker sends HelloAck.
 2. Main sends Stage command `"1"`, view `"8"`, revision `"9"`, the document
    and paths, empty pictures and sequences, `renderDivisor` 1, `bytes`, `rgba8`, requireHardware false and policy
-   `{"pictureLead":6,"pictureBehind":2,"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
+   `{"pictureLead":3,"pictureBehind":1,"leadFrames":0,"observationExpiryUs":"1000000","cutLookaheadUs":"0","decodeAhead":false,"prepareNext":false,"gpuTimeoutMs":10000}`.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
    plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves
    the approved resources, then sends Grant echoing scope, command, plan and

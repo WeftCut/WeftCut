@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 use weftcut_motif_frame::encode;
-use weftcut_video::{STILL_BYTES, WORKING_BYTES};
+use weftcut_video::RGBA8_BYTES;
 
 struct Store(PathBuf);
 impl Store {
@@ -107,10 +107,7 @@ fn sequence_reads_the_requested_scale_and_places_it_over_the_logical_rectangle()
             panic!()
         };
         let side = 8 / u64::from(div);
-        assert_eq!(
-            q.scene_bytes,
-            U(side * side * (STILL_BYTES + WORKING_BYTES))
-        );
+        assert_eq!(q.scene_bytes, U(side * side * 2 * RGBA8_BYTES));
         let seq = q.sequences.as_ref().unwrap();
         assert_eq!(seq.picture_bytes, q.scene_bytes);
         assert_eq!(
@@ -198,8 +195,9 @@ fn sequence_absence_names_the_exact_layer_and_frame_on_seek_and_play() {
 fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting() {
     let store = Store::new();
     let mut s = revision_with_frames(&store, 1, 20);
-    s.policy.picture_lead = 6;
-    s.policy.picture_behind = 2;
+    let (lead, behind) = (3, 1);
+    s.policy.picture_lead = lead;
+    s.policy.picture_behind = behind;
     for i in 0..=19 {
         store.write(i, [0, i as u8, 0, 255]);
     }
@@ -222,10 +220,10 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
         panic!()
     };
     let policy = plan.sequences.as_ref().unwrap();
-    assert_eq!((policy.picture_lead, policy.picture_behind), (6, 2));
+    assert_eq!((policy.picture_lead, policy.picture_behind), (lead, behind));
     assert_eq!(
         policy.picture_bytes,
-        U(9 * 8 * 8 * (STILL_BYTES + WORKING_BYTES))
+        U((u64::from(1 + lead + behind) + 1) * 8 * 8 * RGBA8_BYTES)
     );
     let scope = plan.scope;
     app.send(app.grant(&plan));
@@ -236,7 +234,7 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
         audible_us: I(1_000_000),
         ..observe(scope, 2)
     });
-    while events.recv_timeout(WATCH).unwrap() != Point::Queued(16) {}
+    while events.recv_timeout(WATCH).unwrap() != Point::Queued(10 + lead) {}
     gate.open();
     let record = app.next(Kind::Picture);
     assert_eq!(record.payload, [0, 10, 0, 255].repeat(64));
@@ -270,15 +268,16 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
     assert_eq!(pixels(&mut app, scope), [0, 11, 0, 255].repeat(64));
     let mut reads = vec![];
     let mut sizes = vec![];
-    while sizes.len() < 8 {
+    let expected: Vec<_> = (10..=11 + lead).collect();
+    while sizes.len() < expected.len() {
         match events.recv_timeout(WATCH).unwrap() {
             Point::Reading(n) => reads.push(n),
             Point::Stored(n) => sizes.push(n),
             _ => {}
         }
     }
-    assert_eq!(reads, (10..=17).collect::<Vec<_>>());
-    assert_eq!(sizes, [limit; 8]);
+    assert_eq!(reads, expected);
+    assert_eq!(sizes, vec![limit; expected.len()]);
     app.send(Observe {
         audible_us: I(1_000_000),
         ..observe(scope, 4)
@@ -483,10 +482,7 @@ fn sequence_limits_fail_before_a_plan_with_the_layer_identified() {
     let Message::Planned(plan) = app.next(Kind::Planned).message else {
         panic!()
     };
-    assert_eq!(
-        plan.scene_bytes.0,
-        u64::from(max).pow(2) * (STILL_BYTES + WORKING_BYTES)
-    );
+    assert_eq!(plan.scene_bytes.0, u64::from(max).pow(2) * 2 * RGBA8_BYTES);
     app.send(DenyPlan {
         scope: plan.scope,
         command: plan.command,
@@ -547,7 +543,7 @@ fn sequence_other_output_divisors_request_full_size_rows() {
     let Message::Planned(q) = app.next(Kind::Planned).message else {
         panic!()
     };
-    assert_eq!(q.scene_bytes, U(8 * 8 * (STILL_BYTES + WORKING_BYTES)));
+    assert_eq!(q.scene_bytes, U(8 * 8 * 2 * RGBA8_BYTES));
     app.send(app.grant(&q));
     app.next(Kind::Ready);
     app.send(observe(q.scope, 1));
@@ -721,8 +717,8 @@ fn sequence_backward_seek_reads_the_draw_before_still_useful_prefetches() {
         store.write(frame, [frame as u8, 20, 30, 255]);
     }
     let mut s = revision_with_frames(&store, 1, 13);
-    s.policy.picture_lead = 6;
-    s.policy.picture_behind = 2;
+    s.policy.picture_lead = 5;
+    s.policy.picture_behind = 1;
     let (gate, block) = Gate::at(Point::Reading(6));
     let (tx, events) = mpsc::channel();
     let (mut app, rx) = controlled(
@@ -747,12 +743,13 @@ fn sequence_backward_seek_reads_the_draw_before_still_useful_prefetches() {
     while events.recv_timeout(WATCH).unwrap() != Point::Queued(5) {}
     gate.open();
     let mut reads = Vec::new();
-    while reads.len() < 6 {
+    let expected = [3, 4, 5, 7, 8];
+    while reads.len() < expected.len() {
         if let Point::Reading(n) = events.recv_timeout(WATCH).unwrap() {
             reads.push(n);
         }
     }
-    assert_eq!(reads, [3, 4, 5, 7, 8, 9]);
+    assert_eq!(reads, expected);
     assert_eq!(pixels(&mut app, scope), [3, 20, 30, 255].repeat(64));
     supplied::park(&mut app, scope);
     done(app, rx);
