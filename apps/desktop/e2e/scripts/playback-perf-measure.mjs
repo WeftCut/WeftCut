@@ -27,6 +27,9 @@ export function measureVisibleFrames(samples, { compositionRate, sourceRate }) {
     }
   }
 
+  for (let i = 0; i < (samples[0]?.motifFrames?.length ?? 0); i++) {
+    pictures.set("motif-" + i, new Set(samples.map(s => s.motifFrames[i]).filter(Number.isFinite)));
+  }
   const firstFrame = Math.min(...byFrame.keys());
   const lastFrame = Math.max(...byFrame.keys());
   const frames = [];
@@ -44,7 +47,8 @@ export function measureVisibleFrames(samples, { compositionRate, sourceRate }) {
     );
     const matches = (sample) => {
       const visible = new Map(sample.visible.map((row) => [row.layerId, sourceFrameAt(row.sourceUs, sourceRate)]));
-      return layerIds.every((layerId) => visible.get(layerId) === expectedSourceFrame);
+      return layerIds.every((layerId) => visible.get(layerId) === expectedSourceFrame)
+        && (sample.motifFrames?.every(n => n === frame) ?? true);
     };
     const firstAtMs = rows[0].atMs;
     const shownAtMs = rows.find(matches)?.atMs;
@@ -64,7 +68,7 @@ export function measureVisibleFrames(samples, { compositionRate, sourceRate }) {
   const skippedFrames = frames.filter((frame) => frame.kind === "skipped").length;
   const pendingFrames = frames.filter((frame) => frame.kind === "pending").length;
   const totalFrames = frames.length - pendingFrames;
-  const perClip = layerIds.map((layerId) => ({
+  const perClip = [...pictures.keys()].map((layerId) => ({
     layerId,
     distinctPictures: pictures.get(layerId).size,
     distinctPicturesPerSecond: durationS > 0 ? pictures.get(layerId).size / durationS : null,
@@ -141,7 +145,7 @@ export function checkRoute(pre, spec) {
       routeDrift.push(`${layerId}: expected ${spec.sourceKind}, found ${sourceKind}${why}`);
     }
   }
-  return { routeDrift, admissionSpills, unavailable: unavailable || admissionSpills.length === pre.length };
+  return { routeDrift, admissionSpills, unavailable: unavailable || (pre.length > 0 && admissionSpills.length === pre.length) };
 }
 
 export async function capturePreview(page) {
@@ -227,6 +231,18 @@ export function cellValidity(routeDrift, error, screen) {
   if (routeDrift.length) error = `route drift: ${routeDrift.join("; ")}`;
   if (screen?.error) error = `no picture on screen: ${screen.error}` + (error ? `; ${error}` : "");
   return error ? { kind: "invalid", error, routeDrift } : { kind: "ok", routeDrift };
+}
+
+// A Motif-only control precedes the video sweep without taking a video slot.
+export function smoothTrackCeiling(cells) {
+  let ceiling = 0;
+  for (const c of cells) {
+    if (c.kind !== "ok" || !c.verdict.pass) break;
+    if (c.tracks === 0) continue;
+    if (c.tracks !== ceiling + 1) break;
+    ceiling = c.tracks;
+  }
+  return ceiling;
 }
 
 export function reportExitCode(report) {
@@ -431,6 +447,14 @@ const diagnosis = (e) => `${e.kind} ${JSON.stringify(e.reason ?? e.cause ?? e.ex
 export function engineUnavailable(events, screen) {
   const last = events.findLast((e) => terminal(e) && (e.reason || e.cause)) ?? events.findLast(terminal);
   if (!last) return engineOpeningError(screen) ?? "no serving plan for the placed layers";
+  return terminalDetail(last, events);
+}
+
+function terminalDetail(last, events) {
+  // The worker acknowledges a park with "parked". Only the document records why.
+  if (last.kind === "Ended" && last.reason === "parked") {
+    last = events.findLast(e => e.kind === "parked" && sameRevision(e, last.scope)) ?? last;
+  }
   const admission = last.reason?.admissionDenied;
   let denial = last.planDenial ?? last.cause?.planDenial;
   if (admission && !denial) {
@@ -477,17 +501,38 @@ function screenDrift(before, screen) {
   return null;
 }
 
-export function engineDrift(capture, events, plan) {
+function onRoute(event, plan) {
+  return (event.worker === undefined || event.worker === plan.worker) &&
+    (event.scope?.view ?? event.view ?? plan.scope.view) === plan.scope.view;
+}
+
+function servingEvents(events, plan) {
+  const serving = events.findLastIndex(e => e.kind === "serving" && sameScope(e.scope, plan.scope));
+  return events.slice(serving + 1).filter(e => e.atMs >= plan.atMs && onRoute(e, plan));
+}
+
+export function beforeWindowFailure(error, events, plan) {
+  const current = servingEvents(events, plan);
+  return current.some(terminal) ? `${error} — ${engineUnavailable(current)}` : error;
+}
+
+export function engineDrift(capture, events, plan, settled = plan) {
   const { startScreen, endScreen, samples, startMs, endMs, timeOrigin } = capture;
   const opening = engineOpeningError(startScreen);
-  if (opening) return opening;
+  if (opening) return settled ? beforeWindowFailure(opening, events, settled) : opening;
   if (!plan) return "missing serving plan for the submitted picture";
-  const event = events.find((e) => terminal(e) && e.atMs >= timeOrigin + startMs && e.atMs <= timeOrigin + endMs &&
-    (e.worker === undefined || e.worker === plan.worker) && (e.scope?.view ?? e.view ?? plan.scope.view) === plan.scope.view);
+  // The denial or park can precede the window while its acknowledgement lands inside.
+  const index = events.findIndex(e => terminal(e) && e.atMs >= timeOrigin + startMs &&
+    e.atMs <= timeOrigin + endMs && onRoute(e, plan));
+  const event = events[index];
+  const detail = () => terminalDetail(event, servingEvents(events.slice(0, index + 1), plan));
   for (const { atMs, screen } of [...samples, { atMs: endMs, screen: endScreen }]) {
-    if (event && event.atMs <= timeOrigin + atMs) return diagnosis(event);
+    if (event && event.atMs <= timeOrigin + atMs) return detail();
     const why = screenDrift(startScreen, screen);
-    if (why) return `${why} at +${Math.round(atMs - startMs)} ms`;
+    if (why) {
+      const symptom = `${why} at +${Math.round(atMs - startMs)} ms`;
+      return event ? `${symptom} — ${detail()}` : symptom;
+    }
   }
   return null;
 }
@@ -592,14 +637,18 @@ export function engineCounters(before, after) {
   return { published, scheduling, decoder, perPictureUs };
 }
 
-export function engineWindow(capture, journal, layerIds, settled) {
+export function engineWindow(capture, journal, layerIds, settled, motif) {
   const { startScreen, endScreen, timeOrigin } = capture;
   const start = timeOrigin + capture.startMs, end = timeOrigin + capture.endMs;
   const plan = startScreen?.submitted && enginePlan(journal.events, startScreen.submitted, layerIds, start);
-  const drift = engineDrift(capture, journal.events, plan);
+  const drift = engineDrift(capture, journal.events, plan, settled);
   if (drift) return { error: drift, plan };
   if (plan.worker !== settled.worker || !sameScope(plan.scope, settled.scope))
     return { error: "serving worker or session changed after route pin", plan };
+  if (motif) {
+    const error = sequenceError(plan, motif, settled.sequences);
+    if (error) return { error, plan };
+  }
   const current = (row) => row.worker === plan.worker && sameScope(row.scope, plan.scope);
   const progress = journal.progress.filter(current);
   const before = progress.findLast((p) => p.atMs <= start);
@@ -619,14 +668,23 @@ export function engineWindow(capture, journal, layerIds, settled) {
     timingUs: { count: timing.length, copy: interval("copyStartedUs", "copyCompletedUs"),
       publication: interval("copyCompletedUs", "publishedUs") },
   };
-  return { plan, stats, ...joinEnginePictures(capture.samples, journal.pictures, plan, layerIds) };
+  const joined = joinEnginePictures(capture.samples, journal.pictures, plan, layerIds);
+  if (motif && !joined.error) {
+    stats.motif = motifCosts(timing, plan.sequences);
+    if (stats.motif.error) return { error: stats.motif.error, plan };
+    // Every supplied texture must be present for a publication. A held
+    // submission still names its original root frame across a loop boundary.
+    for (const sample of joined.samples)
+      sample.motifFrames = Array(motif.count).fill(Math.round(Number(sample.picture.positionUs) * motif.fps / 1e6));
+  }
+  return { plan, stats, ...joined };
 }
 
 // Snapshot both processes after pause so the stall and CPU probes cannot
 // charge playback for serializing a window of timestamps.
-export async function collectEngineWindow(page, inspect, capture, layerIds, settled) {
+export async function collectEngineWindow(page, inspect, capture, layerIds, settled, motif) {
   const journal = await inspect();
-  const result = engineWindow(capture, journal, layerIds, settled);
+  const result = engineWindow(capture, journal, layerIds, settled, motif);
   if (!result.error) {
     const stages = await page.evaluate(() => window.__weftcutTest.nativeVideoStages?.());
     result.stats.copyPath = copyPathStages(capture, journal, stages, result.plan, result.stats.timingUs);
@@ -635,7 +693,7 @@ export async function collectEngineWindow(page, inspect, capture, layerIds, sett
 }
 
 // Both callbacks run in the page so the window and its samples share one clock.
-export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
+export function startVisibleFrameSampler({ pre, fps, nativeOnly, motifDivisor }) {
   const hook = window.__weftcutTest;
   const drift = new Set();
   const probe = (a) => {
@@ -673,8 +731,16 @@ export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
       const atMs = performance.now();
       const playheadFrame = Math.round(tickPositionUs * fps / 1_000_000);
       if (nativeOnly) samples.push({ atMs, playheadFrame, screen: hook.nativeVideoScreen() });
-      else samples.push({ atMs, playheadFrame, visible: pre.map((clip) =>
-        ({ layerId: clip.layerId, sourceUs: probe(clip)?.boundFramePtsUs ?? null })) });
+      else {
+        const row = { atMs, playheadFrame, visible: pre.map((clip) =>
+          ({ layerId: clip.layerId, sourceUs: probe(clip)?.boundFramePtsUs ?? null })) };
+        if (motifDivisor) {
+          const perf = hook.compositorPerfSnapshot();
+          if (perf.motifReader.scaleDiv !== motifDivisor) drift.add("Motif reader scale changed");
+          row.motifs = perf.motifs;
+        }
+        samples.push(row);
+      }
     }
     handle = requestAnimationFrame(sample);
   };
@@ -686,8 +752,126 @@ export function startVisibleFrameSampler({ pre, fps, nativeOnly }) {
     const endPerf = hook.compositorPerfSnapshot();
     const post = nativeOnly ? [] : pre.map(probe);
     return { samples, startMs, endMs, startRes, endRes, endPerf, post, routeDrift: [...drift],
+      ...(motifDivisor && { liveCaptures: window.__weftcutMotifPerf.renders }),
       ...(nativeOnly && { fps, startScreen, endScreen: hook.nativeVideoScreen(), timeOrigin: performance.timeOrigin, lagFrames }) };
   };
   handle = requestAnimationFrame(sample);
   return { startRes, startPerf, startScreen };
+}
+
+export async function pictureTargets(argv, engineOnly) {
+  const requested = {}, env = {};
+  for (const [key, flag] of [["pictureLead", "--picture-lead"], ["pictureBehind", "--picture-behind"]]) {
+    const i = argv.indexOf(flag);
+    if (i < 0) continue;
+    if (!engineOnly) throw Error(`${flag} requires engine routes only.`);
+    const policy = await desktopPolicy();
+    requested[key] = policy.pictureDistance(flag, argv[i + 1] ?? "");
+    env[policy.pictureVariables[key]] = String(requested[key]);
+  }
+  return { requested, env };
+}
+
+export function sequenceError(plan, motif, requested) {
+  const proof = plan.sequences;
+  const ids = new Set(motif.lanes.flatMap(l => l.ids));
+  if (!proof || proof.layers.length !== ids.size || !proof.layers.every(l => ids.delete(l.layerId) &&
+    l.width === motif.width && l.height === motif.height && l.frames === motif.frameCount &&
+    l.key === proof.layers[0].key) || !(Number(proof.pictureBytes) > 0))
+    return "serving plan does not cover the baked Motif placements";
+  for (const key of ["pictureLead", "pictureBehind"]) {
+    if (!Number.isInteger(proof[key]) || (requested[key] !== undefined && proof[key] !== requested[key]))
+      return `${key} requested ${requested[key]}, plan reports ${proof[key]}`;
+  }
+  return null;
+}
+
+export function pixiMotifProof(capture, motif, baseline, divisor) {
+  const reader = capture.endPerf.motifReader;
+  const reads = r => r.reads.texture + r.reads.utility;
+  const drift = capture.routeDrift;
+  if (capture.liveCaptures !== 0 || reader.misses !== baseline.misses || !(reads(reader) > reads(baseline)))
+    drift.push("no clean saved-frame Motif reads or live capture");
+  if (reader.scaleDiv !== divisor) drift.push("wrong Motif reader scale");
+  const seen = new Set();
+  for (const sample of capture.samples) {
+    sample.motifFrames = motif.lanes.map(({ first, ids }, lane) => {
+      const index = Math.floor((sample.playheadFrame - first) / motif.frameCount);
+      const id = ids[index];
+      const row = sample.motifs.find(m => m.layerId === id && m.motifId === motif.motifId);
+      if (!row) return null;
+      seen.add(lane);
+      return row.shownFrame === null || row.shownFrame !== row.boundFrame ? null :
+        first + index * motif.frameCount + row.shownFrame;
+    });
+  }
+  if (seen.size !== motif.count) drift.push("missing active Motif rows");
+  return { scaleDiv: reader.scaleDiv, reads: reads(reader) - reads(baseline), liveCaptures: capture.liveCaptures };
+}
+
+export function motifCosts(rows, sequences) {
+  if (!rows.length || rows.some(r => !r.inputs?.drawn || r.inputs.overflow))
+    return { error: "missing or overflowed Motif publication evidence" };
+  const arrivals = rows.flatMap(r => r.inputs.arrivals.filter(Boolean));
+  const file = arrivals.filter(a => a.file);
+  const summary = values => ({ p50: percentile(values, 0.5), p99: percentile(values, 0.99), max: percentile(values, 1) });
+  const margins = arrivals.map(a => Number(a.margin));
+  return {
+    pictureBytes: sequences.pictureBytes, peak: Math.max(...rows.map(r => r.inputs.peak)),
+    uploads: arrivals.length, reads: file.length,
+    totalUs: summary(arrivals.map(a => Number(a.totalUs))),
+    waitUs: summary(file.map(a => Number(a.file.waitUs))),
+    readUs: summary(file.map(a => Number(a.file.readUs))),
+    uploadUs: summary(arrivals.map(a => Number(a.uploadUs))),
+    margin: { p1: percentile(margins, 0.01), p50: percentile(margins, 0.5), late: margins.filter(n => n < 0).length },
+  };
+}
+
+export function seekCosts(seeks, pictures, plan) {
+  const samples = [];
+  for (const { frame, kind, picture, start, rendered } of seeks) {
+    const row = pictures.find(p => p.worker === plan.worker && sameScope(p.scope, plan.scope) &&
+      p.id === picture.id && p.publication.epoch === picture.epoch && Number(p.publication.index) === frame);
+    const inputs = row?.inputs;
+    if (!inputs?.drawn || inputs.hits !== (kind === "cold" ? 0 : inputs.drawn) || !(rendered >= start))
+      return { error: `unproved ${kind} Motif seek to frame ${frame}` };
+    samples.push({ frame, kind, id: picture.id, drawn: inputs.drawn, hits: inputs.hits, ms: rendered - start });
+  }
+  const costs = kind => {
+    const values = samples.filter(s => s.kind === kind).map(s => s.ms);
+    return { median: percentile(values, 0.5), max: percentile(values, 1) };
+  };
+  return { samples, cold: costs("cold"), resident: costs("resident") };
+}
+
+// Poll only to identify the exact submission. Its existing render stamp
+// excludes the next callback's scheduling delay from the seek cost.
+export async function pausedMotifSeeks({ fps, start, frameCount }) {
+  const api = window.__weftcutTest;
+  const seeks = [];
+  async function seek(frame, kind) {
+    const at = Math.round(frame * 1e6 / fps);
+    const start = performance.timeOrigin + performance.now();
+    api.transportSeekUs(at);
+    for (; ;) {
+      await new Promise(requestAnimationFrame);
+      const s = api.nativeVideoScreen();
+      const picture = s?.submitted;
+      if (s?.owner === "engine" && picture && s.tick?.playing === false && s.tick.outcome === "exact" &&
+        s.tick.picture?.id === picture.id && Number(picture.positionUs) === at && api.previewResourceProbe().positionUs === at) {
+        if (kind) seeks.push({ frame, kind, picture, start });
+        return;
+      }
+      if (performance.timeOrigin + performance.now() - start > 30_000)
+        throw Error(`no exact paused engine picture at frame ${frame}`);
+    }
+  }
+  for (const offset of [1, Math.floor(frameCount / 2), frameCount - 2]) {
+    await seek(0);
+    const target = start + frameCount + offset;
+    await seek(target, "cold");
+    await seek(target + frameCount, "resident");
+  }
+  const { rows } = api.nativeVideoStages().page;
+  return seeks.map(s => ({ ...s, rendered: rows.find(r => r.picture.id === s.picture.id)?.rendered }));
 }

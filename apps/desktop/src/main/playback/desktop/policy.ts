@@ -25,6 +25,21 @@ function threadOverride({ variable, max }: { variable: string, max: number }) {
   return raw === undefined ? undefined : threadCount(variable, raw, max)
 }
 
+export const pictureVariables = {
+  pictureLead: 'WEFTCUT_E2E_VIDEO_PICTURE_LEAD',
+  pictureBehind: 'WEFTCUT_E2E_VIDEO_PICTURE_BEHIND',
+}
+
+export function pictureDistance(name: string, raw: string) {
+  if (!/^\d+$/.test(raw) || Number(raw) > 0xffffffff) throw Error(`${name} must be a nonnegative u32`)
+  return Number(raw)
+}
+
+function pictureOverride(variable: string, fallback: number) {
+  const raw = e2eViewer ? process.env[variable] : undefined
+  return raw === undefined ? fallback : pictureDistance(variable, raw)
+}
+
 const decoderOverride = threadOverride(threadLimits.decoderThreads)
 
 export const inspection = {
@@ -116,7 +131,9 @@ export const viewer = {
   storeBytes: BigInt(64 * MIB),
   // Includes registration in progress. A failed face answers immediately.
   textDeadlineMs: 10_000,
-  policy: { ...inspection.policy, leadFrames, pictureLead: 6, pictureBehind: 2 },
+  policy: { ...inspection.policy, leadFrames,
+    pictureLead: pictureOverride(pictureVariables.pictureLead, 6),
+    pictureBehind: pictureOverride(pictureVariables.pictureBehind, 2) },
   // Retain a selection (possibly a hold) alongside a full incoming horizon.
   page: {
     capacity: outputs + 1, summaryMs: inspection.summaryMs,

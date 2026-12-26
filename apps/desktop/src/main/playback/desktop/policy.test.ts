@@ -99,3 +99,24 @@ test('only a Mac viewer attempts IOSurface delivery, independently of Windows de
     }
   }
 })
+
+test('stored picture overrides are independent u32 distances only on E2E viewer launches', async () => {
+  const { pictureVariables, viewer: defaults } = await policy('viewer')
+  for (const [key, variable] of Object.entries(pictureVariables)) {
+    for (const n of [0, 11, 0xffffffff]) {
+      vi.stubEnv(variable, String(n))
+      for (const mode of ['viewer', 'copy']) {
+        const { viewer, inspection } = await policy(mode)
+        expect(viewer.policy).toEqual({ ...defaults.policy, [key]: n })
+        expect(inspection.policy).toMatchObject({ pictureLead: 0, pictureBehind: 0 })
+      }
+    }
+    for (const raw of ['', '-1', '2.5', '1e2', '4294967296']) {
+      vi.stubEnv(variable, raw)
+      await expect(policy('viewer')).rejects.toThrow(variable)
+    }
+    for (const other of [await policy('viewer', undefined, '0'), await policy('1'), await policy(undefined)])
+      expect(other.viewer.policy).toEqual(defaults.policy)
+    vi.stubEnv(variable, undefined)
+  }
+})

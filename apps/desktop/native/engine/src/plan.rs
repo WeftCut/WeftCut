@@ -206,6 +206,10 @@ pub struct Plan {
     pub retained: Vec<RetainedCredit>,
     /// Scene textures including retained stills and worst-case still uploads.
     pub scene_bytes: u64,
+    /// Peak picture component of the scene quote.
+    pub picture_bytes: u64,
+    /// Root distances used to compute the peak and dispatch demands.
+    pub picture_window: PictureWindow,
     /// Working and optional display canvas.
     pub target_bytes: u64,
     /// Peak with overlapping old resources, before new publication storage or spare.
@@ -451,6 +455,8 @@ fn demands(
         output,
         slots,
         retained: Vec::new(),
+        picture_bytes: demand.picture_bytes,
+        picture_window: stage.policy.pictures,
         scene_bytes,
         target_bytes,
         candidate_peak_bytes,

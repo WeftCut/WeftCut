@@ -186,6 +186,7 @@ pub(super) fn slots(demands: &[e::SlotDemand]) -> Vec<w::Slot> {
 }
 
 pub(super) struct Dictionary {
+    pub sequences: Vec<w::SequenceLayer>,
     pub sources: Sources,
     pub media: BTreeMap<String, String>,
     pub require_hardware: bool,
@@ -194,7 +195,7 @@ pub(super) struct Dictionary {
 
 impl Dictionary {
     pub fn planned(
-        &self,
+        self,
         scope: w::Scope,
         command: U,
         request: U,
@@ -221,6 +222,12 @@ impl Dictionary {
             })
             .collect::<Result<_, Violation>>()?;
         Ok(w::Planned {
+            sequences: (!self.sequences.is_empty()).then_some(w::SequencePlan {
+                layers: self.sequences,
+                picture_bytes: U(p.picture_bytes),
+                picture_lead: p.picture_window.lead,
+                picture_behind: p.picture_window.behind,
+            }),
             scope,
             command,
             request,

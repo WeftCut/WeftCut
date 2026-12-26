@@ -86,6 +86,7 @@ pub(super) fn planned(s: &Stage, request: U) -> Planned {
         });
     }
     Planned {
+        sequences: None,
         scope: Scope {
             view: s.view,
             revision: s.revision,
@@ -202,6 +203,7 @@ pub(super) fn picture(r: &Ready, o: &Observe) -> Picture {
     let index = o.sequence.0 - 1;
     let at = index * 40000;
     Picture {
+        inputs: None,
         scope: r.scope,
         publication: Publication {
             epoch: o.epoch,
@@ -481,6 +483,19 @@ pub(super) fn records() -> Vec<Example> {
         })
         .collect();
     rows.add("planned.full", full.clone());
+    full.sequences = Some(SequencePlan {
+        layers: vec![SequenceLayer {
+            layer_id: "card".into(),
+            key: U(73),
+            frames: 24,
+            width: 2,
+            height: 1,
+        }],
+        picture_bytes: U(96),
+        picture_lead: 2,
+        picture_behind: 0,
+    });
+    rows.add("planned.sequences", full.clone());
 
     rows.add("grant.bytes.empty", grant(&p, bytes(&p, vec![])));
     rows.add("grant.bytes.full", g);
@@ -665,6 +680,27 @@ fn publications(rows: &mut Records, r: &Ready) {
             ..shared.clone()
         },
     );
+    let mut shared = shared;
+    let mut arrivals = std::array::from_fn(|_| None);
+    arrivals[0] = Some(Arrival {
+        key: U(73),
+        frame: 1,
+        first_use: U(25),
+        margin: I(-1),
+        total_us: U(9),
+        upload_us: U(2),
+        file: Some(FileTime {
+            wait_us: U(1),
+            read_us: U(4),
+        }),
+    });
+    shared.inputs = Some(PictureInputs {
+        drawn: 1,
+        hits: 0,
+        peak: 3,
+        overflow: false,
+        arrivals,
+    });
     rows.add("picture.shared", shared);
     rows.add("release.ticket", release(&packed));
     let inspection = Inspection {

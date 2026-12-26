@@ -426,6 +426,95 @@ fn sequence_lateness_keeps_the_draw_waiting_and_seek_rejects_a_crossing_frame() 
 }
 
 #[test]
+fn picture_publication_counts_resident_draw_and_prefetch_without_new_uploads() {
+    let mut p = Playback::new(indexed(Exact::new(1, 3).unwrap(), 3, 0), vec![]);
+    p.g.prompt = true;
+    p.picture(1);
+    let resident = p.d.resident_ids();
+    assert_eq!(
+        resident.iter().map(|id| id.frame).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    let requests = p.g.requests.len();
+
+    p.at(PERIOD);
+    let held = p.picture(2);
+    assert_eq!(p.g.requests.len(), requests);
+    assert_eq!(p.d.resident_ids(), resident);
+    assert_eq!(held.picture_peak, resident.len());
+    p.park();
+}
+
+#[test]
+fn picture_publication_resets_peak_when_a_smaller_set_replaces_the_previous_draw() {
+    let mut p = Playback::new(cues(0, 0, &[(31, 0, 1), (42, 0, 1), (53, 1, 2)]), vec![]);
+    p.g.prompt = true;
+    let first = p.picture(1);
+    assert_eq!(p.d.resident_pictures(), [31, 42]);
+    assert_eq!(first.picture_peak, p.d.resident_ids().len());
+
+    p.at(PERIOD);
+    let next = p.picture(2);
+    assert_eq!(p.d.resident_pictures(), [53]);
+    assert_eq!(next.picture_peak, p.d.resident_ids().len());
+    p.park();
+}
+
+#[test]
+fn sequence_wait_and_total_include_the_outstanding_demand_and_preserve_prefetch_order() {
+    use std::time::Instant;
+
+    let mut p = Playback::new(indexed(Exact::ONE, 1, 0), vec![]);
+    p.drive(|p| p.g.delayed.len() == 2);
+    let outstanding = Instant::now();
+    let ahead = p.g.delayed.pop().unwrap();
+    let draw = p.g.delayed.pop().unwrap();
+    assert!(matches!(p.tick(), Next::Wait(_)));
+    let file_start = Instant::now();
+    draw.stored(Ok(rows(31)), None).unwrap();
+    let file_end = Instant::now();
+    ahead
+        .stored(Ok(rows(32)), Some((file_start, file_end)))
+        .unwrap();
+    let answered = Instant::now();
+    let frame = p.picture(1);
+    let [current, next] = frame.arrivals.as_slice() else {
+        panic!()
+    };
+    assert!(current.file_us.is_none());
+    assert_eq!(next.first_use, p.g.requests[1].first_use);
+    assert_eq!(next.margin, 1);
+    let (wait, read) = next.file_us.unwrap();
+    assert!(u128::from(wait) >= (file_start - outstanding).as_micros());
+    assert_eq!(u128::from(read), (file_end - file_start).as_micros());
+    for arrival in [current, next] {
+        assert!(
+            u128::from(arrival.total_us)
+                >= (answered - outstanding).as_micros() + u128::from(arrival.upload_us)
+        );
+    }
+    p.park();
+}
+
+#[test]
+fn sequence_arrival_limit_marks_only_the_overfull_batch() {
+    let layers: Vec<_> = (0..=ARRIVAL_LIMIT as u64).map(|key| (key, 0, 2)).collect();
+    let mut p = Playback::new(cues(0, 0, &layers), vec![]);
+    p.drive(|p| p.g.delayed.len() == layers.len());
+    for (demand, reply) in p.g.requests.iter().zip(p.g.delayed.drain(..)) {
+        reply.stored(Ok(rows(demand.id.key)), None).unwrap();
+    }
+    let first = p.picture(1);
+    assert_eq!(first.arrivals.len(), ARRIVAL_LIMIT);
+    assert!(first.overflow);
+    p.at(PERIOD);
+    let next = p.picture(2);
+    assert!(next.arrivals.is_empty());
+    assert!(!next.overflow);
+    p.park();
+}
+
+#[test]
 fn sequence_late_completion_is_unpublished_and_recovers_on_the_current_grid_frame() {
     let mut p = Playback::new(indexed(Exact::ONE, 0, 0), vec![]);
     p.g.prompt = true;
@@ -436,8 +525,19 @@ fn sequence_late_completion_is_unpublished_and_recovers_on_the_current_grid_fram
     let late = p.g.delayed.pop().unwrap();
     p.at(3 * PERIOD);
     p.g.prompt = true;
-    late.answer(Ok(rows(32))).unwrap();
-    assert_eq!(&p.frame(2, 3, &[31])[..8], &rows(34)[..8]);
+    late.stored(Ok(rows(32)), None).unwrap();
+    let recovery = p.picture(2);
+    assert_eq!(recovery.summary.frame.index, 3);
+    assert_eq!(p.d.resident_pictures(), [31]);
+    assert_eq!(&recovery.bytes[..8], &rows(34)[..8]);
+    let [arrival] = recovery.arrivals.as_slice() else {
+        panic!()
+    };
+    assert_eq!(arrival.id.frame, 1);
+    assert_eq!(arrival.margin, -2);
+    assert!(arrival.file_us.is_none());
+    p.at(4 * PERIOD);
+    assert!(p.picture(3).arrivals.is_empty());
     assert_eq!(p.counters().scheduling.late_at_completion, 1);
     assert_eq!(p.counters().scheduling.skipped_grid_frames, 1);
     p.park();

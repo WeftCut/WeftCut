@@ -1060,3 +1060,24 @@ test('only the current editor frame can answer a text request', async () => {
   expect(Object.values(worker.last.pictures!)).toEqual([null])
   editor.emit('destroyed')
 })
+
+test('stored inputs stay with their plan and publication in the E2E playback journal', async () => {
+  vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
+  const { editor, worker, host } = await platformEditor('copy')
+  const scope = worker.scope()
+  const key = 1n << 60n
+  const sequences = { pictureLead: 7, pictureBehind: 3, pictureBytes: 800n,
+    layers: [{ layerId: 'card', key, width: 16, height: 9, frames: 30 }] }
+  worker.send({ kind: 'Planned', body: { ...plan, scope, sequences } })
+  worker.serve()
+  const inputs = { drawn: 1, hits: 0, peak: 2, overflow: false, arrivals: [
+    { key, frame: 1, firstUse: 31n, margin: -2n, totalUs: 7n, uploadUs: 1n, file: { waitUs: 2n, readUs: 3n } },
+  ] }
+  worker.send({ kind: 'Picture', bytes: new Uint8Array(8), release() {}, body: { ...picture, scope, inputs } })
+  const journal = JSON.parse((app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection('playback'))
+  const wire = (value: unknown) => JSON.parse(JSON.stringify(value, (_, v) => typeof v === 'bigint' ? String(v) : v))
+  const attempt = { scope, worker: host.launch.worker }
+  expect(journal.events).toContainEqual(expect.objectContaining(wire({ ...attempt, kind: 'Planned', sequences })))
+  expect(journal.pictures).toMatchObject([wire({ ...attempt, publication: picture.publication, inputs })])
+  editor.emit('destroyed')
+})

@@ -1,31 +1,47 @@
 //! Picture requests belong to the scene. The compositor alone owns resident textures.
 use super::*;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
+
+// A demand can survive several window moves before the texture arrives.
+struct Pending {
+    issued: Instant,
+    first_use: u64,
+    input: Input,
+}
 
 enum Input {
     Waiting(Cell<PictureResponse>),
     // A candidate can validate its opening frame before it has a device target.
-    Received(Arc<Vec<u8>>),
+    Received(Arc<Vec<u8>>, Option<PictureRead>),
 }
 
 #[derive(Default)]
 pub(super) struct Pictures {
-    pending: BTreeMap<PictureId, Input>,
+    pending: BTreeMap<PictureId, Pending>,
+    pub(super) stats: PictureStats,
     opening: Option<u64>,
     position: Option<playback::Request>,
 }
 
 impl Pictures {
+    pub(super) fn new(snapshot: &Snapshot) -> Self {
+        let mut inputs = Self::default();
+        if !snapshot.pictures().is_empty() {
+            inputs.stats.arrivals.reserve_exact(ARRIVAL_LIMIT);
+        }
+        inputs
+    }
+
     pub(super) fn withdraw(
         &mut self,
         governor: &mut impl Governor,
         keep: impl Fn(PictureId) -> bool,
     ) {
-        self.pending.retain(|&key, input| {
+        self.pending.retain(|&key, pending| {
             if keep(key) {
                 return true;
             }
-            if let Input::Waiting(cell) = input {
+            if let Input::Waiting(cell) = &mut pending.input {
                 if let Some((id, None)) = cell.withdraw() {
                     governor.withdrawn(id);
                 }
@@ -35,7 +51,7 @@ impl Pictures {
     }
 
     fn receive(&mut self, snapshot: &Snapshot) -> Result<(), EndReason> {
-        for (&key, input) in &mut self.pending {
+        for (&key, Pending { input, .. }) in &mut self.pending {
             let Input::Waiting(cell) = input else {
                 continue;
             };
@@ -48,14 +64,14 @@ impl Pictures {
                     reason,
                 })
             };
-            let pixels = match answer? {
-                PictureResponse::Answer(result) => result.map_err(failure)?,
+            let (pixels, read) = match answer? {
+                PictureResponse::Answer(result, read) => (result.map_err(failure)?, read),
                 PictureResponse::Absent => return Err(EndReason::Refused(Refusal::Absent(key))),
             };
             snapshot.pictures()[&key.key]
                 .validate(pixels.len())
                 .map_err(|e| failure(format!("{e:?}")))?;
-            *input = Input::Received(pixels);
+            *input = Input::Received(pixels, read);
         }
         Ok(())
     }
@@ -101,6 +117,16 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
                 (t.width(), t.height()) == plans[&id.key].extent
             })
         };
+        let stats = &mut self.pictures.stats;
+        stats.drawn = 0;
+        stats.hits = 0;
+        stats.peak = stats.peak.max(resident.len());
+        for (&id, &first) in &needs {
+            if first == index {
+                stats.drawn += 1;
+                stats.hits += usize::from(!needed(id));
+            }
+        }
         self.pictures
             .withdraw(governor, |id| needs.contains_key(&id) && needed(id));
         let mut missing: Vec<_> = needs
@@ -111,8 +137,16 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
         for (id, first_use) in missing {
             let plan = &plans[&id.key];
             let mut cell = Cell::default();
+            let issued = Instant::now();
             let reply = cell.issue(serial.admission()?, bell.clone());
-            self.pictures.pending.insert(id, Input::Waiting(cell));
+            self.pictures.pending.insert(
+                id,
+                Pending {
+                    issued,
+                    first_use,
+                    input: Input::Waiting(cell),
+                },
+            );
             governor.picture(
                 PictureDemand {
                     session: self.scope.id,
@@ -154,7 +188,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             .pictures
             .pending
             .values()
-            .all(|v| matches!(v, Input::Received(_))))
+            .all(|v| matches!(v.input, Input::Received(..))))
     }
 
     pub(super) fn retain_pictures(&self, stills: &mut weftcut_video::compositor::Stills) {
@@ -213,18 +247,43 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             .as_mut()
             .and_then(Renderer::surface)
             .ok_or(INVALID)?;
-        for (key, input) in self
+        for (key, pending) in self
             .pictures
             .pending
-            .extract_if(.., |_, v| matches!(v, Input::Received(_)))
+            .extract_if(.., |_, v| matches!(v.input, Input::Received(..)))
         {
-            let Input::Received(pixels) = input else {
+            let Input::Received(pixels, read) = pending.input else {
                 unreachable!()
             };
             let extent = snapshot.pictures()[&key.key].extent;
+            let start = Instant::now();
             surface
                 .graphics
                 .render(surface.gpu.upload_picture(key, extent, &pixels))?;
+            let stats = &mut self.pictures.stats;
+            stats.peak = stats.peak.max(surface.gpu.stills().pictures().len());
+            if let Some(read) = read {
+                let end = Instant::now();
+                // The dispatched index can stay frozen throughout a blocking read.
+                let now = self.session.predicted_us().unwrap_or_default();
+                let current = snapshot
+                    .grid()
+                    .nearest(i64::try_from(now).unwrap_or(i64::MAX))
+                    .index;
+                let us = |a: Instant, b: Instant| b.duration_since(a).as_micros() as u64;
+                if stats.arrivals.len() == ARRIVAL_LIMIT {
+                    stats.overflow = true;
+                } else {
+                    stats.arrivals.push(PictureArrival {
+                        id: key,
+                        first_use: pending.first_use,
+                        margin: pending.first_use as i64 - current as i64,
+                        total_us: us(pending.issued, end),
+                        file_us: read.file.map(|(a, b)| (us(pending.issued, a), us(a, b))),
+                        upload_us: us(start, end),
+                    });
+                }
+            }
         }
         let ready = self.pictures.pending.keys().all(|key| {
             !snapshot.pictures()[&key.key]

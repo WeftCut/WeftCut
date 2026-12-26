@@ -242,6 +242,26 @@ impl e::Sink for Sink<'_> {
                 self.desk.lock().leases.insert(publication.ticket, release);
                 let sent = self.desk.enqueue(
                     w::Picture {
+                        inputs: (p.pictures.peak > 0).then(|| w::PictureInputs {
+                            drawn: p.pictures.drawn as u32,
+                            hits: p.pictures.hits as u32,
+                            peak: p.pictures.peak as u32,
+                            overflow: p.pictures.overflow,
+                            arrivals: std::array::from_fn(|i| {
+                                p.pictures.arrivals.get(i).map(|a| w::Arrival {
+                                    key: U(a.id.key),
+                                    frame: a.id.frame,
+                                    first_use: U(a.first_use),
+                                    margin: w::I(a.margin),
+                                    total_us: U(a.total_us),
+                                    upload_us: U(a.upload_us),
+                                    file: a.file_us.map(|(wait, read)| w::FileTime {
+                                        wait_us: U(wait),
+                                        read_us: U(read),
+                                    }),
+                                })
+                            }),
+                        }),
                         scope,
                         publication,
                         selections,

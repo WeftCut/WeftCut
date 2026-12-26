@@ -101,6 +101,7 @@ fn sequence_reads_the_requested_scale_and_places_it_over_the_logical_rectangle()
         };
         s.render_divisor = div.try_into().unwrap();
         let (mut app, rx) = real(Mode::Viewer);
+        let (s_policy_lead, s_policy_behind) = (s.policy.picture_lead, s.policy.picture_behind);
         app.send(s);
         let Message::Planned(q) = app.next(Kind::Planned).message else {
             panic!()
@@ -109,6 +110,22 @@ fn sequence_reads_the_requested_scale_and_places_it_over_the_logical_rectangle()
         assert_eq!(
             q.scene_bytes,
             U(side * side * (STILL_BYTES + WORKING_BYTES))
+        );
+        let seq = q.sequences.as_ref().unwrap();
+        assert_eq!(seq.picture_bytes, q.scene_bytes);
+        assert_eq!(
+            (seq.picture_lead, seq.picture_behind),
+            (s_policy_lead, s_policy_behind)
+        );
+        assert_eq!(
+            seq.layers,
+            [SequenceLayer {
+                layer_id: "layer0".into(),
+                key: U(73),
+                width: 8,
+                height: 8,
+                frames: 1000
+            }]
         );
         app.send(app.grant(&q));
         app.next(Kind::Ready);
@@ -200,7 +217,19 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
             block,
         ],
     );
-    let scope = app.ready(s);
+    app.send(s);
+    let Message::Planned(plan) = app.next(Kind::Planned).message else {
+        panic!()
+    };
+    let policy = plan.sequences.as_ref().unwrap();
+    assert_eq!((policy.picture_lead, policy.picture_behind), (6, 2));
+    assert_eq!(
+        policy.picture_bytes,
+        U(9 * 8 * 8 * (STILL_BYTES + WORKING_BYTES))
+    );
+    let scope = plan.scope;
+    app.send(app.grant(&plan));
+    app.next(Kind::Ready);
     app.send(observe(scope, 1));
     gate.wait();
     app.send(Observe {
@@ -209,7 +238,31 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
     });
     while events.recv_timeout(WATCH).unwrap() != Point::Queued(16) {}
     gate.open();
-    assert_eq!(pixels(&mut app, scope), [0, 10, 0, 255].repeat(64));
+    let record = app.next(Kind::Picture);
+    assert_eq!(record.payload, [0, 10, 0, 255].repeat(64));
+    let Message::Picture(cold) = record.message else {
+        panic!()
+    };
+    let inputs = cold.inputs.unwrap();
+    assert_eq!((inputs.drawn, inputs.hits), (1, 0));
+    assert!(!inputs.overflow);
+    let arrival = inputs
+        .arrivals
+        .iter()
+        .flatten()
+        .find(|a| a.frame == 10)
+        .unwrap();
+    assert_eq!(
+        (arrival.key, arrival.first_use, arrival.margin),
+        (U(73), U(10), I(0))
+    );
+    let file = arrival.file.as_ref().unwrap();
+    assert!(
+        file.wait_us.0 > 0,
+        "queued while the reader was blocked on frame zero"
+    );
+    assert!(arrival.total_us.0 >= file.wait_us.0 + file.read_us.0 + arrival.upload_us.0);
+    app.send(release(scope, cold.publication));
     app.send(Observe {
         audible_us: I(1_100_000),
         ..observe(scope, 3)
@@ -226,6 +279,88 @@ fn sequence_seek_discards_inflight_and_queued_reads_without_the_producer_waiting
     }
     assert_eq!(reads, (10..=17).collect::<Vec<_>>());
     assert_eq!(sizes, [limit; 8]);
+    app.send(Observe {
+        audible_us: I(1_000_000),
+        ..observe(scope, 4)
+    });
+    let Message::Picture(warm) = app.next(Kind::Picture).message else {
+        panic!()
+    };
+    let inputs = warm.inputs.unwrap();
+    assert_eq!((inputs.drawn, inputs.hits), (1, 1));
+    assert!(inputs.peak >= inputs.drawn);
+    assert!(inputs.arrivals.iter().flatten().all(|a| a.frame != 10));
+    app.send(release(scope, warm.publication));
+    supplied::park(&mut app, scope);
+    done(app, rx);
+}
+
+#[test]
+fn picture_publication_marks_a_truncated_batch_on_the_wire() {
+    let store = Store::new();
+    let frames = (e::ARRIVAL_LIMIT + 1) as u32;
+    let mut stage = revision_with_frames(&store, 1, frames);
+    let layers = stage.project["compositions"]["timeline"]["tracks"][0]["layers"]
+        .as_array_mut()
+        .unwrap();
+    let template = layers.pop().unwrap();
+    let binding = stage.sequences.pop().unwrap();
+    // Each layer draws a different frame at time zero, so every upload must
+    // precede the first publication regardless of reader scheduling.
+    for frame in 0..frames {
+        store.write(frame, [0, 0, 0, 255]);
+        let mut layer = template.clone();
+        let mut placement = binding.clone();
+        placement.layer_id = format!("layer{frame}");
+        layer["id"] = json!(placement.layer_id);
+        layer["t_end_us"] = json!(100_000);
+        placement.sequence.as_mut().unwrap().start_us.num = I(i64::from(frame) * 100_000);
+        layers.push(layer);
+        stage.sequences.push(placement);
+    }
+
+    let (mut app, rx) = real(Mode::Viewer);
+    let scope = app.ready(stage);
+    app.send(observe(scope, 1));
+    let Message::Picture(picture) = app.next(Kind::Picture).message else {
+        panic!()
+    };
+    let inputs = picture.inputs.unwrap();
+    assert_eq!(inputs.drawn, frames);
+    assert_eq!(inputs.arrivals.iter().flatten().count(), e::ARRIVAL_LIMIT);
+    assert!(inputs.overflow);
+    app.send(release(scope, picture.publication));
+    supplied::park(&mut app, scope);
+    done(app, rx);
+}
+
+#[test]
+fn sequence_reupload_from_packed_rows_has_no_reader_interval() {
+    let store = Store::new();
+    store.write(0, [255, 0, 0, 255]);
+    store.write(1, [0, 0, 255, 255]);
+    let s = revision_with_frames(&store, 1, 2);
+    let mut config = launch(Mode::Viewer);
+    config.store_bytes = 2 * 8 * 8 * 4;
+    let (mut app, rx) = controlled(config, vec![]);
+    let scope = app.ready(s);
+    for (epoch, frame) in [(1, 0), (2, 1), (3, 0)] {
+        app.send(Observe {
+            audible_us: I(100_000 * frame),
+            ..observe(scope, epoch)
+        });
+        let Message::Picture(picture) = app.next(Kind::Picture).message else {
+            panic!()
+        };
+        let inputs = picture.inputs.unwrap();
+        assert_eq!((inputs.drawn, inputs.hits, inputs.peak), (1, 0, 1));
+        let mut arrivals = inputs.arrivals.iter().flatten();
+        let arrival = arrivals.next().unwrap();
+        assert!(arrivals.next().is_none());
+        assert_eq!(arrival.frame, frame as u32);
+        assert_eq!(arrival.file.is_some(), epoch < 3);
+        app.send(release(scope, picture.publication));
+    }
     supplied::park(&mut app, scope);
     done(app, rx);
 }

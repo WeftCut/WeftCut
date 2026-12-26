@@ -3,14 +3,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { runInNewContext } from "node:vm";
 import { PNG } from "pngjs";
+import { bakeMotif, drawMotif, motifOptions, motifPackage, motifLayout, motifCell, motifDisk, motifFrames, motifScreen } from "./playback-perf-motif.mjs";
 import { RESOURCE_MEMORY_RANGE } from "../../src/shared/resource-policy.ts";
 
 import {
+  smoothTrackCeiling, pictureTargets, sequenceError, motifCosts, pausedMotifSeeks, seekCosts, pixiMotifProof,
   barrierCosts, capturePreview, cellValidity, checkRoute, cpuPoll, measureScreen, measureVisibleFrames, reportExitCode,
   startVisibleFrameSampler, windowError, routeUnsettled, workerSample, workerMetrics, workerReport,
   settleFailure, pinEngine, pinViewer, playbackDivisor, threadTargets, memoryPinError, memoryTarget,
   collectEngineWindow, copyPathStages, joinPictureStages,
-  engineOpeningError, enginePinError, enginePlan, engineRoute, engineUnavailable, engineWindow, engineCounters, engineDrift,
+  beforeWindowFailure, engineOpeningError, enginePinError, enginePlan, engineRoute, engineUnavailable, engineWindow, engineCounters, engineDrift,
 } from "./playback-perf-measure.mjs";
 
 const compositionRate = { num: 30, den: 1 };
@@ -295,6 +297,7 @@ test("the sweep table prints invalid drift and leaves barrier totals unmeasured"
   const table = await runCli(t, ["--report", "report.json"], 0);
   assert.match(table, /leg \| 1 \| invalid .*a: native-gpu→sw/);
   assert.match(table, /leg \| 2 .*1\.00 \| 2\.00 \| 3\.00 .*not measured/);
+  assert.doesNotMatch(table, /Baked Motifs|request→resident|picture lead/);
 });
 
 test("a failed CPU read cannot count as a quiet poll", () => {
@@ -551,6 +554,57 @@ test("each owner sample and every handover counter can invalidate an otherwise r
   assert.match(engineWindow(capture, journal, layers, { ...plan, scope: { ...scope, session: "2" } }).error, /changed after route pin/);
   capture.startScreen.owner = "pixi";
   assert.match(run().error, /pixi/);
+});
+
+test("a park before the window keeps the document cause across the worker acknowledgement", () => {
+  const { capture, journal, run } = engineFixture();
+  const park = { kind: "parked", view: scope.view, revision: scope.revision, reason: "lag", atMs: 90 };
+  const end = { ...attempt, kind: "Ended", reason: "parked", atMs: 91 };
+  capture.startScreen = { owner: "pixi", reason: "parked" };
+  journal.events.push(park, { ...park, revision: "other", reason: "hidden" }, end);
+  assert.match(run().error, /owner pixi .*parked.*lag/);
+  assert.match(beforeWindowFailure("clock stopped", journal.events, plan), /clock stopped.*lag/);
+  assert.match(engineUnavailable([park, end]), /parked.*lag/);
+  assert.match(engineUnavailable([end]), /Ended.*parked/);
+  assert.match(engineUnavailable([park, { ...end, reason: "hostGone" }]), /Ended.*hostGone/);
+  assert.equal(engineDrift(capture, [], null), "owner pixi (parked)");
+});
+
+test("pre-window diagnostics exclude stale attempts, other views and unrelated workers", () => {
+  const { journal: { events } } = engineFixture();
+  const failed = { kind: "failed", atMs: 12, view: scope.view, cause: { message: "old" } };
+  events.splice(1, 0, failed);
+  events.push({ ...failed, atMs: 20, view: "other" }, { ...failed, atMs: 21, worker: "other" });
+  assert.equal(beforeWindowFailure("waiting", events, plan), "waiting");
+  const previous = { ...failed, atMs: plan.atMs - 1 };
+  assert.equal(beforeWindowFailure("waiting", [previous], plan), "waiting");
+  assert.match(beforeWindowFailure("waiting", [failed], plan), /failed old/);
+  const refused = { ...attempt, kind: "Refused", atMs: 26, reason: { admissionDenied: "bytes" },
+    planDenial: { reason: "bytes", detail: "GPU bytes asked=42 limit=21" } };
+  events.push(refused, { kind: "serving", scope: { ...scope, session: "other" }, atMs: 27 });
+  assert.match(beforeWindowFailure("owner pixi", events, plan), /Refused bytes — GPU bytes asked=42 limit=21/);
+});
+
+test("the in-window journal explains both an observed give-back and a refusal that arrives first", () => {
+  const { capture, journal, run } = engineFixture();
+  const failure = { ...attempt, kind: "Ended", reason: { admissionDenied: "bytes" }, atMs: 125 };
+  const capacity = { ...attempt, kind: "capacityDenied", denial: { reason: "bytes", detail: "GPU bytes asked=42 limit=21" }, atMs: 120 };
+  capture.samples[1].screen = { owner: "pixi", reason: "denied" };
+  journal.events.push(capacity, failure);
+  assert.equal(run().error, "Ended bytes — GPU bytes asked=42 limit=21");
+  capacity.atMs = 99;
+  journal.events.push({ ...capacity, atMs: 170, denial: { reason: "bytes", detail: "later denial" } });
+  assert.equal(run().error, "Ended bytes — GPU bytes asked=42 limit=21");
+  journal.events.pop();
+  failure.atMs = 150;
+  assert.match(run().error, /owner pixi .*33 ms.*Ended bytes — GPU bytes asked=42 limit=21/);
+  journal.events.pop();
+  journal.events.push({ kind: "parked", view: scope.view, revision: scope.revision, reason: "stall", atMs: 160 });
+  capture.samples[1].screen.reason = "parked";
+  assert.match(run().error, /owner pixi .*33 ms.*parked.*stall/);
+  journal.events.pop();
+  journal.events.push({ kind: "refused", view: scope.view, reason: { refused: { other: "frame missing" } }, atMs: 111 });
+  assert.match(run().error, /refused.*frame missing/);
 });
 
 test("the first in-window event for this view or worker wins over later symptoms", () => {
@@ -1202,6 +1256,7 @@ test("the stage table reuses worker timing when reprinting a report without pipe
   const read = fs.readFileSync;
   t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json" ? JSON.stringify({ legs }) : read(file, ...args));
   const output = await runCli(t, ["--report", "report.json"], 0);
+  assert.doesNotMatch(output, /Baked Motifs|resident peak/);
   const table = output.split("### Copy path stages")[1].split("###")[0];
   assert.match(table, /readback \| pipe \| main/);
   assert.match(table, /bytes \| — \| 20 \| 1 \| 94\.25 \| 9\.00 \| 40\.00 \| 1\.25 \/ 2\.50 \/ 8\.75 \|  \| 3\.00/);
@@ -1354,4 +1409,463 @@ test("a forced Windows lane measures only the software substitutions proved by t
   const wrongLane = { ...shared, clips: [{ ...shared.clips[0], lane: "nvdec" }, shared.clips[1]] };
   assert.equal(pin(wrongLane, { ...serving, degrade }).kind, "unavailable");
   assert.match(enginePinError({ ...repeated, degrade: both }, { ...hardware, forcedLane: "nvdec" }), /nvdec unavailable/);
+});
+
+const motif = {
+  width: 1920, height: 1080, fps: 30, content: "sparse", playbackResolution: "half", count: 1,
+  motifId: "wave", frameCount: motifFrames, start: 30, end: 600, lanes: [{ first: 0, ids: ["first", "repeat"] }]
+};
+const sequences = {
+  pictureBytes: "1200", pictureLead: 4, pictureBehind: 0,
+  layers: motif.lanes[0].ids.map(layerId => ({ layerId, key: "7", width: motif.width, height: motif.height, frames: motifFrames }))
+};
+
+test("Motif and track counts are independent except for an empty cell", () => {
+  assert.deepEqual(motifOptions([], null), { layers: [0], content: "sparse", fps: 30 });
+  assert.deepEqual(motifOptions(["--motifs", "1,3", "--motif-content", "dense", "--fps", "60"], [0, 1]),
+    { layers: [1, 3], content: "dense", fps: 60 });
+  assert.deepEqual(motifOptions(["--motifs", "0,1"], [1]).layers, [0, 1]);
+  for (const n of ["", "0,", "-1", "1.5", "1e2", "9007199254740992"])
+    assert.throws(() => motifOptions(["--motifs", n], [1]), /--motifs/);
+  for (const n of [0, -1, NaN, 0.5]) assert.throws(() => motifOptions(["--motifs", "0,1"], [1, n]), /--tracks/);
+  assert.throws(() => motifOptions(["--motif-content", "blank"]), /content/);
+  assert.throws(() => motifOptions(["--fps", "24"]), /fps/);
+});
+
+test("picture sweeps pass both zero and positive values through the engine environment", async () => {
+  assert.deepEqual(await pictureTargets([], false), { requested: {}, env: {} });
+  for (const [lead, behind] of [[0, 4], [8, 0]]) {
+    const args = ["--picture-lead", String(lead), "--picture-behind", String(behind)];
+    const result = await pictureTargets(args, true);
+    assert.deepEqual(result.requested, { pictureLead: lead, pictureBehind: behind });
+    assert.deepEqual(result.env, { WEFTCUT_E2E_VIDEO_PICTURE_LEAD: String(lead), WEFTCUT_E2E_VIDEO_PICTURE_BEHIND: String(behind) });
+  }
+  for (const flag of ["--picture-lead", "--picture-behind"]) {
+    await assert.rejects(pictureTargets([flag, "2"], false), /engine/);
+    await assert.rejects(pictureTargets([flag], true), /u32/);
+    await assert.rejects(pictureTargets([flag, "-1"], true), /u32/);
+  }
+});
+
+test("picture sweeps cannot silently run without a Motif plan", async t => {
+  assert.match(await runCli(t, ["--route", "engine", "--picture-behind", "0"], 2), /require Motif/);
+});
+
+test("zero tracks with a Motif skips both media and ffprobe preflight", async t => {
+  const exists = fs.existsSync;
+  t.mock.method(fs, "existsSync", path => path.endsWith("index.js") || exists(path));
+  assert.match(await runCli(t, ["--motifs", "1", "--tracks", "0", "--codec", "absent", "--route", "unknown"], 2), /unknown route/);
+  assert.equal(checkRoute([], hw).unavailable, false);
+});
+
+test("zero tracks still requires a known composition size", async t => {
+  const exists = fs.existsSync;
+  t.mock.method(fs, "existsSync", path => path.endsWith("index.js") || exists(path));
+  assert.match(await runCli(t, ["--motifs", "1", "--tracks", "0", "--resolution", "bad"], 2), /unknown resolution/);
+});
+
+function raster(content, frame, width = 320, height = 180) {
+  const image = new PNG({ width, height });
+  drawMotif(image.data, width, height, frame, content === "dense");
+  return image;
+}
+
+for (const content of ["dense", "sparse"]) {
+  test(`${content} project page regenerates identical pixels after an out-of-order seek`, () => {
+    const { manifest, html } = motifPackage({ ...motif, content, width: 320, height: 180 });
+    assert.deepEqual(manifest.size, [320, 180]);
+    assert.equal(manifest.content_duration_s * motif.fps, motifFrames);
+    let definition, pixels;
+    const context = { createImageData: (width, height) => new PNG({ width, height }), putImageData: img => { pixels = img.data; } };
+    runInNewContext(html.split("<script>")[1].split("</script>")[0], {
+      document: { querySelector: () => ({ getContext: () => context }) }, motif: { define: d => { definition = d; } },
+    });
+    for (const frame of [7, 11, 0, 7]) {
+      definition.frame(frame / motif.fps, { frame });
+      assert.deepEqual(pixels, raster(content, frame).data);
+    }
+    const a = raster(content, 7).data, b = raster(content, 8).data;
+    const dirty = Buffer.alloc(a.length, 123);
+    drawMotif(dirty, 320, 180, 7, content === "dense");
+    assert.ok(dirty.equals(a));
+    assert.notDeepEqual(a, b);
+    let empty = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (a[i + 3] === 0) empty++;
+      if (content === "dense") {
+        assert.equal(a[i + 3], 255);
+        assert.ok(!a.subarray(i, i + 4).equals(b.subarray(i, i + 4)));
+      }
+    }
+    if (content === "sparse") assert.ok(empty > a.length / 8 && empty < a.length / 4);
+  });
+
+  test(`${content} marker survives scaling and rejects a blank or held picture even over changing video`, async () => {
+    const a = shot(raster(content, 0));
+    const b = shot(raster(content, motifFrames - 1, 640, 360));
+    assert.deepEqual(await motifScreen(a, b, assert.fail), { before: { frame: 0 }, after: { frame: motifFrames - 1 }, error: null });
+    const held = raster(content, 0);
+    held.data[0] ^= 255;
+    assert.match((await motifScreen(a, shot(held), () => a)).error, /held/);
+    assert.equal((await motifScreen(a, a, () => b)).error, null);
+    for (const bad of [{ error: "absent" }, { png: Buffer.from("bad") }, shot(new PNG({ width: 320, height: 180 })),
+    shot(raster(content, motifFrames)), shot(fixture(0))]) {
+      assert.ok((await motifScreen(a, bad, assert.fail)).error);
+      assert.ok((await motifScreen(bad, b, assert.fail)).error);
+    }
+  });
+}
+
+test("a control consumes no video slot and a failure or a gap ends the smooth prefix", () => {
+  const ok = tracks => ({ tracks, kind: "ok", verdict: { pass: true } });
+  assert.equal(smoothTrackCeiling([ok(0), ok(1), ok(2)]), 2);
+  assert.equal(smoothTrackCeiling([ok(1), ok(3)]), 1);
+  assert.equal(smoothTrackCeiling([ok(1), { kind: "invalid" }]), 1);
+  assert.equal(smoothTrackCeiling([{ ...ok(0), verdict: { pass: false } }, ok(1)]), 0);
+});
+
+test("only Motif cells reserve an empty seek primer beyond the picture lead", () => {
+  assert.equal(motifCell({ count: 0 }, 25), null);
+  for (const fps of [30, 60]) {
+    assert.equal(motifCell({ count: 1, fps }, 25).start, fps);
+    const cell = motifCell({ count: 1, fps }, 25, 2 * fps);
+    assert.ok(cell.start > 2 * fps);
+    assert.equal(cell.start % 3, 0);
+    assert.ok(cell.end > cell.start + (25 + 2) * fps);
+  }
+});
+
+test("one directory covers all staggered lanes with integral frame boundaries at both rates", () => {
+  for (const fps of [30, 60]) {
+    const lanes = motifLayout({ ...motif, fps, count: 3 });
+    assert.equal(new Set(lanes.map(l => l[0])).size, 3);
+    assert.equal(lanes[0][0], motif.start);
+    for (const starts of lanes) {
+      assert.ok(starts[0] < motif.start + fps * 2);
+      for (const [index, frame] of starts.entries()) {
+        assert.equal(frame, starts[0] + index * motifFrames);
+        assert.ok(Number.isInteger(frame * 1e6 / fps));
+      }
+      assert.ok(starts.at(-1) < motif.end && starts.at(-1) + motifFrames >= motif.end);
+    }
+  }
+});
+
+test("disk check protects the margin before any edit and charges only one bake", async t => {
+  const raw = motif.width * motif.height * motifFrames * 4;
+  const { minimum } = motifDisk(motif, { bsize: 4096, bavail: raw });
+  assert.ok(minimum > raw);
+  assert.deepEqual(motifDisk({ ...motif, count: 5 }, { bsize: 2, bavail: minimum / 2 }), { minimum, available: minimum });
+  t.mock.method(fs, "statfsSync", () => ({ bsize: 1, bavail: minimum - 1 }));
+  await assert.rejects(bakeMotif({ evaluate: assert.fail }, "project", motif), /disk needs/);
+});
+
+test("the project bakes one full sequence explicitly, clears L0 and totals its actual files", async t => {
+  t.mock.method(fs, "statfsSync", () => ({ bsize: 4096, bavail: 2 ** 25 }));
+  const files = [];
+  t.mock.method(fs, "statSync", file => { files.push(file); return { size: files.length }; });
+  const calls = [], tracks = [], events = [];
+  let prepared = false, stalled = false, now = 0;
+  const invoke = async (cmd, args) => {
+    events.push(cmd);
+    if (cmd === "motif_bake_snapshot") {
+      const phase = prepared ? "ready" : "baking";
+      prepared = !stalled;
+      return { statuses: { saved: { phase } } };
+    }
+    if (cmd === "create_motif") {
+      assert.equal(args.source.kind, "empty");
+      assert.deepEqual(Array.from(args.source.files, f => f.path), ["manifest.json", "index.html"]);
+      return { motif_id: "wave" };
+    }
+    if (cmd === "add_track") { tracks.push({ layers: [] }); return tracks.length; }
+    if (cmd === "add_motif") {
+      calls.push(args);
+      const id = "id" + calls.length;
+      tracks[args.trackId - 1].layers.push({ id });
+      return id;
+    }
+  };
+  let count = motifFrames;
+  const root = { tracks, width: motif.width, height: motif.height, fps_num: motif.fps, fps_den: 1 };
+  const hook = {
+    projectStoreSummary: () => ({ root_id: "c", compositions: { c: root } }),
+    cacheKeyForLayer: () => "saved",
+    prebakeLayerAndWait: ({ layerId, expectedFrames }) => {
+      assert.equal(layerId, "id1");
+      assert.equal(expectedFrames, motifFrames);
+      events.push("bake");
+      return { hashDir: "saved", frameCount: count };
+    },
+    clearMotifCacheKey: key => events.push("clear " + key),
+  };
+  const page = {
+    evaluate: (fn, arg) => runInNewContext(`(${fn})(arg)`, {
+      arg, performance: { now: () => now },
+      requestAnimationFrame(cb) {
+        assert.ok(now < 1e6);
+        now += 100_000;
+        cb();
+      },
+      window: { api: { backend: { invoke } }, __weftcutTest: hook },
+    })
+  };
+  const m = { ...motif, count: 2 };
+  await bakeMotif(page, "project", m);
+  assert.deepEqual(events.slice(0, 2), ["create_motif", "add_track"]);
+  assert.deepEqual(events.slice(-4), ["bake", "motif_bake_snapshot", "motif_bake_snapshot", "clear saved"]);
+  assert.equal(events.filter(e => e === "bake").length, 1);
+  assert.equal(m.lanes.length, m.count);
+  assert.equal(m.motifId, "wave");
+  for (const [i, starts] of motifLayout(m).entries()) {
+    assert.deepEqual(Array.from(m.lanes[i].ids), tracks[i].layers.map(l => l.id));
+    assert.deepEqual(calls.filter(c => c.trackId === i + 1).map(c => [c.motifId, c.tStartUs, c.tEndUs]),
+      starts.map(f => ["wave", f * 1e6 / m.fps, (f + motifFrames) * 1e6 / m.fps]));
+  }
+  assert.deepEqual(files.map(f => f.split(/[\\/]/).at(-1)), Array.from({ length: motifFrames }, (_, i) => i + ".wfrm"));
+  assert.equal(m.bytes, motifFrames * (motifFrames + 1) / 2);
+  count++;
+  tracks.length = calls.length = 0;
+  await assert.rejects(bakeMotif(page, "project", m), /unexpected bake/);
+  for (const field of ["width", "height", "fps_num", "fps_den"]) {
+    const actual = root[field];
+    root[field]++;
+    await assert.rejects(bakeMotif(page, "project", m), /composition/);
+    root[field] = actual;
+  }
+  tracks.length = calls.length = 0;
+  count = motifFrames;
+  stalled = true;
+  prepared = false;
+  await assert.rejects(bakeMotif(page, "project", m), /inventory/);
+  hook.cacheKeyForLayer = () => null;
+  await assert.rejects(bakeMotif(page, "project", m), /placements/);
+  hook.cacheKeyForLayer = () => "saved";
+  root.tracks = [];
+  await assert.rejects(bakeMotif(page, "project", m), /placements/);
+});
+
+test("every repeat must be staged under the shared key and the serving plan must prove both distances", () => {
+  assert.equal(sequenceError({ sequences }, motif, sequences), null);
+  const [first, last] = sequences.layers;
+  for (const broken of [null, { ...sequences, pictureBytes: "0" }, { ...sequences, layers: [first] },
+    { ...sequences, layers: [...sequences.layers, first] }, { ...sequences, layers: [last, last] },
+    ...["width", "height", "frames", "key", "layerId"].map(k => ({ ...sequences, layers: [first, { ...last, [k]: "other" }] }))])
+    assert.match(sequenceError({ sequences: broken }, motif, {}), /placements/);
+  for (const key of ["pictureLead", "pictureBehind"]) {
+    assert.match(sequenceError({ sequences }, motif, { [key]: 3 }), new RegExp(key));
+    assert.match(sequenceError({ sequences: { ...sequences, [key]: undefined } }, motif, {}), new RegExp(key));
+  }
+});
+
+const arrival = (n, margin) => ({
+  firstUse: String(n), key: "7", frame: n % motifFrames, margin: String(margin),
+  totalUs: String(n * 10), file: { waitUs: String(n), readUs: String(n * 2) }, uploadUs: String(n * 3)
+});
+const inputs = (...arrivals) => ({ arrivals, peak: 2, hits: 0, drawn: 1, overflow: false });
+
+test("request tails, signed margins, peak and cache hits count individual uploads across publications", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => ({ inputs: inputs(arrival(i + 1, i - 3), null) }));
+  rows[2].inputs.peak = 9;
+  assert.deepEqual(motifCosts(rows, sequences), {
+    pictureBytes: sequences.pictureBytes, uploads: 100, reads: 100, peak: 9,
+    totalUs: { p50: 500, p99: 990, max: 1000 }, waitUs: { p50: 50, p99: 99, max: 100 },
+    readUs: { p50: 100, p99: 198, max: 200 }, uploadUs: { p50: 150, p99: 297, max: 300 }, margin: { p1: -3, p50: 46, late: 3 },
+  });
+  const cached = { ...arrival(7, 0), file: null };
+  const costs = motifCosts([{ inputs: inputs(cached, arrival(0, -1)) }], sequences);
+  assert.equal(costs.reads, 1);
+  assert.equal(costs.uploads, 2);
+  assert.deepEqual(costs.waitUs, { p50: 0, p99: 0, max: 0 });
+  assert.equal(motifCosts([{ inputs: inputs(cached) }], sequences).waitUs.max, null);
+  for (const bad of [[], [{}], [{ inputs: { ...inputs(), drawn: 0 } }], [{ inputs: { ...inputs(), overflow: true } }]])
+    assert.match(motifCosts(bad, sequences).error, /evidence/);
+});
+
+test("a late supplied picture is stale on a video-free grid and a held overlay fails even with correct video", () => {
+  for (const video of [false, true]) {
+    const { journal, capture } = engineFixture();
+    const staged = { ...plan, sequences, clips: video ? plan.clips : [] };
+    journal.events[0] = staged;
+    const run = () => engineWindow(capture, journal, video ? layers : [], staged, motif);
+    for (const row of journal.pictures) row.inputs = inputs(arrival(1, 0));
+    journal.pictures[0].inputs = inputs(arrival(2, -1));
+    journal.pictures.push({ ...journal.pictures[1], worker: "other", inputs: null });
+    const healthy = run();
+    assert.equal(healthy.error, null);
+    assert.equal(measure(healthy.samples).staleFrames, 0);
+    assert.equal(healthy.stats.motif.margin.late, 0);
+    capture.samples[1].screen = screenAt(0);
+    journal.pictures[2].inputs = inputs(arrival(1, -1));
+    const result = run();
+    assert.equal(result.stats.motif.margin.late, 1);
+    const score = measure(result.samples);
+    assert.equal(score.staleFrames, 1);
+    assert.equal(score.missedShare, (1 + score.skippedFrames) / score.totalFrames);
+    assert.ok(score.distinctPicturesPerSecond > 0);
+    capture.samples[1].screen.owner = "pixi";
+    assert.match(run().error, /pixi/);
+    capture.samples[1].screen = screenAt(1);
+    journal.events[0] = { ...staged, sequences: null };
+    assert.match(run().error, /placements/);
+    journal.events[0] = staged;
+    journal.pictures[1].inputs = null;
+    assert.match(run().error, /evidence/);
+  }
+});
+
+test("a held overlay misses the second 60 Hz tick even when the 30 Hz video PTS is still correct", () => {
+  const samples = [0, 1, 2].map(frame => ({
+    atMs: frame * 1000 / 60, playheadFrame: frame, motifFrames: [frame],
+    visible: [{ layerId: "video", sourceUs: Math.round(Math.floor(frame / 2) * 1e6 / 30) }],
+  }));
+  const score = () => measureVisibleFrames(samples, { compositionRate: { num: 60, den: 1 }, sourceRate: { num: 30, den: 1 } });
+  assert.equal(score().missedShare, 0);
+  samples[1].motifFrames = [0];
+  assert.equal(score().missedShare, 1 / 3);
+});
+
+const reader = { scaleDiv: 2, reads: { texture: 3, utility: 2 }, misses: 1, fallbacks: 1, stages: { decodeMs: 4 } };
+const baseline = { ...reader, reads: { texture: 3, utility: 1 } };
+function pixiCapture() {
+  const samples = [motifFrames - 1, motifFrames, motifFrames + 1].map((playheadFrame, i) => ({
+    ...sample(i, playheadFrame, Math.round(playheadFrame * 1e6 / 30)),
+    motifs: [{
+      motifId: motif.motifId, layerId: i ? "repeat" : "first",
+      targetFrame: playheadFrame % motifFrames, boundFrame: playheadFrame % motifFrames, shownFrame: playheadFrame % motifFrames
+    }],
+  }));
+  return { samples, endPerf: { motifReader: reader }, routeDrift: [], liveCaptures: 0 };
+}
+
+test("Pixi scores the bound picture of the active repeat and refuses captures, misses, stale read counts and scale drift", () => {
+  const probe = (capture, base = baseline, div = 2) => {
+    const proof = pixiMotifProof(capture, motif, base, div);
+    return { ...cellValidity(capture.routeDrift), proof, score: measure(capture.samples) };
+  };
+  const good = probe(pixiCapture());
+  assert.equal(good.kind, "ok");
+  assert.equal(good.score.missedShare, 0);
+  assert.deepEqual(good.proof, { scaleDiv: 2, reads: 1, liveCaptures: 0 });
+  for (const patch of [{ layerId: "first" }, { shownFrame: null }, { boundFrame: null }, { shownFrame: 1, boundFrame: 1 }, { motifId: "other" }]) {
+    const capture = pixiCapture();
+    Object.assign(capture.samples[1].motifs[0], patch);
+    assert.equal(probe(capture).score.staleFrames, 1);
+  }
+  const empty = pixiCapture();
+  for (const s of empty.samples) s.motifs = [];
+  for (const result of [probe(empty), probe(pixiCapture(), reader), probe(pixiCapture(), baseline, 1),
+  probe(pixiCapture(), { ...baseline, misses: 0 }), probe({ ...pixiCapture(), liveCaptures: 1 })])
+    assert.equal(result.kind, "invalid");
+});
+
+test("the page catches a transient Motif divisor change and keeps the live capture witness at close", () => {
+  let next;
+  const row = pixiCapture().samples[1];
+  let scaleDiv = 2;
+  const page = {
+    window: {
+      __weftcutMotifPerf: { renders: 0 }, __weftcutTest: {
+        previewResourceProbe: () => ({ tickPositionUs: 0 }),
+        compositorPerfSnapshot: () => ({ motifs: row.motifs, motifReader: { ...reader, scaleDiv } }),
+      }
+    }, requestAnimationFrame: cb => { next = cb; }, cancelAnimationFrame() { }, performance
+  };
+  runInNewContext(`(${startVisibleFrameSampler})({pre:[], fps:30, nativeOnly:false, motifDivisor:2})`, page);
+  scaleDiv = 1;
+  next();
+  page.window.__weftcutMotifPerf.renders++;
+  scaleDiv = 2;
+  const capture = page.window.__pbperfVisibleFrames();
+  assert.equal(capture.liveCaptures, 1);
+  assert.equal(capture.samples[0].motifs, row.motifs);
+  assert.match(capture.routeDrift.join(), /scale/);
+});
+
+test("seeks measure to exact submission and require the very same worker's pre-draw hit count", async () => {
+  let now = 0, at = 0, id = 0, tick = 0;
+  const pictures = [], rows = [], positions = [];
+  const page = {
+    performance: { timeOrigin: 100, now: () => now }, requestAnimationFrame(cb) { now += 5; tick++; cb(); },
+    window: {
+      __weftcutTest: {
+        transportSeekUs(us) { at = us; id++; positions.push(Math.round(at * 30 / 1e6)); tick = 0; },
+        nativeVideoScreen() {
+          const frame = positions.at(-1);
+          const s = screenAt(frame);
+          const p = s.submitted;
+          p.id = String(id);
+          s.tick.playing = tick === 1;
+          if (tick === 2) s.tick.outcome = "late";
+          if (tick === 3) s.tick.picture = { id: "held" };
+          if (tick === 4) p.positionUs = "wrong";
+          if (tick === 5) s.owner = "pixi";
+          if (tick === 7) {
+            pictures.push({
+              ...attempt, id: p.id, publication: { epoch: p.epoch, index: String(frame) },
+              inputs: { ...inputs(), hits: id % 3 === 0 ? 1 : 0 }
+            });
+            rows.push({ picture: p, rendered: 100 + now - 1 });
+          }
+          return s;
+        },
+        previewResourceProbe: () => ({ positionUs: tick === 6 ? -1 : at }),
+        nativeVideoStages: () => ({ page: { rows } }),
+      }
+    }, motif
+  };
+  const seeks = await runInNewContext(`(${pausedMotifSeeks})(motif)`, page);
+  assert.equal(seeks.length, 6);
+  for (let i = 0; i < 3; i++) {
+    const [primer, cold, warm] = positions.slice(i * 3);
+    assert.equal(primer, 0);
+    assert.ok(cold > motif.start + motifFrames && cold < motif.start + 2 * motifFrames);
+    assert.equal(warm - cold, motifFrames);
+    assert.equal(seeks[i * 2].kind, "cold");
+    assert.equal(seeks[i * 2 + 1].kind, "resident");
+  }
+  assert.equal(new Set(seeks.map(s => s.frame)).size, 6);
+  assert.equal(seekCosts(seeks, pictures, plan).cold.median, 34);
+  for (const [i, s] of seeks.entries()) s.rendered = s.start + [7, 9, 5, 1, 8, 3][i];
+  const costs = seekCosts(seeks, pictures, plan);
+  assert.deepEqual(costs.cold, { median: 7, max: 8 });
+  assert.deepEqual(costs.resident, { median: 3, max: 9 });
+  for (const patch of [{ worker: "other" }, { scope: { ...scope, session: "other" } }, { id: "other" },
+  { publication: { ...pictures[1].publication, epoch: "other" } }, { publication: { ...pictures[1].publication, index: "-1" } },
+  { inputs: { drawn: 0, hits: 0 } }, { inputs: { drawn: 2, hits: 1 } }])
+    assert.match(seekCosts(seeks, [{ ...pictures[1], ...patch }, ...pictures.slice(2)], plan).error, /cold/);
+  pictures[2].inputs.drawn = 2;
+  assert.match(seekCosts(seeks, pictures, plan).error, /resident/);
+  for (const rendered of [undefined, seeks[0].start - 1]) {
+    seeks[0].rendered = rendered;
+    assert.match(seekCosts(seeks, pictures, plan).error, /cold/);
+  }
+  page.window.__weftcutTest.nativeVideoScreen = () => null;
+  page.requestAnimationFrame = cb => {
+    assert.ok(now < 1e6);
+    now += 100_000;
+    cb();
+  };
+  await assert.rejects(runInNewContext(`(${pausedMotifSeeks})(motif)`, page), /no exact paused/);
+});
+
+test("Motif reports print the actual workload, both seek classes, all stage tails and Pixi reader evidence", async t => {
+  const common = { kind: "ok", tracks: 0, motif: { ...motif, bytes: 77 }, verdict: { pass: true }, metrics: { cpu: {} }, gpu: {}, perClip: [] };
+  const costs = motifCosts([{ inputs: inputs(arrival(1, -1)) }], sequences);
+  const seekMs = { cold: { median: 10, max: 20 }, resident: { median: 1, max: 2 } };
+  const legs = [
+    { label: "viewer", route: "engine", cells: [{ ...common, routeProof: { sequences }, engineStats: { motif: { ...costs, seekMs } } }] },
+    { label: "pixi", route: "sw", cells: [{ ...common, routeProof: { reads: 3 }, shownFrames: 47,
+      motifReader: reader, motifs: [{ maxHeldMs: 11 }] }] },
+  ];
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "report.json" ? JSON.stringify({ legs }) : read(file, ...args));
+  const table = await runCli(t, ["--report", "report.json"], 0);
+  assert.ok(table.includes(`1× sparse 1920x1080 30fps half · ${motifFrames} frames · 77 bytes on disk · picture lead/behind 4/0`));
+  assert.match(table, /1 uploads · 1 reads · µs p50\/p99\/max request→resident 10\/10\/10 wait 1\/1\/1 read\+decode 2\/2\/2 upload 3\/3\/3/);
+  assert.match(table, /margin p1\/p50 -1\/-1 · 1 late · 1200 quoted bytes · 2 resident peak/);
+  assert.match(table, /median\/max cold 10.00\/20.00 resident 1.00\/2.00/);
+  assert.match(table, /Pixi reader 3 reads including warm-up \/ 47 pictures shown in window/);
+  assert.match(table, /compare per-frame reader stage times only.*frame cache reuse prevents comparing verdicts and read counts/);
+  assert.match(table, /Pixi reader .*"scaleDiv":2.*"decodeMs":4.*"maxHeldMs":11/);
 });

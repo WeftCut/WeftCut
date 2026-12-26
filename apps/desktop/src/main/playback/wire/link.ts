@@ -19,7 +19,7 @@ export interface Consumer {
 }
 
 function agreement(launch: Launch, ack: Body<'HelloAck'>) {
-  // Launch::offer and main use identical 9.0 ceilings, so negotiate's minima
+  // Launch::offer and main use identical 10.0 ceilings, so negotiate's minima
   // are the launch values. Hello offers only the launched delivery.
   if (ack.mode !== launch.mode) return new WireError('mode', 'mode')
   if (ack.features.length) return new WireError('feature', 'features')

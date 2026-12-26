@@ -326,12 +326,49 @@ pub struct PublicationSummary {
     /// Unique publication.
     pub ticket: Ticket,
 }
+/// Bound diagnostic storage even when many uploads precede a publication.
+pub const ARRIVAL_LIMIT: usize = 32;
+
+/// One stored frame installed on the compositor.
+#[derive(Clone, Copy, Debug)]
+pub struct PictureArrival {
+    /// Distinct texture, shared across placements.
+    pub id: PictureId,
+    /// Root frame named in the demand.
+    pub first_use: u64,
+    /// First use minus the scheduler's current grid index at installation.
+    pub margin: i64,
+    /// Request through upload submission.
+    pub total_us: u64,
+    /// Wait and read including decode, absent on a packed row hit.
+    pub file_us: Option<(u64, u64)>,
+    /// Synchronous upload including conversion submission.
+    pub upload_us: u64,
+}
+
+/// Supplied textures for this draw and uploads since the previous publication.
+#[derive(Default)]
+pub struct PictureStats {
+    /// Distinct textures required by this draw.
+    pub drawn: usize,
+    /// How many were resident when this draw was dispatched.
+    pub hits: usize,
+    /// Highest simultaneous count since the previous publication.
+    pub peak: usize,
+    /// Stored frames in installation order.
+    pub arrivals: Vec<PictureArrival>,
+    /// Further arrivals omitted from this batch.
+    pub overflow: bool,
+}
+
 /// Borrowed metadata for a secured copy.
 pub struct PublicationInfo<'a> {
     /// Lifetime and timing identity.
     pub summary: PublicationSummary,
     /// One entry per active video placement.
     pub selections: &'a [Selection],
+    /// Supplied picture measurements.
+    pub pictures: &'a PictureStats,
 }
 
 /// Output operation outcome.

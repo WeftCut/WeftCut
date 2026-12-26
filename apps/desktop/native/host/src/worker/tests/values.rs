@@ -8,6 +8,18 @@ fn picture(app: &mut App) -> Box<Picture> {
 }
 
 #[test]
+fn picture_publication_omits_inputs_for_a_scene_without_supplied_pictures() {
+    let (mut app, rx) = real(Mode::Viewer);
+    let scope = app.ready(stage(1, 0));
+    app.send(observe(scope, 1));
+    let frame = picture(&mut app);
+    assert!(frame.inputs.is_none());
+    app.send(release(scope, frame.publication));
+    supplied::park(&mut app, scope);
+    done(app, rx);
+}
+
+#[test]
 fn viewer_reuses_a_released_output_during_the_previous_flush() {
     let mut config = launch(Mode::Viewer);
     config.allowance.pictures = 1;

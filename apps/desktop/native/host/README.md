@@ -87,7 +87,7 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 9.0 with the launched mode and limits, no features
+The worker offer is version 10.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
@@ -177,6 +177,39 @@ A sequence miss starts one reader thread on first use. A single wake
 slot signals a map of live requests. Withdrawal removes the request
 immediately. An active read checks cancellation between bands and
 discards its result if withdrawal won the race.
+
+### Stored picture evidence
+
+`Planned.sequences` is null without a sequence. Otherwise it lists the
+compiled layer IDs, shared picture keys, logical sizes and frame counts,
+the actual picture lead and tail, and the plan's peak `pictureBytes`.
+That charge includes conversion space for all supplied pictures.
+
+`Picture.inputs` is null when there were no resident supplied pictures.
+`drawn` counts distinct textures required at the dispatched root index.
+`hits` counts those already on the device before issuing that draw's requests.
+`peak` counts the most textures resident simultaneously since the preceding
+publication. Repeated layers can use the same texture.
+
+Each stored upload contributes one arrival with the key, content frame
+and original `firstUse`. The following times use one monotonic clock.
+
+- `totalUs` runs from the instant the engine issues the demand to texture
+  installation. It includes any delay before the producer takes the reply.
+- `file.waitUs` runs from that same demand to the start of the reader job.
+  `file.readUs` includes open, read, decode and scaling. On a packed row
+  hit `file` is null.
+- `uploadUs` covers the synchronous upload and conversion submission.
+  Residency means the next draw can use the texture in queue order.
+  There is no GPU fence or display time in this interval.
+- `margin` subtracts the predicted root index at installation from
+  `firstUse`. A negative value means the clock has passed first use.
+
+These counters are always on. The engine retains arrivals through skipped
+publications. The wire carries a fixed 32 slots per batch, null padded,
+without allocating a collection per draw. Further arrivals set `overflow`
+until the next publication. The benchmark refuses that window. Withdrawn
+requests that never install a texture have no arrival.
 
 ### Worked example
 

@@ -337,6 +337,7 @@ impl<R: Renderer, B: OutputBinding> Driver<R, B> {
 impl<R: Renderer, B: OutputBinding> Scene<R, B> {
     fn new(command: Command) -> Self {
         Self {
+            pictures: pictures::Pictures::new(&command.stage.snapshot),
             scope: command.scope,
             stage: command.stage,
             session: Session::new(command.input),
@@ -350,7 +351,6 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             outputs: None,
             bound: false,
             footprint: 0,
-            pictures: Default::default(),
             capacity: Cell::default(),
             demand: None,
             reclaiming: None,
@@ -607,9 +607,13 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             PublicationInfo {
                 summary,
                 selections: &selections,
+                pictures: &self.pictures.stats,
             },
             release,
         )?;
+        self.pictures.stats.arrivals.clear();
+        self.pictures.stats.overflow = false;
+        self.pictures.stats.peak = 0;
         self.last_publication = Some(summary);
         add(&mut c.published, 1, &mut c.overflow);
         Ok(Next::Again)

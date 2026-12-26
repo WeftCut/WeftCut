@@ -50,6 +50,7 @@ pub(crate) fn stage() -> Stage {
 
 pub(crate) fn planned() -> Planned {
     Planned {
+        sequences: None,
         scope: S,
         command: U(2),
         request: U(3),
@@ -131,6 +132,7 @@ pub(crate) fn ready() -> Ready {
 
 pub(crate) fn picture() -> Picture {
     Picture {
+        inputs: None,
         scope: S,
         publication: Publication {
             epoch: U(12),

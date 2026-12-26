@@ -50,6 +50,20 @@ macro_rules! messages {
 }
 table!(messages);
 
+object!(SequencePlan,"Stored placements in the scene, and the plan's peak supplied-picture charge.",{
+    layers:Vec<SequenceLayer>,picture_bytes:U,picture_lead:u32,picture_behind:u32
+});
+object!(SequenceLayer,"One stored placement, without the directory path.",{
+    layer_id:String,key:U,frames:u32,width:u32,height:u32
+});
+object!(PictureInputs,"Draw requirements, prior hits, peak textures and bounded arrivals since the previous publication.",{
+    drawn:u32,hits:u32,peak:u32,overflow:bool,arrivals:[Option<Arrival>;weftcut_engine::ARRIVAL_LIMIT]
+});
+object!(Arrival,"One stored frame upload. A packed cache hit has no reader interval.",{
+    key:U,frame:u32,first_use:U,margin:I,total_us:U,upload_us:U,file:Option<FileTime>
+});
+object!(FileTime,"Demand to reader start, then file open through decoded rows.",{wait_us:U,read_us:U});
+
 macro_rules! vocabulary {
     ($name:ident, $doc:literal, $($variant:ident $(($ty:ty))?),+ $(,)?) => {
         #[doc=$doc]

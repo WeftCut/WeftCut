@@ -177,6 +177,23 @@ counts towards `stills_reused`. Subsequent failures end the installed attempt.
 The scene quote includes the [peak picture charge](../video/README.md#supplied-pictures).
 The candidate peak still includes the old footprint in full.
 
+### Measuring stored pictures
+
+The engine keeps the issue instant and original first use with each
+pending demand. A host answering with `PictureReply::stored` supplies
+only the rows and optional file interval. The producer samples its
+predicted position immediately after installing the texture. A blocking
+read can outlive the draw that asked for it. Using that draw's index
+would hide late arrivals.
+
+`PublicationInfo.pictures` borrows the scene's `PictureStats`. Each draw
+counts distinct required textures and how many have matching extents on
+the device before requests go out. The peak counts simultaneous resident
+textures, including speculative uploads. The producer reserves arrival
+space when creating a scene with pictures and reuses it after publication.
+Discarding a late completion leaves its measurements for the next picture.
+See the [worker fields](../host/README.md#stored-picture-evidence).
+
 ## Still files
 
 A replacement on the same device inherits the preceding scene's converted

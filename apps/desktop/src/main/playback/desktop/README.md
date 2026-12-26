@@ -80,6 +80,14 @@ Main reports any stale inventory entries to the injected workspace store.
 The first bake publication covering every range named by the refusal wakes
 the same revision. Playback makes no bake requests.
 
+E2E viewer and copy launches can override the two picture distances with
+`WEFTCUT_E2E_VIDEO_PICTURE_LEAD` and `WEFTCUT_E2E_VIDEO_PICTURE_BEHIND`.
+Both accept unsigned decimal u32 root frame counts, including zero.
+The playback journal carries the worker's [sequence plan and publication
+evidence](../../../../native/host/README.md#stored-picture-evidence) on the
+corresponding planned event and picture row when present. The existing
+worker, scope and page picture ID identify a paused submission.
+
 ## View and lifetime
 
 A view belongs to one loaded editor document and one admitted open project.

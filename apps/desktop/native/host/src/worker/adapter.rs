@@ -204,7 +204,26 @@ fn compile(s: w::Stage, mode: &w::Mode) -> Result<(e::Stage, convert::Dictionary
         },
         snapshot: e::Snapshot::scaled(&scene, s.render_divisor)?,
     };
+    let sequences = scene
+        .compositions
+        .values()
+        .flat_map(|c| &c.tracks)
+        .flat_map(|t| &t.layers)
+        .filter_map(|l| {
+            let LayerInput::Picture { picture, .. } = &l.input else {
+                return None;
+            };
+            Some(w::SequenceLayer {
+                layer_id: l.id.clone(),
+                key: U(picture.key),
+                frames: picture.sequence?.frames,
+                width: picture.extent.0,
+                height: picture.extent.1,
+            })
+        })
+        .collect();
     let dictionary = convert::Dictionary {
+        sequences,
         sources,
         media,
         require_hardware: s.require_hardware,

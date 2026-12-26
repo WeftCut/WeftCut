@@ -35,8 +35,8 @@ macro_rules! table {
                 { request: U, scope: Scope };
             101 Worker HelloAck "Only after Hello. major,minor:u16, mode:Mode, delivery:Delivery, features:string[], limits:Limits are negotiation results."
                 { major: u16, minor: u16, mode: Mode, delivery: Delivery, features: Vec<String>, limits: Limits };
-            103 Worker Planned "One quote per Stage. scope:S, command:U from Stage, request:U from Reply::id. Plan supplies plan:U (id), width,height:u32 (size), output:Format, slots:Slot[], retained:Retained[], sceneBytes,targetBytes,candidatePeakBytes,outputBytes,readbackBytes,spareBytes,codedPixels:U, preparationPossible:bool. Plan also supplies rate:Rate and durationUs:I (grid), clips:Clip[], adapterLuid:string? (eight lowercase hex digits per half, high:low, null if unavailable). delivery:Delivery and requireHardware:bool echo Stage."
-                { scope: Scope, command: U, request: U, plan: U, width: u32, height: u32, rate: Rate, duration_us: I, adapter_luid: Option<String>, output: Format, delivery: Delivery, slots: Vec<Slot>, clips: Vec<Clip>, retained: Vec<Retained>, scene_bytes: U, target_bytes: U, candidate_peak_bytes: U, output_bytes: U, readback_bytes: U, spare_bytes: U, coded_pixels: U, preparation_possible: bool, require_hardware: bool };
+            103 Worker Planned "One quote per Stage. sequences:SequencePlan? reports stored bindings and their window. scope:S, command:U from Stage, request:U from Reply::id. Plan supplies plan:U (id), width,height:u32 (size), output:Format, slots:Slot[], retained:Retained[], sceneBytes,targetBytes,candidatePeakBytes,outputBytes,readbackBytes,spareBytes,codedPixels:U, preparationPossible:bool. Plan also supplies rate:Rate and durationUs:I (grid), clips:Clip[], adapterLuid:string? (eight lowercase hex digits per half, high:low, null if unavailable). delivery:Delivery and requireHardware:bool echo Stage."
+                { sequences: Option<SequencePlan>, scope: Scope, command: U, request: U, plan: U, width: u32, height: u32, rate: Rate, duration_us: I, adapter_luid: Option<String>, output: Format, delivery: Delivery, slots: Vec<Slot>, clips: Vec<Clip>, retained: Vec<Retained>, scene_bytes: U, target_bytes: U, candidate_peak_bytes: U, output_bytes: U, readback_bytes: U, spare_bytes: U, coded_pixels: U, preparation_possible: bool, require_hardware: bool };
             104 Worker Capacity "While serving. scope:S, request:U (CapacityDemand::id), plan:U, spare:bool and slots:Slot[] from CapacityDemand."
                 { scope: Scope, request: U, plan: U, spare: bool, slots: Vec<Slot> };
             105 Worker Withdrawn "Before settlement, even after acknowledging the answer. Voids any provisional grant. scope:S, request:U from Governor::withdrawn, kind:Question from the reply owner."
@@ -45,8 +45,8 @@ macro_rules! table {
                 { scope: Scope, credits: Vec<U>, fixed_reservations: Vec<U> };
             107 Worker Ready "After grant, bind and previous retirement. scope:S and outputSet:U from ReadyInfo. command,plan:U, outputCount:u16, decoderThreads:u32 and delivery:Delivery from stage and grant."
                 { scope: Scope, command: U, plan: U, output_set: U, output_count: u16, decoder_threads: u32, delivery: Delivery };
-            108 Worker Picture "Serving viewer only. scope:S, publication:Publication and selections:Selection[] from PublicationInfo. timing:Timing from sink clock, observation:Sample? from ingress, delivery:Delivery from binding. Bytes carries exactly one admitted straight RGBA8 buffer. Shared carries no bytes."
-                { scope: Scope, publication: Publication, selections: Vec<Selection>, timing: Timing, observation: Option<Sample>, delivery: Delivery };
+            108 Worker Picture "Serving viewer only. inputs:PictureInputs? reports supplied textures. scope:S, publication:Publication and selections:Selection[] from PublicationInfo. timing:Timing from sink clock, observation:Sample? from ingress, delivery:Delivery from binding. Bytes carries exactly one admitted straight RGBA8 buffer. Shared carries no bytes."
+                { scope: Scope, publication: Publication, selections: Vec<Selection>, timing: Timing, observation: Option<Sample>, inputs: Option<PictureInputs>, delivery: Delivery };
             109 Worker Inspection "Serving inspection only. scope:S, publication:Publication and selections:Selection[] from PublicationInfo, timing:Timing from sink clock, observation:Sample? from ingress."
                 { scope: Scope, publication: Publication, selections: Vec<Selection>, timing: Timing, observation: Option<Sample> };
             110 Worker Progress "While serving. scope:S and counters:Counters from SessionReport. reportSequence,atUs:U from reporter and engine clock, lastObservation:Sample? from ingress, lastPublication:Publication? from sink."
@@ -80,7 +80,7 @@ macro_rules! endpoint {
 
 macro_rules! kinds {
     ($($number:literal $from:ident $kind:ident $doc:literal $fields:tt;)*) => {
-        /// Protocol 9.0 message table. Numbers 2 and 102 are unassigned.
+        /// Protocol 10.0 message table. Numbers 2 and 102 are unassigned.
         /// Either permits Main (application) or Worker. PictureAnswer and Picture can carry bytes.
         /// Header members are required, including nullable (?) members. U and I
         /// denote unsigned and signed 64-bit decimal strings. S means Scope.
@@ -230,7 +230,7 @@ impl Serial {
 
 /// Choose the first main preference supported by the worker. Main's
 /// features are mandatory, the worker lists all supported names. For
-/// unextended 9.0 both lists are empty. Version and limits use minima.
+/// unextended 10.0 both lists are empty. Version and limits use minima.
 pub fn negotiate(main: &Hello, worker: &Hello) -> Result<HelloAck, Violation> {
     if main.major != worker.major || main.major != Version::CURRENT.major {
         return Err(Violation::Version);

@@ -348,6 +348,9 @@ struct Captured {
     pipeline: weftcut_video::compositor::Pipeline,
     summary: PublicationSummary,
     selections: Vec<Selection>,
+    picture_peak: usize,
+    arrivals: Vec<PictureArrival>,
+    overflow: bool,
     color: ColorDesc,
     format: OutputFormat,
     bytes: Vec<u8>,
@@ -394,6 +397,9 @@ impl Sink for Capture {
                 ticket: Ticket::new(1).unwrap(),
             },
             selections: p.selections().to_vec(),
+            picture_peak: 0,
+            arrivals: vec![],
+            overflow: false,
             color: p.color(),
             format: p.format(),
             bytes,
@@ -408,6 +414,9 @@ impl Sink for Capture {
         assert_eq!(capture.summary.output, p.summary.output);
         assert_eq!(capture.summary.frame, p.summary.frame);
         capture.summary = p.summary;
+        capture.picture_peak = p.pictures.peak;
+        capture.arrivals = p.pictures.arrivals.clone();
+        capture.overflow = p.pictures.overflow;
         self.pictures.send(Ok(capture)).unwrap();
         lease.release();
         Ok(())

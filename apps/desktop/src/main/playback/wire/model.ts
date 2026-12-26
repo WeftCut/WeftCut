@@ -1,4 +1,4 @@
-// Protocol 9.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 10.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
 
 type Fields = Record<string, Field>
@@ -155,6 +155,8 @@ export const kinds = {
   PictureOwner: [120, 'worker', { request: 'U', scope }],
   HelloAck: [101, 'worker', { ...handshake, delivery }],
   Planned: [103, 'worker', {
+    sequences: nullable(object({ pictureLead: 'u32', pictureBehind: 'u32', pictureBytes: 'U',
+      layers: list(object({ layerId: 'string', key: 'U', frames: 'u32', width: 'u32', height: 'u32' })) })),
     ...quote, width: 'u32', height: 'u32', rate: grid, durationUs: 'I',
     adapterLuid: nullable('string'),
     output: format, delivery, slots, clips, retained: list(object({ slot: 'u32', owner: 'U', credit: 'U' })),
@@ -167,7 +169,11 @@ export const kinds = {
   Ready: [107, 'worker', {
     scope, command: 'U', plan: 'U', outputSet: 'U', outputCount: 'u16', decoderThreads: 'u32', delivery,
   }],
-  Picture: [108, 'worker', { ...published, delivery }],
+  Picture: [108, 'worker', { ...published, delivery,
+    inputs: nullable(object({ drawn: 'u32', hits: 'u32', peak: 'u32', overflow: 'bool',
+      arrivals: list(nullable(object({ key: 'U', frame: 'u32', firstUse: 'U', margin: 'I', totalUs: 'U',
+        uploadUs: 'U', file: nullable(object({ waitUs: 'U', readUs: 'U' })) }))) })),
+  }],
   Inspection: [109, 'worker', published],
   Progress: [110, 'worker', {
     scope, reportSequence: 'U', atUs: 'U', counters, lastObservation: sample, lastPublication: nullable(publication),

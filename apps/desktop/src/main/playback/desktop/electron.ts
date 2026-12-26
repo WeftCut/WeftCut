@@ -149,8 +149,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     test.workerEvent = (worker, event) => {
       const { kind } = event
       if (kind === 'Planned') {
-        const { scope, clips, delivery } = event.body
-        record({ kind, scope, slots: event.body.slots.length, decoderThreads: grants.get(event.body),
+        const { scope, clips, delivery, sequences } = event.body
+        record({ kind, scope, ...(sequences && { sequences }), slots: event.body.slots.length, decoderThreads: grants.get(event.body),
           lanes: clips.map(c => c.decodePath.lane),
           worker, delivery, clips: clips.map(({ clipIndex, layerId, mediaId, decodePath }) =>
             ({ clipIndex, layerId, mediaId, lane: decodePath.lane })) })
@@ -160,8 +160,8 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       if (!playback) return
       if (kind === 'Picture') {
         const atMs = pictureNow()
-        const { scope, publication, selections, timing } = event.body
-        const row = { atMs, worker, scope, publication, selections, timing,
+        const { scope, publication, selections, timing, inputs } = event.body
+        const row = { atMs, worker, scope, publication, selections, timing, ...(inputs && { inputs }),
           pipeMs: publication === read ? pipeMs : undefined }
         pictures.push(row)
         page.stage = row

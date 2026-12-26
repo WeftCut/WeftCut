@@ -1,7 +1,7 @@
 //! Single-assignment replies and a synchronous in-memory resource authority.
 use super::*;
 use crate::wake::Bell;
-use std::task::Poll;
+use std::{task::Poll, time::Instant};
 
 /// Reason a reservation was unavailable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,8 +57,12 @@ pub struct PictureDemand {
 /// Tightly packed straight sRGB RGBA8 rows, or a host diagnostic.
 pub type PictureAnswer = Result<Arc<Vec<u8>>, String>;
 
+pub(crate) struct PictureRead {
+    pub file: Option<(Instant, Instant)>,
+}
+
 pub(crate) enum PictureResponse {
-    Answer(PictureAnswer),
+    Answer(PictureAnswer, Option<PictureRead>),
     Absent,
 }
 
@@ -73,7 +77,19 @@ impl PictureReply {
     /// Consume the answer even if the request has already been withdrawn.
     pub fn answer(self, answer: PictureAnswer) -> Result<(), Closed> {
         self.0
-            .answer(PictureResponse::Answer(answer))
+            .answer(PictureResponse::Answer(answer, None))
+            .map_err(|_| Closed)
+    }
+
+    /// Supply a stored frame and include its arrival in the next publication.
+    /// The file interval spans open through decoding and is absent on a packed row hit.
+    pub fn stored(
+        self,
+        answer: PictureAnswer,
+        file: Option<(Instant, Instant)>,
+    ) -> Result<(), Closed> {
+        self.0
+            .answer(PictureResponse::Answer(answer, Some(PictureRead { file })))
             .map_err(|_| Closed)
     }
 

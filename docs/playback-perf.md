@@ -56,7 +56,11 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 | `--software-threads N` | 1 | Codec threads per software decoder, from 1 through 16. Hardware decoders ignore this launch argument. |
 | `--decoder-threads N` | `max(2, task_threads)` | Pin the foreground decoder owner ceiling per scene from 1 through 32. By default each plan uses the current machine allocation and processing effort. The governor grants at most one owner per decoder slot. |
 | `--max-tracks N` | 8 | sweeps 1..N, stops after 2 consecutive non-smooth cells |
-| `--tracks 1,3,5` | — | explicit list; disables the early stop |
+| `--tracks 1,3,5` | — | Explicit video counts disable early stop. Zero requires at least one Motif. |
+| `--motifs 0,1,2` | 0 | Concurrent Motif layers, crossed with the video counts |
+| `--motif-content sparse` or `dense` | sparse | One project package per cell |
+| `--fps 30` or `60` | 30 | Composition rate and Motif grid. Video keeps its own source rate. |
+| `--picture-lead N` / `--picture-behind N` | viewer policy | Use only engine routes (`engine`, `engine-copy`) and positive Motif counts. Including any Pixi route rejects the entire sweep before launch. Use unsigned root frame counts, including zero, and one tag per setting. |
 | `--window-s` / `--warmup-s` | 20 / 5 | measured window and warm-up |
 | `--replay-after-warmup` | off | pause, seek to 2 s, replay; counters reset only after every ring brackets the playhead for four 250 ms polls (30 s miss = invalid). Use for heavy spill cells. A sweep including either engine route is refused before launch because the Viewer removes the Pixi rings |
 | `--playback-resolution full,half,quarter` | `full` | choose one playback resolution for the sweep |
@@ -110,8 +114,9 @@ The proof keeps the observed delivery and the error names the requested one.
 
 ## What a cell is
 
-`(codec, resolution, route, track count)`: a project whose composition matches
-the fixture, N clips of one shared media on N tracks, played for a window.
+A cell selects a codec, resolution, route, video track count and optional
+Motif count. Video tracks share one source. The project matches the selected
+resolution. Each Motif count has its own sweep and one-video baseline.
 
 **Route pinning.** All routes use one fixture, so comparisons are never
 codec-confounded:
@@ -181,7 +186,11 @@ if the engine recovered between samples. A park, denial, failure, refusal
 or terminal event for the view or its worker also invalidates it.
 `routeDrift` names the first observed cause. The benchmark compares main
 receipt times with page window edges using each process's performance
-time origin plus its monotonic timestamp.
+time origin plus its monotonic timestamp. A give-back before the window
+includes the journal reason for the pinned route. During the window a
+page symptom can precede the journal entry. In that case the line keeps
+the symptom and adds the journal cause. A park takes its reason from the
+document event, since the worker acknowledges every park the same way.
 
 For Pixi, `activeClipProbe` gives each layer's live `sourceKind`, hardware
 plan (`hwLane`) and source key (`builtFromKey` carrying `:original:`). A plan
@@ -227,6 +236,106 @@ or incomplete CPU read breaks the streak (`quietGate.cpuFailedPolls`). Low CPU
 alone passes in the gaps between ffmpeg jobs. A 300 s miss makes the cell
 `InvalidRun`. Playback starts 2 s into the 60 s fixture; the window opens only
 once `positionUs` is observed advancing, and counters reset after warm-up.
+
+## Baked Motifs
+
+After the builds above, these cells need no media fixtures or ffprobe.
+Run from `apps/desktop/e2e` on Windows or macOS.
+
+```sh
+npm run bench:playback -- --tracks 0 --motifs 1 --motif-content sparse --fps 30 --resolution 1080,2160 --route engine,sw --tag sparse30
+npm run bench:playback -- --tracks 0 --motifs 1 --motif-content dense --fps 60 --resolution 1080,2160 --route engine,sw --tag dense60
+npm run bench:playback -- --tracks 0 --motifs 1 --motif-content dense --fps 60 --resolution 2160 --route engine --picture-lead 4 --picture-behind 1 --playback-resolution half --tag dense60-l4-b1-half
+```
+
+Use `--tracks 0,1,3 --motifs 1,2` with the video fixtures to add mixed
+cells. With zero video tracks the Pixi route names all exercise the same
+Motif reader. The engine routes still choose different output transports.
+Keep viewer `--lead` separate from the supplied picture window.
+
+**Workload.** The app creates a project Motif with a canvas the size of
+the composition. Sparse draws integer bitmap text, shapes and a frame
+counter over transparency. Dense changes every pixel of an opaque
+seeded pattern. Both regenerate any frame independently. Each track
+contains adjacent placements of the same 39 frames, 1.3 s at 30 fps or
+0.65 s at 60 fps. Start offsets stagger simultaneous tracks in multiples
+of three frames so placement times are integral microseconds. There
+are 13 distinct phases. Overlapping windows share identical frames.
+
+The benchmark disables automatic baking and asks for one explicit
+full-content bake. Before baking it requires free space on the project
+volume for 125% of the raw RGBA plus 256 MiB. This is about 642 MiB at
+1080p and 1.76 GiB at 2160p, even at reduced playback resolution. The
+pre-window line totals the actual numbered `.wfrm` file sizes after the
+inventory is ready. Projects are temporary. The quiet gate and warm-up
+follow the bake. Playback starts two seconds into the placements.
+
+**Proof and outcome.** The on-screen counter must advance. An extra
+capture outside the window distinguishes coincident loop phases from
+a held counter. Sparse over video also keeps the bars and checker test.
+Dense covers the video, whose selections still count in the verdict.
+
+- The engine must keep serving the pinned plan. `routeProof.sequences`
+  matches every placement, its logical size and frame count, one shared
+  key and both picture distances. The submitted extent proves playback
+  resolution. An engine draw requires every supplied texture, so its
+  submitted root position identifies the Motif picture even across a seam.
+- Pixi starts with the content evicted from L0. From then through window
+  close the saved reader must complete reads with no new misses or live
+  captures. This includes warm-up because a short loop can then fit in L0.
+  The sampled divisor must match playback resolution. Each lane needs
+  active perf rows. A sample matches only when the active placement's
+  shown and bound content frames agree with the playhead. The report
+  prints the closing `motifReader` and `motifs` snapshots.
+
+Missing route evidence invalidates the cell. A held or absent picture
+during playback counts under the ordinary missed-frame rule, even when
+the video PTS can repeat. A zero-video sweep has no one-video baseline.
+
+**Comparing readers.** The Pixi line prints reader completions since L0
+eviction (including warm-up) against composition pictures shown during
+the measured window. For example, 39 reads can serve 600 pictures when
+the frame cache holds a whole loop. The engine can reread each frame
+on every pass as the window moves. Cache reuse makes the verdict and
+read count unsuitable for comparing reader speed. The verdict still
+describes playback of this loop on that route.
+
+Compare per-frame reader stage times. Pixi reports rolling medians in
+milliseconds for the stages its lane measures. The engine reports
+microseconds and combines file access, decoding and scaling in one
+interval. Read the stage boundaries alongside the numbers. Adding
+separate stage medians does not give a combined median.
+
+**Reading engine results.** `engineStats.motif` uses the same in-window
+publication receipts as the worker copy times. A batch describes uploads
+since the prior publication, so a batch can straddle a window edge. See
+[worker timings](../apps/desktop/native/host/README.md#stored-picture-evidence).
+Read p50/p99/max in microseconds. Both total and reader wait start when
+the engine issues the demand. Compare reader wait and service time to
+the frame budget and the signed p1/p50 arrival margins.
+
+Margin counts root frames from the predicted page clock at installation
+to the frame's first use. The engine draws ahead of that clock, so its
+own lead contributes to the margin. With `--lead 2` and `--picture-lead 6`,
+a prompt upload can arrive eight frames early. A negative margin means
+the page clock has already passed first use.
+
+Packed cache hits contribute uploads without reads. Fully resident loops
+can have no uploads.
+Empty distributions print a dash. Tail percentiles cannot be added.
+The quoted bytes are the planned peak including conversion allowance.
+The observed peak counts simultaneous working textures. Neither measures
+driver allocations.
+
+After pause the benchmark seeks to the empty lead-in, then to an interior
+position, then one period forward to the same content. It repeats at
+three offsets. Cold requires zero pre-existing GPU hits and resident
+requires every drawn texture to hit. The packed store and OS file cache
+may be warm. Each interval starts at the page seek and ends at the page
+render stamp of the exact paused submission, joined by worker, scope,
+epoch, picture ID and root index. An unproved pair invalidates the cell.
+The median and maximum milliseconds include the entire composition,
+including any video seek. They are separate from playback statistics.
 
 ## What it measures
 

@@ -102,7 +102,9 @@ fn read_frames(
             let id = read.demand.id;
             #[cfg(test)]
             probe(Point::Reading(id.frame));
+            let start = Instant::now();
             let result = read.read(|| !recover(shared.lock()).reads.contains_key(&request));
+            let end = Instant::now();
             let mut store = recover(shared.lock());
             let Some((_, reply)) = store.reads.remove(&request) else {
                 continue;
@@ -127,7 +129,7 @@ fn read_frames(
             );
             #[cfg(test)]
             probe(Point::Stored(store.bytes));
-            let _ = reply.answer(answer);
+            let _ = reply.stored(answer, Some((start, end)));
         }
     }
 }
@@ -321,7 +323,11 @@ impl Desk {
         let extent = demand.extent;
         let mut store = recover(self.pictures.lock());
         if let Some(answer) = store.get(demand.id, extent, request) {
-            let _ = reply.answer(answer);
+            if source.is_some() {
+                let _ = reply.stored(answer, None);
+            } else {
+                let _ = reply.answer(answer);
+            }
             return;
         }
         if let Some((layer, source)) = source {
