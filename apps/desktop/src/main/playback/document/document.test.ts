@@ -122,6 +122,21 @@ test('a depth edit changes both the resolved class and the staged source declara
   })
 })
 
+test('the worker gets the HDR tags and depth of the selected file', async () => {
+  const tags = { color_matrix: 'bt2020nc', color_primaries: 'bt2020', color_range: 'tv' }
+  const original = { ...tags, color_transfer: 'arib-std-b67', pix_fmt: 'yuv420p10le' }
+  const quick = { ...tags, color_transfer: 'smpte2084', pix_fmt: 'yuv420p' }
+  const file = structuredClone(facts)
+  Object.assign(file.metadata.video!, quick)
+  const { script, first, flush, stages } = setup({ probe: async () => file })
+  script.edit(p => Object.assign(p.media_pool[first].metadata.video!, original))
+  await flush()
+  expect(pool(stages()[0])[first]).toMatchObject({ metadata: { video: original } })
+  script.edit(p => prefer(p, first))
+  await flush()
+  expect(pool(stages()[1])[first]).toMatchObject({ metadata: { video: quick } })
+})
+
 test('proxy selection uses the selected file, original extent and versioned probe cache', async () => {
   const file = structuredClone(facts)
   const probe = vi.fn(async () => structuredClone(file))

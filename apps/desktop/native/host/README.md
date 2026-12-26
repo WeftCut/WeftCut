@@ -395,8 +395,8 @@ that terminates the isolated process if the producer cannot return. A
 blocked stream can outlive the library call. Close the peer pipes to release it.
 
 Software and named copy-back decoders supply `planes` under any delivery.
-D3D11VA requires `shared-d3d11` delivery. Its eight-bit inputs use
-`d3d11` from NV12 surfaces. Deeper inputs use `planes` from the same
+D3D11VA requires `shared-d3d11` delivery. Its eight-bit SDR inputs use
+`d3d11` from NV12 surfaces. HDR and deeper inputs use `planes` from the same
 adapter through copy-back. Decoder preflight makes this choice from the
 [source declaration](../video/README.md#colour) before the engine quotes
 the slot. A viewer can mix both source kinds. Planned and

@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type ElectronApplication } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync } from 'node:fs'
+import { copyFileSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
 import { TEXT_ANIM_US } from '../../src/shared/textAnimation'
@@ -10,6 +10,7 @@ import { PERFORMANCE_FIELDS } from '../../src/shared/performance-settings'
 import type { Degradation } from '../../src/main/playback/worker'
 import { invokeCmd, launchApp, newProject, tmpDir, waitForHook } from './helpers/driver'
 import { expectedDelivery, interiorTolerance, textCanvasSwitches } from './helpers/nativeViewer'
+import { compareHdrRamp, type HdrRamp } from './helpers/nativeViewerHdr'
 
 const mode = process.env.WEFTCUT_NATIVE_VIDEO
 test.skip(mode !== 'viewer' && mode !== 'copy', 'Set WEFTCUT_NATIVE_VIDEO=viewer or copy')
@@ -119,7 +120,7 @@ async function author(page: Page, parentFolder: string) {
   return scenes
 }
 
-async function capture(page: Page, scene: Scene, engine: boolean) {
+async function captureFrame(page: Page, scene: Scene, engine: boolean) {
   await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), scene.time)
   await page.waitForFunction(({ scene, engine }) => {
     const api = window.__weftcutTest!
@@ -136,9 +137,13 @@ async function capture(page: Page, scene: Scene, engine: boolean) {
   if (engine) {
     expect(result.clip).toBeNull()
     expect(await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()?.owner)).toBe('engine')
-  } else {
-    expect(result.clip).toMatchObject({ isSoftware: true, boundFramePtsUs: scene.pts, boundFrameKind: 'nv12' })
   }
+  return result
+}
+
+async function capture(page: Page, scene: Scene, engine: boolean) {
+  const result = await captureFrame(page, scene, engine)
+  if (!engine) expect(result.clip).toMatchObject({ isSoftware: true, boundFramePtsUs: scene.pts, boundFrameKind: 'nv12' })
   const frame = PNG.sync.read(Buffer.from(result.pngBase64, 'base64'))
   expect([frame.width, frame.height]).toEqual([canvas.width, canvas.height])
   expect(frame.data.some((v, i) => i % 4 === 3 && v > 0), scene.name).toBe(true)
@@ -178,6 +183,36 @@ function compare(name: string, a: PNG, b: PNG, plate?: PNG) {
   expect.soft(Math.max(...edge), name + ' rotated edge RGBA ' + edge).toBeLessThanOrEqual(interiorTolerance + Math.ceil(255 / 4))
 }
 
+async function waitForScene(page: Page, layerId: string) {
+  await page.waitForFunction(id => {
+    const api = window.__weftcutTest!
+    const p = api.projectStoreSummary()
+    return p && p.compositions[p.root_id].tracks.some(t => t.layers.some(l => l.id === id)) && !!api.previewResourceProbe()
+  }, layerId, { timeout })
+}
+
+async function expectSoftwarePicture(app: ElectronApplication, page: Page, scene: Scene) {
+  const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
+  const { events, delivery } = JSON.parse(await app.evaluate(({ app }) =>
+    (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
+    delivery: string
+    events: { kind: string, scope?: { view: string, revision: string }, lanes?: string[] }[]
+  }
+  expect(delivery).toBe(expectedDelivery(mode))
+  expect(picture.delivery).toBe(expectedDelivery(mode))
+  expect(events, scene.name).toContainEqual(expect.objectContaining({
+    kind: 'Picture', body: expect.objectContaining({
+      scope: expect.objectContaining({ view: picture.view, revision: picture.revision }),
+      publication: expect.objectContaining({ epoch: picture.epoch, positionUs: String(scene.time) }),
+      selections: [expect.objectContaining({ ptsUs: String(scene.pts) })],
+    }),
+  }))
+  const lanes = events.findLast(e => e.kind === 'Planned' && e.scope?.view === picture.view
+    && e.scope.revision === picture.revision)?.lanes
+  expect(new Set(lanes)).toEqual(new Set(['sw']))
+  return delivery
+}
+
 test('software decode of one saved project agrees across the entire captured RGBA frame @serial', async () => {
   test.setTimeout(1_800_000)
   const env = { WEFTCUT_FORCE_HW_LANE: 'software' }
@@ -208,32 +243,86 @@ test('software decode of one saved project agrees across the entire captured RGB
     await waitForHook(page, 'nativeVideoScreen')
     await newProject(page, { parentFolder: parent, name: 'Empty', canvas })
     await invokeCmd(page, 'project_open', { path: join(parent, 'Pictures') })
-    await page.waitForFunction(id => {
-      const api = window.__weftcutTest!
-      const p = api.projectStoreSummary()
-      return p && p.compositions[p.root_id].tracks.some(t => t.layers.some(l => l.id === id)) && !!api.previewResourceProbe()
-    }, [...frames.keys()][0].layerId, { timeout })
+    await waitForScene(page, [...frames.keys()][0].layerId)
     for (const [scene, expected] of frames) {
       const actual = await capture(page, scene, true)
-      const picture = await page.evaluate(() => window.__weftcutTest!.nativeVideoScreen!()!.picture!)
-      const { events, delivery } = JSON.parse(await app.evaluate(({ app }) =>
-        (app as typeof app & { nativeVideoInspection(): string }).nativeVideoInspection())) as {
-        delivery: string
-        events: { kind: string, scope?: { view: string, revision: string }, lanes?: string[] }[]
-      }
-      expect(delivery).toBe(expectedDelivery(mode))
-      expect(picture.delivery).toBe(expectedDelivery(mode))
-      expect(events, scene.name).toContainEqual(expect.objectContaining({
-        kind: 'Picture', body: expect.objectContaining({
-          scope: expect.objectContaining({ view: picture.view, revision: picture.revision }),
-          publication: expect.objectContaining({ epoch: picture.epoch, positionUs: String(scene.time) }),
-          selections: [expect.objectContaining({ ptsUs: String(scene.pts) })],
-        }),
-      }))
-      const lanes = events.findLast(e => e.kind === 'Planned' && e.scope?.view === picture.view
-        && e.scope.revision === picture.revision)?.lanes
-      expect(new Set(lanes)).toEqual(new Set(['sw']))
+      await expectSoftwarePicture(app, page, scene)
       compare(scene.name, expected, actual, scene.name.startsWith('filtered title ') ? plates.get(scene.pts) : undefined)
+    }
+  } finally { await app.close() }
+})
+
+test('PQ and HLG match WebCodecs on browser frames or the f64 operator on native planes @serial', async () => {
+  test.setTimeout(600_000)
+  const parentFolder = tmpDir('viewer-hdr-')
+  const fixtures = resolve(import.meta.dirname, '../../native/media/tests/fixtures')
+  const ramp = JSON.parse(readFileSync(join(fixtures, 'hdr-ramp.json'), 'utf8')) as Record<string, HdrRamp>
+  const size = { ...canvas, width: 192, height: 144 }
+  const env = { WEFTCUT_FORCE_HW_LANE: 'software' }
+  const scenes: { scene: Scene, browser: PNG | null }[] = []
+  const reference = await launchApp({ env: { ...env, WEFTCUT_NATIVE_VIDEO: '' } })
+  try {
+    const { page } = reference
+    await newProject(page, { parentFolder, name: 'Ramps', canvas: size })
+    await page.evaluate(() => window.__weftcutTest!.setPreferProxies(false))
+    const trackId = await invokeCmd<string>(page, 'add_track')
+    for (const name of ['smpte2084', 'arib-std-b67']) {
+      const path = join(parentFolder, name + '.mp4')
+      copyFileSync(join(fixtures, 'tiny_' + name + '.mp4'), path)
+      const mediaId = await invokeCmd<string>(page, 'import_media', { path })
+      const tStartUs = scenes.length * 2_000_000
+      const layerId = await invokeCmd<string>(page, 'add_media_layer', { trackId, mediaId, tStartUs })
+      const scene = { name, layerId, time: tStartUs + 500_000, pts: 500_000 }
+      await page.evaluate(us => window.__weftcutTest!.transportSeekUs(us), scene.time)
+      await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'webcodecs' } })
+      // Auto prefers native even on a machine that can decode Main 10 in WebCodecs.
+      // Wait for the original to bind or the editor's definitive unsupported verdict.
+      const verdict = await page.waitForFunction(({ time, layerId, pts }) => {
+        const api = window.__weftcutTest!
+        if (api.previewResourceProbe()?.positionUs !== time) return false
+        if (document.querySelector('[data-testid="unsupported-clip-card"]')) return 'unsupported'
+        const clip = api.activeClipProbe(layerId)
+        return clip?.boundFrameSourceKey?.startsWith('webcodecs:original:') && clip.boundFramePtsUs === pts
+          ? 'browser' : false
+      }, scene, { timeout })
+      const browser = await verdict.jsonValue() === 'browser'
+      if (!browser) await invokeCmd(page, 'app_settings_set', { patch: { decode_engine: 'auto' } })
+      const frame = await captureFrame(page, scene, false)
+      const media = await page.evaluate(id => window.__weftcutTest!.mediaById(id), mediaId)
+      expect(media?.color_transfer).toBe(name)
+      expect(media?.decode_route.route).toBeTruthy()
+      expect(frame.clip).toMatchObject({ mediaId, boundFramePtsUs: scene.pts,
+        sourceKind: browser ? 'webcodecs' : 'sw', boundFrameKind: browser ? 'browser' : 'nv12',
+        boundFrameSourceKey: expect.stringMatching(browser ? /^webcodecs:original:/ : /^ffmpeg:original:/) })
+      console.log(name, { route: media!.decode_route.route, source: frame.clip!.sourceKind,
+        comparison: browser ? 'Chromium canvas' : 'f64 operator' })
+      scenes.push({ scene, browser: browser ? PNG.sync.read(Buffer.from(frame.pngBase64, 'base64')) : null })
+    }
+    await invokeCmd(page, 'project_save')
+    await invokeCmd(page, 'project_close')
+  } finally {
+    await invokeCmd(reference.page, 'app_settings_set', { patch: { decode_engine: 'auto' } })
+    await reference.app.close()
+  }
+
+  const { app, page } = await launchApp({ env })
+  try {
+    await waitForHook(page, 'nativeVideoScreen')
+    await newProject(page, { parentFolder, name: 'Empty', canvas: size })
+    await invokeCmd(page, 'project_open', { path: join(parentFolder, 'Ramps') })
+    await waitForScene(page, scenes[0].scene.layerId)
+    for (const { scene, browser } of scenes) {
+      const frame = await captureFrame(page, scene, true)
+      const actual = PNG.sync.read(Buffer.from(frame.pngBase64, 'base64'))
+      const delivery = await expectSoftwarePicture(app, page, scene)
+      expect([actual.width, actual.height]).toEqual([size.width, size.height])
+      const bands = ramp[scene.name]
+      const { operatorDelta, browserDelta, outside, compared } = compareHdrRamp(bands, actual, browser)
+      console.log(scene.name, { delivery, operatorDelta, browserDelta })
+      // One output code for f32 arithmetic and half-float storage.
+      expect.soft(Math.max(...operatorDelta), scene.name + ' f64 RGB ' + operatorDelta).toBeLessThanOrEqual(1)
+      expect.soft([...outside], scene.name + ' canvas outside the f64 bounds').toEqual([])
+      if (browser) expect.soft(compared, scene.name + ' patches compared with the canvas').toBe(bands.grey.length + bands.colour.length)
     }
   } finally { await app.close() }
 })

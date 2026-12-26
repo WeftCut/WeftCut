@@ -6,7 +6,7 @@
 //! `colourConversionGolden.fixture.json`.
 
 mod chain;
-pub use chain::{Alpha, ColorChain, ColorDesc, Encoding, Transfer, Unsupported};
+pub use chain::{Alpha, ColorChain, ColorDesc, Encoding, Hdr, Transfer, Unsupported};
 
 /// A YCbCr matrix the owned conversions implement, by its WebCodecs name. The
 /// renderer's rule (`planeConversion` in `ffprobeColorSpace.ts`) decides what

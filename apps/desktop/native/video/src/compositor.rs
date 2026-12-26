@@ -483,18 +483,16 @@ impl Compositor {
         let (width, height) = frame.size;
         check_size(self.device(), width, height)?;
         let (load, planes) = layout(frame.layout);
-        let known = self.gpu.planes.iter();
-        let known = known.filter(|(l, c, _)| (*l, *c) == (frame.layout, frame.color));
-        let pipeline = match known.map(|(_, _, pipeline)| pipeline.clone()).next() {
-            Some(pipeline) => pipeline,
-            None => {
-                let to = ColorDesc::WORKING;
-                let made = conversion(self.device(), load, frame.color, to, WORKING_FORMAT)?;
-                let entry = (frame.layout, frame.color, made.clone());
-                self.gpu.planes.push(entry);
-                made
-            }
-        };
+        let gpu = &mut self.gpu;
+        let pipeline = plane_pipeline(&mut gpu.planes, frame, || {
+            conversion(
+                &gpu.device,
+                load,
+                frame.color,
+                ColorDesc::WORKING,
+                WORKING_FORMAT,
+            )
+        })?;
         let usage = TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING;
         let planes = planes.iter().map(|&(format, divisor)| {
             texture(
@@ -847,6 +845,22 @@ impl Compositor {
     }
 }
 
+fn plane_pipeline<P: Clone>(
+    cache: &mut Vec<(PlaneLayout, ColorDesc, P)>,
+    frame: FrameDesc,
+    compile: impl FnOnce() -> Result<P>,
+) -> Result<P> {
+    if let Some((_, _, pipeline)) = cache
+        .iter()
+        .find(|(l, c, _)| (*l, *c) == (frame.layout, frame.color))
+    {
+        return Ok(pipeline.clone());
+    }
+    let pipeline = compile()?;
+    cache.push((frame.layout, frame.color, pipeline.clone()));
+    Ok(pipeline)
+}
+
 fn plane_layout(plane: &Texture) -> Result<(u32, usize)> {
     let sample = plane
         .format()
@@ -1029,6 +1043,31 @@ fn begin<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plane_pipeline_reuses_the_same_description_across_extents() {
+        use weftcut_color::{Alpha, Encoding, Matrix, Primaries, Transfer};
+        let mut cache = Vec::new();
+        for (id, transfer) in [Transfer::Bt1886, Transfer::Pq, Transfer::Hlg, Transfer::Pq]
+            .into_iter()
+            .enumerate()
+        {
+            let frame = FrameDesc {
+                size: (192 << id, 144 << id),
+                layout: PlaneLayout::I420p10,
+                color: ColorDesc {
+                    primaries: Primaries::Bt2020,
+                    encoding: Encoding::YCbCr(Matrix::Bt2020Ncl),
+                    alpha: Alpha::Opaque,
+                    bits: Some(10),
+                    full_range: false,
+                    transfer,
+                },
+            };
+            let compiled = plane_pipeline(&mut cache, frame, || Ok(id)).unwrap();
+            assert_eq!(compiled, [0, 1, 2, 1][id]);
+        }
+    }
 
     #[test]
     fn quoted_pixel_sizes_are_those_of_the_formats() {

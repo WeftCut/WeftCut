@@ -39,6 +39,21 @@ test("the ten-bit playback rows cover both resolutions with the probed format", 
   }
 });
 
+test("the UHD HDR row changes only the Main 10 source colour", () => {
+  const sdr = BENCH_MATRIX.find(r => r.name === "hi10p-2160");
+  const hdr = BENCH_MATRIX.find(r => r.name === "hdr10-2160");
+  const args = [...sdr.args];
+  for (const [flag, value] of [["-color_primaries", "bt2020"], ["-color_trc", "smpte2084"], ["-colorspace", "bt2020nc"]]) {
+    const index = args.indexOf(flag);
+    assert.equal(args[index + 1], "bt709");
+    args[index + 1] = value;
+  }
+  const params = args.indexOf("-x265-params") + 1;
+  assert.match(args[params], /:colorprim=bt709:transfer=bt709:colormatrix=bt709$/);
+  args[params] = args[params].replace(/:colorprim=.*/, ":colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc");
+  assert.deepEqual(hdr, { ...sdr, name: "hdr10-2160", args });
+});
+
 test("a picture already at the expected source frame is shown on time", () => {
   const result = measure([sample(0, 0, 0), sample(34, 1, 33_333)]);
   assert.deepEqual(result.frames[0], {

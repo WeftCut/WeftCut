@@ -29,7 +29,23 @@ fn all_input_chains_share_a_module_and_match_f64_on_device() {
     let levels = [0., 0.125, 0.5, 0.75, 1.];
     let alphas = [0., 0.25, 0.75, 1.];
     let stride = levels.len().pow(3) * alphas.len();
-    for (index, color) in descriptors()
+    let hdr = [Transfer::Pq, Transfer::Hlg]
+        .into_iter()
+        .flat_map(|transfer| {
+            [
+                weftcut_color::Hdr::default(),
+                weftcut_color::Hdr {
+                    reference_white: 120.,
+                    content_peak: 4000.,
+                },
+            ]
+            .map(move |policy| {
+                let mut d = desc(10, Matrix::Bt2020Ncl, Primaries::Bt2020, false);
+                d.color.transfer = transfer;
+                (d.color, policy)
+            })
+        });
+    for (index, (color, policy)) in descriptors()
         .flat_map(|d| {
             [
                 Primaries::Bt709,
@@ -43,9 +59,11 @@ fn all_input_chains_share_a_module_and_match_f64_on_device() {
             })
         })
         .chain([ColorDesc::SRGB_STRAIGHT])
+        .map(|color| (color, weftcut_color::Hdr::default()))
+        .chain(hdr)
         .enumerate()
     {
-        let chain = ColorChain::new(color, ColorDesc::WORKING).unwrap();
+        let chain = ColorChain::with_hdr(color, ColorDesc::WORKING, policy).unwrap();
         let name = format!("chain{index}");
         functions += &chain.wgsl(&name);
         cases += &format!("case {index}u: {{ values[i] = {name}(values[i]); }}\n");

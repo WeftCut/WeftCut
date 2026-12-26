@@ -59,7 +59,7 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
         ),
         (
             "/media_pool/bars/metadata/video/color_transfer",
-            json!("smpte2084"),
+            json!("gamma22"),
         ),
     ] {
         let mut p = project();

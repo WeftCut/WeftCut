@@ -77,13 +77,15 @@ fn color(meta: Record<'_>, original: (u32, u32)) -> Result<SourceColor> {
     let matrix = meta.nullable("color_matrix", text)?;
     let primaries = meta.nullable("color_primaries", text)?;
     let range = meta.nullable("color_range", text)?;
-    // ADR 0198's display-referred SDR profile uses one transfer for all
-    // admitted video, including declared sRGB (iec61966-2-1). SourceColor
-    // carries the conversion choices. Engine plane preflight requires Bt1886.
-    match transfer {
-        None | Some("bt709" | "smpte170m" | "iec61966-2-1" | "bt2020-10" | "bt2020-12") => {}
+    let transfer = match transfer {
+        // ADR 0198 uses the same display transfer for all SDR video, including sRGB.
+        None | Some("bt709" | "smpte170m" | "iec61966-2-1" | "bt2020-10" | "bt2020-12") => {
+            Transfer::Bt1886
+        }
+        Some("smpte2084") => Transfer::Pq,
+        Some("arib-std-b67") => Transfer::Hlg,
         Some(name) => return Err(refused(format!("unsupported video transfer: {name}"))),
-    }
+    };
     let pixel = pixel.ok_or_else(|| refused("missing pixel format"))?;
     let format = pixel_format(pixel)?;
     let matrix = match matrix {
@@ -105,6 +107,7 @@ fn color(meta: Record<'_>, original: (u32, u32)) -> Result<SourceColor> {
         format,
         matrix,
         primaries,
+        transfer,
         full_range,
     })
 }

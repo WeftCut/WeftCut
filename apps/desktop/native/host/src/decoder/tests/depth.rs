@@ -157,3 +157,19 @@ fn main10_copy_back_matches_software_on_each_requested_device() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn hdr_tagged_nv12_bypasses_the_shared_sdr_conversion() {
+    let Some(context) = shared::gpu() else { return };
+    let mut s = probed(TINY_H264, "yuv420p", (192, 144));
+    s.decode_path = DecodePath::D3d11va;
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        s.transfer = transfer;
+        assert_eq!(
+            factory().supports(&s),
+            Ok(InputRequirements::Planes(s.planes()))
+        );
+        check(&s, &context, SwOutFormat::Nv12);
+    }
+}

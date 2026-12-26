@@ -1,6 +1,6 @@
 // Idempotent decode-bench fixture generator. Synthesizes the fixture matrix
 // (docs/decode-bench.md §Scenarios) with ffmpeg:
-// 60 s testsrc2, 30 fps, GOP 240, bt709/limited, no audio. Skips existing
+// 60 s testsrc2, 30 fps, GOP 240, limited range, no audio. Skips existing
 // outputs (delete a file or pass --force to regenerate). Uses $FFMPEG/$FFPROBE
 // when set, else ffmpeg + ffprobe on PATH (`npm run ffmpeg:fetch` from
 // apps/desktop).
@@ -32,6 +32,18 @@ const COLOR = ["-color_primaries", "bt709", "-color_trc", "bt709",
   "-colorspace", "bt709", "-color_range", "tv"];
 const X265_GOP = "keyint=240:min-keyint=240:scenecut=0";
 
+// The bundled encoder can leave primaries and transfer unspecified in the
+// HEVC bitstream when only the FFmpeg output flags carry them.
+function main10Uhd(name, primaries, transfer, matrix) {
+  const vui = `colorprim=${primaries}:transfer=${transfer}:colormatrix=${matrix}`;
+  return {
+    name, ext: "mp4", codec: "hevc", width: 3840, height: 2160, pixFmt: "yuv420p10le", durationUs: DUR_S * 1_000_000, encoder: "libx265",
+    color: ["-color_primaries", primaries, "-color_trc", transfer, "-colorspace", matrix, "-color_range", "tv"],
+    args: ["-c:v", "libx265", "-preset", "fast", "-profile:v", "main10", "-b:v", "40M",
+      "-x265-params", X265_GOP + ":" + vui, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"],
+  };
+}
+
 /// One row per matrix line in docs/decode-bench.md §Scenarios.
 /// `encoder` is checked against `ffmpeg -encoders` so a lean ffmpeg build
 /// degrades to a skip, not a crash.
@@ -57,9 +69,8 @@ export const BENCH_MATRIX = [
   { name: "hi10p-1080", ext: "mp4", codec: "hevc", width: 1920, height: 1080, pixFmt: "yuv420p10le", durationUs: DUR_S * 1_000_000, encoder: "libx265",
     args: ["-c:v", "libx265", "-preset", "fast", "-profile:v", "main10", "-b:v", "8M",
       "-x265-params", X265_GOP, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"] },
-  { name: "hi10p-2160", ext: "mp4", codec: "hevc", width: 3840, height: 2160, pixFmt: "yuv420p10le", durationUs: DUR_S * 1_000_000, encoder: "libx265",
-    args: ["-c:v", "libx265", "-preset", "fast", "-profile:v", "main10", "-b:v", "40M",
-      "-x265-params", X265_GOP, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"] },
+  main10Uhd("hi10p-2160", "bt709", "bt709", "bt709"),
+  main10Uhd("hdr10-2160", "bt2020", "smpte2084", "bt2020nc"),
   { name: "prores-1080", ext: "mov", codec: "prores", width: 1920, height: 1080, pixFmt: "yuv422p10le", durationUs: DUR_S * 1_000_000, encoder: "prores_ks",
     args: ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"] },
   { name: "prores-2160", ext: "mov", codec: "prores", width: 3840, height: 2160, pixFmt: "yuv422p10le", durationUs: DUR_S * 1_000_000, encoder: "prores_ks",
@@ -72,7 +83,7 @@ export const BENCH_MATRIX = [
     args: ["-c:v", "dnxhd", "-profile:v", "dnxhr_hq", "-pix_fmt", "yuv422p"] },
   { name: "mpeg2-1080", ext: "mpg", codec: "mpeg2video", width: 1920, height: 1080, pixFmt: "yuv420p", durationUs: DUR_S * 1_000_000, encoder: "mpeg2video",
     args: ["-c:v", "mpeg2video", "-b:v", "20M", "-g", "15", "-bf", "2", "-pix_fmt", "yuv420p"] },
-];
+].map(({ color = COLOR, ...row }) => ({ ...row, args: [...row.args, ...color] }));
 
 export const benchFixturePath = (name) => {
   const row = BENCH_MATRIX.find((r) => r.name === name);
@@ -136,7 +147,7 @@ if (isMain) {
     console.log(`encode ${row.name} …`);
     const r = run(FFMPEG, ["-y", "-f", "lavfi",
       "-i", `testsrc2=size=${row.width}x${row.height}:rate=30`,
-      "-t", String(DUR_S), "-an", ...row.args, ...COLOR, out]);
+      "-t", String(DUR_S), "-an", ...row.args, out]);
     if (r.status !== 0) { console.error(`FAIL   ${row.name}:\n${r.stderr.slice(-2000)}`); rmSync(out, { force: true }); failures += 1; continue; }
     const bad = validate(row, out);
     if (bad) { console.error(`INVALID ${row.name}: ${bad}`); rmSync(out, { force: true }); failures += 1; continue; }

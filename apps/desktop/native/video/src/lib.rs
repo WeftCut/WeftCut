@@ -143,14 +143,22 @@ pub struct Source {
     pub matrix: weftcut_color::Matrix,
     /// Primaries used for conversion.
     pub primaries: weftcut_color::Primaries,
+    pub transfer: weftcut_color::Transfer,
     /// True for full-range code values.
     pub full_range: bool,
 }
 
 impl Source {
+    /// The keyed RGBA input has already passed through the SDR-only NV12 shader.
+    #[cfg(windows)]
+    pub fn supports_shared_input(&self) -> bool {
+        self.format.layout() == PlaneLayout::Nv12
+            && self.transfer == weftcut_color::Transfer::Bt1886
+    }
+
     /// The samples presented to the colour chain, after packing.
     pub fn planes(&self) -> FrameDesc {
-        use weftcut_color::{Alpha, ColorDesc, Encoding, Transfer};
+        use weftcut_color::{Alpha, ColorDesc, Encoding};
         let layout = self.format.layout();
         FrameDesc {
             size: (self.width, self.height),
@@ -161,7 +169,7 @@ impl Source {
                 full_range: self.full_range,
                 alpha: Alpha::Opaque,
                 bits: Some(layout.bits()),
-                transfer: Transfer::Bt1886,
+                transfer: self.transfer,
             },
         }
     }

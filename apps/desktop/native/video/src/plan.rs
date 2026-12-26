@@ -613,6 +613,7 @@ impl<'a> Builder<'a> {
                                         format: media.color.format,
                                         matrix: media.color.matrix,
                                         primaries: media.color.primaries,
+                                        transfer: media.color.transfer,
                                         full_range: media.color.full_range,
                                     })
                                 })

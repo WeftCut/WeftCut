@@ -1051,11 +1051,7 @@ fn probed_sampling_reaches_the_compiled_source_and_selects_playback_depth() {
 #[test]
 fn refused_video_names_the_category_and_probe_value_before_path_resolution() {
     for (field, reason, names) in [
-        (
-            "color_transfer",
-            "transfer",
-            "smpte2084 arib-std-b67 gamma22",
-        ),
+        ("color_transfer", "transfer", "gamma22"),
         (
             "pix_fmt",
             "alpha",
@@ -1103,6 +1099,33 @@ fn admitted_sdr_transfers_keep_the_display_referred_profile() {
         v["color_transfer"] = transfer.into();
         let scene = describe(&p, &Default::default(), |_| Ok("clip.mp4".into())).unwrap();
         let snapshot = weftcut_video::Snapshot::new(&scene).unwrap();
-        assert_eq!(snapshot.clips()[0].source.planes().validate(), Ok(()));
+        let frame = snapshot.clips()[0].source.planes();
+        assert_eq!(frame.validate(), Ok(()));
+        assert_eq!(
+            frame.color.transfer,
+            weftcut_video::description::Transfer::Bt1886
+        );
+    }
+}
+
+#[test]
+fn hdr_tags_reach_both_plane_layouts_and_preserve_format_refusals() {
+    use weftcut_video::description::Transfer;
+    for (tag, transfer) in [("smpte2084", Transfer::Pq), ("arib-std-b67", Transfer::Hlg)] {
+        let mut p = project();
+        p["media_pool"]["bars"]["metadata"]["video"]["color_transfer"] = tag.into();
+        for fmt in ["yuv420p", "yuv420p10le"] {
+            p["media_pool"]["bars"]["metadata"]["video"]["pix_fmt"] = fmt.into();
+            let scene = describe(&p, &Default::default(), |_| Ok("clip.mp4".into())).unwrap();
+            let snapshot = weftcut_video::Snapshot::new(&scene).unwrap();
+            let frame = snapshot.clips()[0].source.planes();
+            assert_eq!(frame.color.transfer, transfer);
+            assert_eq!(frame.validate(), Ok(()));
+        }
+        p["media_pool"]["bars"]["metadata"]["video"]["pix_fmt"] = "yuva420p10le".into();
+        let Err(Error::Refused(reason)) = describe(&p, &Default::default(), |_| panic!()) else {
+            panic!()
+        };
+        assert_eq!(reason, "video with alpha: yuva420p10le");
     }
 }

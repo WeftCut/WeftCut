@@ -1,6 +1,6 @@
 pub use crate::{schedule::MAX_SCHEDULED_WINDOWS, timing::MAX_CLOCK_DEPTH};
 use std::{collections::BTreeMap, ops::Range, path::PathBuf};
-pub use weftcut_color::{Matrix, Primaries};
+pub use weftcut_color::{Matrix, Primaries, Transfer};
 pub use weftcut_eval::{
     path::MAX_NODES, time_mapping::Exact, EaseDir, Extrapolate, Extrapolation, Kf, Rgba8, Segment,
     MAX_RESIDENT_KEYFRAMES,
@@ -332,13 +332,14 @@ impl YuvFormat {
     }
 }
 
-/// SDR video conversion choices for the display-referred profile.
+/// Video conversion choices for the display-referred profile.
 pub struct SourceColor {
     pub format: YuvFormat,
     /// YCbCr matrix of the input planes.
     pub matrix: Matrix,
     /// Primaries used by the working-space conversion.
     pub primaries: Primaries,
+    pub transfer: Transfer,
     /// True for full-range code values.
     pub full_range: bool,
 }

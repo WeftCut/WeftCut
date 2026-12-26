@@ -389,11 +389,6 @@ fn plane_layout_requires_matching_depth_and_opaque_ycbcr() {
     };
     refused(s.gpu.plane_input(wrong).err());
     wrong.color = ColorDesc {
-        transfer: Transfer::Pq,
-        ..nv12().color
-    };
-    refused(s.gpu.plane_input(wrong).err());
-    wrong.color = ColorDesc {
         alpha: Alpha::Premultiplied,
         ..nv12().color
     };
@@ -970,3 +965,83 @@ fn render_divisor_keeps_partial_coverage_on_a_one_pixel_axis() {
 }
 mod effects;
 pub(super) mod supplied;
+
+#[test]
+fn mixed_transfers_render_side_by_side_in_one_scene() {
+    let transfers = [Transfer::Bt1886, Transfer::Pq, Transfer::Hlg, Transfer::Pq];
+    let d = desc(10, Matrix::Bt2020Ncl, Primaries::Bt2020, false);
+    let mut scene = description(
+        d,
+        &[
+            (1, 0, PERIOD),
+            (2, 0, PERIOD),
+            (3, 0, PERIOD),
+            (4, 0, PERIOD),
+        ],
+    );
+    for (x, track) in scene
+        .compositions
+        .get_mut("root")
+        .unwrap()
+        .tracks
+        .iter_mut()
+        .enumerate()
+    {
+        let LayerInput::VideoClip {
+            media, transform, ..
+        } = &mut track.layers[0].input
+        else {
+            panic!()
+        };
+        let MediaSource::Video(video) = scene.media.get_mut(media).unwrap() else {
+            panic!()
+        };
+        video.color.transfer = transfers[x];
+        transform.scale[0] = Animated::Constant(0.25);
+        transform.position = Position::Axes {
+            x: Animated::Constant(x as f64),
+            y: Animated::Constant(0.),
+        };
+    }
+    let stage = candidate(scene, OutputFormat::Rgba8);
+    let mut surface = surface_for(&stage);
+    let gpu = &mut surface.gpu;
+    let mut commands = gpu.commands();
+    let codes = [630, 521, 502];
+    let inputs: Vec<_> = stage
+        .snapshot
+        .clips()
+        .iter()
+        .map(|clip| {
+            let input = gpu.plane_input(clip.source.planes()).unwrap();
+            gpu.upload(&mut commands, &input, &planes(codes, d))
+                .unwrap();
+            input
+        })
+        .collect();
+    gpu.draw(commands, &stage.snapshot, 0, |i| Some(inputs[i].sample()))
+        .unwrap();
+    let bytes = Picture::new(
+        Target::new(Some(&surface)),
+        stage.snapshot.grid().frame(0).unwrap(),
+        &[],
+    )
+    .read_rgba()
+    .unwrap();
+    let [y, u, v] = codes.map(f64::from);
+    for (x, transfer) in transfers.into_iter().enumerate() {
+        let color = ColorDesc {
+            transfer,
+            ..d.color
+        };
+        let expected = ColorChain::new(color, ColorDesc::WORKING)
+            .unwrap()
+            .evaluate([y, u, v, 1.]);
+        for (&got, want) in bytes[x * 4..][..4].iter().zip(expected) {
+            assert!(
+                (f64::from(got) - want * 255.).abs() <= 1.,
+                "{transfer:?}: {got} vs {want}"
+            );
+        }
+    }
+}

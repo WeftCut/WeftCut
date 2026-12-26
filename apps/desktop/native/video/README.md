@@ -83,10 +83,10 @@ scene on this device and save the compiled pipeline for its output format.
 
 ## Scene and timing
 
-The root and its reachable Groups use BT.709. Supported inputs are SDR
+The root and its reachable Groups use BT.709. Supported inputs are SDR, PQ and HLG
 YCbCr video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
 Groups. Disabled tracks and audio do not enter the picture. Empty intervals
-clear to transparent. Unsupplied Text or Motif layers, animated images, HDR
+clear to transparent. Unsupplied Text or Motif layers, animated images, HDR compositions
 and unsupported time maps require fallback. Still images open only after admission and must
 match their declared dimensions.
 
@@ -296,7 +296,7 @@ with no video requires zero decoder slots.
 
 Composition happens in one working space: half-float, premultiplied BT.709 as
 it is delivered, gamma included. A picture enters through a chain from
-`weftcut-color` chosen by its description (matrix, primaries, range, bit depth,
+`weftcut-color` chosen by its description (matrix, primaries, transfer, range, bit depth,
 alpha) and leaves through one more for an 8-bit output. A source no chain
 accepts is refused at planning, and the preview stays with Pixi.
 
@@ -332,11 +332,15 @@ chroma sampling. The frame declares the samples the compositor receives.
   depth before the shader samples it. The packed luma keeps its resolution.
 - Untagged `yuvj` formats use full range. Explicit range takes precedence.
   BT.2020 SDR uses the same display-referred transfer as other admitted
-  video and converts primaries to BT.709. PQ, HLG, alpha video, RGB,
-  palette, gray, big-endian and unrecognised formats are refused.
+  video and converts primaries to BT.709. Alpha video, RGB, palette,
+  gray, big-endian and unrecognised formats are refused.
+- [PQ and HLG](../color/README.md#hdr-sources) are tone-mapped before
+  composition at either packed depth, including tagged eight-bit proxies.
+  The compositor shares a compiled conversion by plane layout and complete
+  colour description, independently of source size and decoder.
 
-On Windows only eight-bit D3D11VA sources use the keyed RGBA8 input.
-Deeper D3D11VA sources copy back on the compositor adapter. VideoToolbox,
+On Windows only eight-bit SDR D3D11VA sources use the keyed RGBA8 input.
+HDR and deeper sources copy back on the compositor adapter. VideoToolbox,
 VAAPI and NVDEC also use copy-back. Input storage is independent of the
 Viewer's final output delivery.
 
@@ -358,7 +362,7 @@ test uses VideoToolbox.
 
 The reference is the colour chain evaluated in f64 on decoded codes.
 Output may differ by one code value because the GPU computes in f32 and
-stores half floats. The tests cover full and limited range, BT.2020 SDR,
+stores half floats. The tests cover full and limited range, BT.2020 SDR, PQ, HLG,
 and adjacent ten-bit codes in the working picture.
 
 ## Replay a local project

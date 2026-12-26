@@ -295,7 +295,7 @@ pub(crate) fn input(s: &Source, req: InputRequirements, ahead: bool) -> Result<u
                 alpha: Alpha::Opaque,
                 ..ColorDesc::RGBA8_PREMULTIPLIED
             };
-            if s.format.layout() != PlaneLayout::Nv12 || size != actual || color != expected {
+            if !s.supports_shared_input() || size != actual || color != expected {
                 return Err(bad);
             }
             // Decoder surface plus local import.

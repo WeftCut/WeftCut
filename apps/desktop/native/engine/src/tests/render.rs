@@ -91,6 +91,7 @@ fn description(d: FrameDesc, clips: &[(u8, i64, i64)]) -> SceneDescription {
                     },
                     matrix,
                     primaries: d.color.primaries,
+                    transfer: d.color.transfer,
                     full_range: d.color.full_range,
                 },
                 decode_path: DecodePath::Nvdec,

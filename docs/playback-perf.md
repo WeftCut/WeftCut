@@ -48,7 +48,7 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 
 | flag | default | notes |
 |---|---|---|
-| `--codec h264,hevc,prores,hi10p` | `h264` | fixture is `<codec>-<resolution>` from `BENCH_MATRIX` |
+| `--codec h264,hevc,prores,hi10p,hdr10` | `h264` | fixture is `<codec>-<resolution>` from `BENCH_MATRIX`. Use `--resolution 2160` for `hdr10` |
 | `--resolution 1080,2160` | both | composition is created at this size |
 | `--route hw,sw,webcodecs,engine,engine-copy` | `hw,sw,webcodecs` | see route pinning |
 | `--memory-mib N` | automatic | Pin the cooperative memory target for every route to an integer from 1024 through 262144 MiB. Keep pinned and automatic comparisons separate. |
@@ -140,6 +140,24 @@ for the working picture and three for a waiting successor. That is
 29,030,400 bytes per 1080p slot and 116,121,600 per 2160p slot at any
 playback resolution. The governor rounds the reservation up to whole
 RGBA8 frames.
+
+### HDR input cost
+
+From `apps/desktop/e2e`, pair the 2160p HEVC Main 10 rows. Both encode
+the same limited-range test pattern with the same GOP, profile, bitrate
+and sampling. `hdr10-2160` declares BT.2020 non-constant luminance and PQ
+to exercise the [input tone map](../apps/desktop/native/color/README.md#hdr-sources).
+
+```sh
+npm run bench:decode:fixtures -- --force --only hi10p-2160,hdr10-2160
+WEFTCUT_FORCE_HW_LANE=software npm run bench:playback -- --codec hi10p,hdr10 --resolution 2160 --tracks 1 --route engine,engine-copy --tag hdr-sw
+WEFTCUT_FORCE_HW_LANE=videotoolbox npm run bench:playback -- --codec hi10p,hdr10 --resolution 2160 --tracks 1 --route engine --tag hdr-vt
+```
+
+Use the last command on macOS. Compare on-time frames, lateness and GPU
+load within a single lane and delivery. Verify matching plane slot quotes.
+The difference includes the transfer, gain and primaries steps. These
+end-to-end measurements also include decode and presentation.
 
 ## What a cell is
 

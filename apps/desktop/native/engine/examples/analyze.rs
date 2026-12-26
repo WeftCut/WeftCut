@@ -132,6 +132,7 @@ fn snapshot() -> Result<Snapshot, String> {
             },
             matrix: Matrix::Bt709,
             primaries: Primaries::Bt709,
+            transfer: INPUT.color.transfer,
             full_range: false,
         },
     });

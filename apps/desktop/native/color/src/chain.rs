@@ -2,6 +2,9 @@
 //! list of operations that can be printed as WGSL or evaluated in f64; the f64
 //! result is the reference the GPU is held to.
 
+mod hdr;
+pub use hdr::Hdr;
+
 use crate::{
     apply, inverse_coef, norm_consts, primaries_to_bt709, Mat3, Matrix, Primaries, DISPLAY_GAMMA,
 };
@@ -21,7 +24,6 @@ pub struct ColorDesc {
     pub alpha: Alpha,
 }
 
-/// PQ and HLG can be described; no conversion handles them yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
     /// BT.709 and BT.601 video as a reference display shows it.
@@ -93,7 +95,7 @@ impl std::fmt::Display for Unsupported {
 
 impl std::error::Error for Unsupported {}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Op {
     Affine {
         matrix: Mat3,
@@ -101,6 +103,12 @@ enum Op {
     },
     /// Of non-negative values: a clamp precedes it.
     Power(f64),
+    PqEotf,
+    HlgInverseOetf,
+    HlgOotf,
+    Scale(f64),
+    Gain(Box<hdr::Curve>),
+    SrgbEncode,
     Clamp,
     Premultiply,
     /// Colour and alpha to the nearest of `levels` steps.
@@ -117,8 +125,12 @@ pub struct ColorChain {
 
 impl ColorChain {
     pub fn new(from: ColorDesc, to: ColorDesc) -> Result<ColorChain, Unsupported> {
+        Self::with_hdr(from, to, Hdr::default())
+    }
+
+    pub fn with_hdr(from: ColorDesc, to: ColorDesc, hdr: Hdr) -> Result<ColorChain, Unsupported> {
         let ops = if to == ColorDesc::WORKING {
-            to_working(from)
+            to_working(from, hdr)
         } else if from == ColorDesc::WORKING {
             from_working(to)
         } else {
@@ -142,6 +154,15 @@ impl ColorChain {
                     }
                 }
                 Op::Power(exponent) => rgb = rgb.map(|v| v.powf(exponent)),
+                Op::PqEotf => rgb = rgb.map(hdr::pq),
+                Op::HlgInverseOetf => rgb = rgb.map(hdr::hlg),
+                Op::HlgOotf => rgb = hdr::ootf(rgb),
+                Op::Scale(scale) => rgb = rgb.map(|v| v * scale),
+                Op::Gain(ref curve) => {
+                    let gain = curve.gain(rgb[0].max(rgb[1]).max(rgb[2])).exp2();
+                    rgb = rgb.map(|v| v * gain);
+                }
+                Op::SrgbEncode => rgb = rgb.map(hdr::srgb),
                 Op::Clamp => rgb = rgb.map(|v| v.clamp(0.0, 1.0)),
                 Op::Premultiply => rgb = rgb.map(|v| v * a),
                 Op::Quantize { levels } => {
@@ -175,6 +196,12 @@ impl ColorChain {
                 Op::Power(exponent) => {
                     format!("    rgb = pow(rgb, vec3f({}));\n", literal(exponent))
                 }
+                Op::PqEotf => hdr::pq_wgsl(),
+                Op::HlgInverseOetf => hdr::hlg_wgsl(),
+                Op::HlgOotf => hdr::ootf_wgsl(),
+                Op::Scale(scale) => format!("    rgb *= {};\n", literal(scale)),
+                Op::Gain(ref curve) => curve.wgsl(),
+                Op::SrgbEncode => hdr::srgb_wgsl(),
                 Op::Clamp => "    rgb = saturate(rgb);\n".into(),
                 Op::Premultiply => "    rgb *= a;\n".into(),
                 Op::Quantize { levels } => {
@@ -196,10 +223,7 @@ fn literal(v: f64) -> String {
 
 /// Every SDR transfer enters as its coded values: an sRGB still and a BT.709
 /// video keep the look they have always had here, with no curve between them.
-fn to_working(from: ColorDesc) -> Option<Vec<Op>> {
-    if !matches!(from.transfer, Transfer::Bt1886 | Transfer::Srgb) {
-        return None;
-    }
+fn to_working(from: ColorDesc, hdr: Hdr) -> Option<Vec<Op>> {
     let mut ops = vec![];
     match from.encoding {
         Encoding::YCbCr(matrix) if from.alpha == Alpha::Opaque => {
@@ -210,7 +234,34 @@ fn to_working(from: ColorDesc) -> Option<Vec<Op>> {
         _ => return None,
     }
     ops.push(Op::Clamp);
-    if let Some(matrix) = primaries_to_bt709(from.primaries) {
+    let gamut = primaries_to_bt709(from.primaries);
+    let peak = match from.transfer {
+        Transfer::Pq => {
+            ops.push(Op::PqEotf);
+            Some(hdr::PQ_PEAK)
+        }
+        Transfer::Hlg => {
+            ops.extend([Op::HlgInverseOetf, Op::HlgOotf]);
+            Some(hdr::HLG_PEAK)
+        }
+        Transfer::Srgb | Transfer::Bt1886 => None,
+    };
+    if let Some(peak) = peak {
+        if from.encoding == Encoding::Rgb {
+            return None;
+        }
+        ops.push(Op::Scale(peak / hdr.reference_white));
+        if hdr.content_peak > hdr.reference_white {
+            ops.push(Op::Gain(Box::new(hdr::Curve::new(hdr))));
+        }
+        if let Some(matrix) = gamut {
+            ops.push(Op::Affine {
+                matrix,
+                offset: [0.; 3],
+            });
+        }
+        ops.extend([Op::Clamp, Op::SrgbEncode]);
+    } else if let Some(matrix) = gamut {
         if from.alpha == Alpha::Premultiplied {
             return None;
         }
@@ -371,14 +422,14 @@ mod tests {
             (
                 ColorDesc {
                     transfer: Transfer::Pq,
-                    ..bt709
+                    ..ColorDesc::SRGB_STRAIGHT
                 },
                 working,
             ),
             (
                 ColorDesc {
                     transfer: Transfer::Hlg,
-                    ..bt709
+                    ..ColorDesc::SRGB_STRAIGHT
                 },
                 working,
             ),

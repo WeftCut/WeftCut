@@ -75,6 +75,7 @@ The source can have one decoded selection beyond the imported picture. For plane
 
 ### Windows shared input
 
+Use planes for [HDR sources](../color/README.md#hdr-sources) at every depth.
 For `InputRequirements::Shared`, declare the exact source extent and
 `ColorDesc { alpha: Alpha::Opaque, ..ColorDesc::RGBA8_PREMULTIPLIED }`.
 Supply full-range eight-bit RGB with BT.709 primaries, BT.1886 transfer

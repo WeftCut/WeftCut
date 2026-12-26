@@ -56,6 +56,7 @@ fn scene(s: &Source) -> Snapshot {
             format: s.format,
             matrix: s.matrix,
             primaries: s.primaries,
+            transfer: s.transfer,
             full_range: s.full_range,
         },
     });

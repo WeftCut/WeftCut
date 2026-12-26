@@ -267,3 +267,29 @@ fn a_valid_frame_at_another_depth_cannot_stand_in_for_the_source() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn hdr_requires_planes_even_at_eight_bits() {
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        let mut frame = nv12();
+        frame.color.transfer = transfer;
+        let stage = candidate(
+            description(frame, &[(80, 0, PERIOD)]),
+            OutputFormat::Working,
+        );
+        let source = &stage.snapshot.clips()[0].source;
+        assert!(plan::input(source, InputRequirements::Planes(frame), false).is_ok());
+        let shared = InputRequirements::Shared {
+            size: SIZE,
+            color: ColorDesc {
+                alpha: Alpha::Opaque,
+                ..ColorDesc::RGBA8_PREMULTIPLIED
+            },
+        };
+        assert_eq!(
+            plan::input(source, shared, false),
+            Err(EndReason::Refused(Refusal::Descriptor))
+        );
+    }
+}

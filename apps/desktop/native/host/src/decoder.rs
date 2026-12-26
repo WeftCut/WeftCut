@@ -89,8 +89,7 @@ fn declaration(s: &Source) -> Result<FrameDesc, Refusal> {
 
 #[cfg(windows)]
 fn shared(s: &Source) -> bool {
-    // The keyed slot and its conversion shader are both eight-bit.
-    s.decode_path == DecodePath::D3d11va && s.format.layout() == PlaneLayout::Nv12
+    s.decode_path == DecodePath::D3d11va && s.supports_shared_input()
 }
 
 fn failed(kind: SourceFailureKind, detail: &str) -> OpenError {

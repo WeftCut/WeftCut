@@ -216,10 +216,10 @@ selection identity through transport changes, edit and undo, a capture
 away from the playhead, continued playback through an unsupported effect,
 recovery, and resource return on project and process teardown.
 
-`e2e/electron/native-viewer-pixels.spec.ts` authors one project and reads it
-twice. The first editor runs with the switch off. The second uses the
-selected viewer. Both pin software decoding on the same files while the UI
-setting stays Auto. The spec checks Pixi's bound frame and the worker plan
+The SDR comparison in `e2e/electron/native-viewer-pixels.spec.ts` authors
+one project and reads it twice. The first editor runs with the switch off.
+The second uses the selected viewer. Both pin software decoding on the same
+files while the UI setting stays Auto. The spec checks Pixi's bound frame and the worker plan
 and publication for the requested source PTS. Software decoding also means
 planes on Windows. The transport spec exercises shared delivery separately
 on a D3D11VA machine.
@@ -234,11 +234,50 @@ counts.
 
 | Region | Allowed difference in eight-bit codes per channel | Cause |
 | --- | --- | --- |
-| All scenes, including the rotation interior | 3 | Pixi rounds intermediate draws and Group targets to eight bits. The native pipeline rounds at output. |
+| SDR scenes, including the rotation interior | 3 | Pixi rounds intermediate draws and Group targets to eight bits. The native pipeline rounds at output. |
 | Pixel squares intersecting the rotated quad boundary only | 3 + 64 | Pixi quantizes coverage in quarters. Exact area coverage can differ by a quarter of 255, rounded up, in addition to the draw rounding. |
 
 Exceeding either bound fails the run. Record the scene, platform, transport
 and channel maxima as a finding.
+
+### HDR video in an SDR composition
+
+The native playback worker applies the colour crate's
+[reference white tone map](../apps/desktop/native/color/README.md#hdr-sources)
+to PQ and HLG on every decoder. It produces the sRGB signal of the SDR
+canvas before filtering and blending. The shipped preview and export
+routes described [above](#hdr-sources) are unchanged.
+
+The same pixel spec places two Main 10 BT.2020 ramps with neutral bands
+and saturated patches below and above reference white. PQ covers the
+primaries and secondaries and HLG covers the primaries. The spec records
+`mediaById().decode_route.route` and checks the captured frame's source
+key, lane, ingest kind and PTS. The route alone cannot prove WebCodecs.
+The reference editor requests WebCodecs on the original. If the editor
+reports the codec unsupported, Auto with `WEFTCUT_FORCE_HW_LANE=software`
+binds native NV12. Those pixels carry the HDR signal through and cannot
+serve as an SDR reference.
+
+The engine must match the [band values](../apps/desktop/native/media/tests/fixtures/hdr-ramp.json)
+checked against the f64 operator on decoded samples within **one code**
+per channel for f32 arithmetic and half-float storage. Alpha must remain
+opaque. Report `operatorDelta` and `browserDelta` with the route and delivery.
+A null `browserDelta` means the native comparison used the operator alone.
+
+Chromium's eight-bit copy before tone mapping puts red and blue up to
+one input code below green on neutral bands. PQ's slope turns that into
+several output codes while the engine stays neutral. For WebCodecs the
+spec bounds each canvas channel by the f64 operator's extrema over the
+eight corners of the R′G′B′ input interval, plus one output code either
+way. In full-range eight-bit units the interval is **−1.5 to +1** around
+each decoded channel, allowing half a code for rounding and a conversion
+offset of up to one code down or half a code up.
+
+The canvas comparison starts two pixels inside each patch. Chromium
+interpolates 4:2:0 chroma between samples and the engine takes the
+[nearest sample](../apps/desktop/native/video/README.md#colour), so the two
+pictures differ in the pixels that share a chroma sample with a
+neighbouring patch. The operator comparison covers every pixel.
 
 ### Run the desktop comparison
 

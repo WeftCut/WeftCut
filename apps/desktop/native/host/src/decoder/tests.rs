@@ -65,6 +65,7 @@ fn source(path: &str, size: (u32, u32)) -> Source {
         },
         matrix: Matrix::Smpte170m,
         primaries: Primaries::Bt470bg,
+        transfer: Transfer::Bt1886,
         full_range: true,
     }
 }
