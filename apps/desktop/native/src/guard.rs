@@ -17,7 +17,8 @@
 //!   taken back.
 //! - Windows: a job object that kills its processes when its last handle
 //!   closes, which is the app's exit. Windows has no SIGTERM, so this is the
-//!   kill the owner would have used.
+//!   kill the owner would have used. A child that an existing job cannot take
+//!   gets another.
 //!
 //! ffmpeg / ffprobe children are adopted at spawn ([`adopt`]) and taken back
 //! when their owner lets go of the reaped process ([`Adopted`]'s drop). A
@@ -239,7 +240,7 @@ mod unix {
 
 #[cfg(windows)]
 mod windows_job {
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use tracing::warn;
     use windows::core::PCWSTR;
@@ -250,60 +251,110 @@ mod windows_job {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
-    /// A child in the job. Nothing to undo: an exited process leaves the job
-    /// by itself.
+    /// A child in one of the app's jobs. Nothing to undo: an exited process
+    /// leaves its job by itself.
     pub(crate) struct Adopted;
 
-    /// Put a running child in the app's kill-on-close job. `process` is its
+    /// Put a running child in a kill-on-close job of the app. `process` is its
     /// process handle, with quota and terminate rights.
+    ///
+    /// Usually there is one job. Windows refuses a child that is already in a
+    /// job (its launcher's, a debugger's) unless every process of the job it
+    /// is offered is in that one too, so a job that holds a child from outside
+    /// cannot take a later one from inside. Such a child gets a job of its
+    /// own, which later children laid out like it share.
     pub(crate) fn adopt(process: usize) -> Option<Adopted> {
-        let job = job()?;
-        // SAFETY: both handles are open: the job for the app's life, the
-        // process because its caller holds it while the process runs.
-        let assigned =
-            unsafe { AssignProcessToJobObject(job, HANDLE(process as *mut std::ffi::c_void)) };
-        match assigned {
-            Ok(()) => Some(Adopted),
+        let process = HANDLE(process as *mut std::ffi::c_void);
+        let mut jobs = jobs();
+        // SAFETY: the handles are open: a job for the app's life, the process
+        // because its caller holds it while the process runs.
+        if jobs
+            .iter()
+            .any(|&job| unsafe { AssignProcessToJobObject(handle(job), process) }.is_ok())
+        {
+            return Some(Adopted);
+        }
+        let job = create()?;
+        // SAFETY: as above; a job that took nothing is closed, empty.
+        match unsafe { AssignProcessToJobObject(job, process) } {
+            Ok(()) => {
+                jobs.push(job.0 as usize);
+                Some(Adopted)
+            }
             Err(error) => {
                 warn!("could not put a child process in the app's job: {error}; it will outlive an app that dies");
+                let _ = unsafe { CloseHandle(job) };
                 None
             }
         }
     }
 
-    /// The job, created once and never closed: the app's exit closes it, and
-    /// that is what kills what is left in it. Not inheritable, so no child
-    /// keeps it open.
-    pub(super) fn job() -> Option<HANDLE> {
-        static JOB: OnceLock<Option<usize>> = OnceLock::new();
-        let job = (*JOB.get_or_init(|| {
-            // SAFETY: plain Win32 calls; the limits struct outlives the call
-            // that reads it.
-            unsafe {
-                let job = match CreateJobObjectW(None, PCWSTR::null()) {
-                    Ok(job) => job,
-                    Err(error) => {
-                        warn!("could not create the app's job: {error}; child processes will outlive an app that dies");
-                        return None;
-                    }
-                };
-                let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let set = SetInformationJobObject(
-                    job,
-                    JobObjectExtendedLimitInformation,
-                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
-                if let Err(error) = set {
-                    warn!("could not make the app's job kill on close: {error}; child processes will outlive an app that dies");
-                    let _ = CloseHandle(job);
+    /// The jobs that hold a child, never closed: the app's exit closes them,
+    /// and that is what kills what is left in each.
+    fn jobs() -> MutexGuard<'static, Vec<usize>> {
+        static JOBS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        JOBS.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn handle(job: usize) -> HANDLE {
+        HANDLE(job as *mut std::ffi::c_void)
+    }
+
+    /// An empty job that kills its processes when its last handle closes. Not
+    /// inheritable, so no child keeps it open.
+    fn create() -> Option<HANDLE> {
+        // SAFETY: plain Win32 calls; the limits struct outlives the call that
+        // reads it.
+        unsafe {
+            let job = match CreateJobObjectW(None, PCWSTR::null()) {
+                Ok(job) => job,
+                Err(error) => {
+                    warn!("could not create the app's job: {error}; child processes will outlive an app that dies");
                     return None;
                 }
-                Some(job.0 as usize)
+            };
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if let Err(error) = set {
+                warn!("could not make the app's job kill on close: {error}; child processes will outlive an app that dies");
+                let _ = CloseHandle(job);
+                return None;
             }
-        }))?;
-        Some(HANDLE(job as *mut std::ffi::c_void))
+            Some(job)
+        }
+    }
+
+    /// Whether one of the app's jobs holds `process`, and kills on close.
+    #[cfg(test)]
+    pub(super) fn holds(process: HANDLE) -> bool {
+        use windows::Win32::System::JobObjects::{IsProcessInJob, QueryInformationJobObject};
+        jobs().iter().any(|&job| {
+            let mut member = windows::core::BOOL::default();
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            // SAFETY: both handles are open; the limits struct is written
+            // within its size.
+            unsafe {
+                IsProcessInJob(process, Some(handle(job)), &mut member)
+                    .expect("query job membership");
+                QueryInformationJobObject(
+                    Some(handle(job)),
+                    JobObjectExtendedLimitInformation,
+                    (&mut limits as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                    None,
+                )
+                .expect("query job limits");
+            }
+            member.as_bool()
+                && limits.BasicLimitInformation.LimitFlags.0 & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.0
+                    != 0
+        })
     }
 }
 
@@ -349,23 +400,52 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn the_job_holds_a_process_handed_over_by_pid() {
+    fn handle_of(child: &Child) -> windows::Win32::Foundation::HANDLE {
         use std::os::windows::io::AsRawHandle;
-        use windows::Win32::Foundation::HANDLE;
-        use windows::Win32::System::JobObjects::IsProcessInJob;
+        windows::Win32::Foundation::HANDLE(child.as_raw_handle())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_job_holds_a_process_handed_over_by_pid() {
         let mut child = sleeper();
         assert!(guard_process(child.id()));
-        let job = windows_job::job().expect("the app's job");
-        let mut member = windows::core::BOOL::default();
-        // SAFETY: both handles are open: the job for the test's life, the
-        // child's until it is waited on below.
-        unsafe { IsProcessInJob(HANDLE(child.as_raw_handle()), Some(job), &mut member) }
-            .expect("query job membership");
-        assert!(member.as_bool());
+        assert!(windows_job::holds(handle_of(&child)));
         release_process(child.id());
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+
+    /// The app can be put in a job after it started a child (a launcher that
+    /// assigns once the app runs), and a child can be started in a job the app
+    /// is not in. Either way the guard then meets a child from inside a job
+    /// while it holds one from outside, which one job cannot take.
+    #[cfg(windows)]
+    #[test]
+    fn a_child_inside_another_job_is_held_while_one_outside_is() {
+        use windows::core::PCWSTR;
+        use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        let mut outside = sleeper();
+        assert!(guard_process(outside.id()));
+        let mut inside = sleeper();
+        // SAFETY: plain Win32 calls on handles open for the test's life. The
+        // launcher's job is leaked: closing it changes nothing for a test.
+        unsafe {
+            let launcher = CreateJobObjectW(None, PCWSTR::null()).expect("create a job");
+            AssignProcessToJobObject(launcher, handle_of(&inside)).expect("put the child in it");
+        }
+        assert!(guard_process(inside.id()));
+        assert!(windows_job::holds(handle_of(&inside)));
+        assert!(windows_job::holds(handle_of(&outside)));
+        // A second child laid out like the first shares its job.
+        let mut again = sleeper();
+        assert!(guard_process(again.id()));
+        assert!(windows_job::holds(handle_of(&again)));
+        for child in [&mut outside, &mut inside, &mut again] {
+            release_process(child.id());
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
     }
 
     #[test]
