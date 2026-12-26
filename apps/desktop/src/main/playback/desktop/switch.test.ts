@@ -700,8 +700,8 @@ test('the playback journal identifies each guarded PID even when launches spawn 
   expect(guard.mock.calls).toEqual([[41], [73]])
   const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
   expect(JSON.parse(inspect('playback')).events).toEqual(expect.arrayContaining([
-    { kind: 'spawned', worker: String(next.launch.worker), pid: 41, softwareThreads: next.launch.softwareThreads, atMs: expect.any(Number) },
-    { kind: 'spawned', worker: String(host.launch.worker), pid: 73, softwareThreads: host.launch.softwareThreads, atMs: expect.any(Number) },
+    { kind: 'spawned', worker: String(next.launch.worker), pid: 41, atMs: expect.any(Number) },
+    { kind: 'spawned', worker: String(host.launch.worker), pid: 73, atMs: expect.any(Number) },
   ]))
   editor.emit('destroyed')
 })
@@ -922,26 +922,29 @@ test.each([['copy', 'bytes'], ['viewer', 'shared-d3d11']] as const)(
     grant.outputs.lease.release()
   })
 
-test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]] as const)(
-  '%s journal proves the worker argument and each slot-limited grant with overrides=%s', async (mode, override) => {
+test.each([['viewer', false], ['copy', false], ['1', false], ['viewer', true], ['copy', true], ['1', true]] as const)(
+  '%s journal proves each grant with overrides=%s', async (mode, override) => {
     vi.stubEnv('WEFTCUT_E2E_BUILD', '1')
     vi.stubEnv('WEFTCUT_NATIVE_VIDEO', mode)
-    vi.stubEnv('WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', override ? '4' : undefined)
+    vi.stubEnv('WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', override ? '8' : undefined)
     const requested = override ? 3 : undefined
     vi.stubEnv('WEFTCUT_E2E_VIDEO_DECODER_THREADS', requested?.toString())
     vi.resetModules()
     vi.doUnmock('./electron')
+    vi.spyOn(await import('../../resources'), 'resourceSnapshot').mockReturnValue({
+      active: 0, waiting: 0, reserved_mib: 0, cpu_threads: 0, holders: [],
+    })
     const { editor, worker, host } = await platformEditor(mode)
     const spawn = vi.fn<NonNullable<Host['spawn']>>(() => { throw Error('intercepted') })
     startWorker({ ...host, spawn, event: vi.fn() })
     const args = spawn.mock.calls[0][1]
-    const software = args[args.indexOf('--software-threads') + 1]
-    expect(software).toBe(override ? '4' : '1')
+    expect(args).not.toContain('--software-threads')
+    expect(host.launch).not.toHaveProperty('softwareThreads')
     host.guard!(41)
     const inspect = (app as typeof app & { nativeVideoInspection(section: string): string }).nativeVideoInspection
     const events = () => JSON.parse(inspect('playback')).events
-    expect(events()).toContainEqual(expect.objectContaining({
-      kind: 'spawned', worker: String(host.launch.worker), softwareThreads: Number(software),
+    if (mode !== '1') expect(events()).toContainEqual(expect.objectContaining({
+      kind: 'spawned', worker: String(host.launch.worker), pid: 41,
     }))
     const { DEFAULT_RESOURCE_POLICY, hydrateResourceAllocation, resolveResourcePolicy, resourceAllocation } =
       await import('../../../shared/resource-policy')
@@ -956,12 +959,13 @@ test.each([['viewer', false], ['copy', false], ['viewer', true], ['copy', true]]
       const scope = { ...worker.scope(), session: ++session }
       const quote = { ...plan, scope, slots, delivery: host.launch.delivery, requireHardware: worker.last.requireHardware }
       const grant = accepted(host.governor.plan(quote, new Map()))
-      const ceiling = requested ?? Math.max(2, allocation.task_threads)
+      const ceiling = mode !== '1' && requested ? requested : Math.max(2, allocation.task_threads)
+      expect(grant.softwareThreads).toBe(override ? 8 : mode === '1' ? 1 : allocation.task_threads)
       expect(grant.decoderThreads).toBe(Math.min(count, ceiling))
       worker.send({ kind: 'Planned', body: quote })
       expect(events().at(-1)).toMatchObject({
         kind: 'Planned', worker: String(host.launch.worker), scope: { session: String(scope.session) },
-        slots: count, decoderThreads: grant.decoderThreads,
+        slots: count, decoderThreads: grant.decoderThreads, softwareThreads: grant.softwareThreads,
       })
       grant.fixed.release()
       grant.outputs.lease.release()

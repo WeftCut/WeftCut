@@ -46,30 +46,29 @@ test('the page picture limit matches the library', async () => {
   expect(source).toContain('pub const MAX_PICTURE_SIDE: u32 = ' + maxPictureSide + ';')
 })
 
-test('the software range follows the worker factory and its media limit', async () => {
+test('the software range follows the media limit', async () => {
   const { threadLimits } = await policy('viewer')
-  const factory = readFileSync('native/host/src/decoder.rs', 'utf8')
-  expect(factory).toMatch(/\(1\.\.=stream::MAX_SOFTWARE_THREADS\)\s*\.contains\(&software_threads\)/)
   const media = readFileSync('native/media/src/software.rs', 'utf8')
   const maximum = media.match(/const MAX_SOFTWARE_THREADS:\s*u32\s*=\s*(\d+);/)
   expect(threadLimits.softwareThreads.max).toBe(Number(maximum?.[1]))
 })
 
 test('the decoder thread range ends at the live decoder ceiling', async () => {
-  const { threadLimits, inspection } = await policy('viewer')
-  expect(threadLimits.decoderThreads.max).toBe(inspection.governor.maxActiveDecoders)
+  const { threadLimits, governorPolicy } = await policy('viewer')
+  expect(threadLimits.decoderThreads.max).toBe(governorPolicy('inspection').maxActiveDecoders)
 })
 
-test('each E2E viewer thread override accepts its endpoints and rejects non-decimal and out-of-range values', async () => {
+test('each E2E thread override accepts its endpoints and rejects non-decimal and out-of-range values', async () => {
   const { threadLimits } = await policy('viewer')
   for (const [key, { max, variable }] of Object.entries(threadLimits)) {
     const software = key === 'softwareThreads'
     const load = (mode: string, value: string) =>
       policy(mode, undefined, '1', software ? value : undefined, software ? undefined : value)
-    for (const mode of ['viewer', 'copy']) {
+    for (const mode of software ? ['viewer', 'copy', '1'] : ['viewer', 'copy']) {
       for (const n of [1, max]) {
-        const { viewer, inspection } = await load(mode, String(n))
-        expect(software ? viewer.launch('bytes').softwareThreads : inspection.governor.decoderThreads).toBe(n)
+        const { governorPolicy } = await load(mode, String(n))
+        const grant = governorPolicy(mode === '1' ? 'inspection' : 'bytes')
+        expect(software ? grant.softwareThreads : grant.decoderThreads).toBe(n)
       }
       for (const value of ['', '-1', '0', String(max + 1), '1.5', '1.0', '1e1', '0x2', ' 3', 'x'])
         await expect(load(mode, value)).rejects.toThrow(`${variable} must be an integer from 1 to ${max}`)
@@ -77,15 +76,18 @@ test('each E2E viewer thread override accepts its endpoints and rejects non-deci
   }
 })
 
-test('outside E2E viewer modes even malformed thread overrides are ignored', async () => {
+test('only active E2E modes read overrides and inspection ignores the owner override', async () => {
   const defaults = await policy('viewer')
-  for (const [mode, build] of [['viewer', '0'], ['copy', '0'], ['1', '1'], [undefined, '1'], ['other', '1']]) {
+  for (const [mode, build] of [['viewer', '0'], ['copy', '0'], ['1', '0'], [undefined, '1'], ['other', '1']]) {
     for (const raw of ['4', 'bad']) {
       const other = await policy(mode, undefined, build, raw, raw)
       expect(other.viewer.launch('bytes')).toEqual(defaults.viewer.launch('bytes'))
-      expect(other.inspection.governor).toEqual(defaults.inspection.governor)
+      for (const kind of ['inspection', 'bytes'] as const)
+        expect(other.governorPolicy(kind)).toEqual(defaults.governorPolicy(kind))
     }
   }
+  const inspecting = await policy('1', undefined, '1', undefined, 'bad')
+  expect(inspecting.governorPolicy('inspection')).toEqual(defaults.governorPolicy('inspection'))
 })
 
 test('only a Mac viewer attempts IOSurface delivery, independently of Windows device capabilities', async () => {

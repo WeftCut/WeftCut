@@ -186,7 +186,7 @@ fn arrival_is_between_the_previous_publication_and_the_copy_it_drives() {
 fn progress_starts_at_one_in_each_session() {
     let mut config = launch(Mode::Inspection);
     config.progress_us = u64::MAX;
-    let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
+    let (mut app, rx) = start(config, Arc::new(DecoderFactory::default()));
     for command in [1, 2] {
         let scope = app.ready(stage(command, 0));
         app.send(observe(scope, 1));

@@ -15,7 +15,7 @@ function args({ worker, mode, delivery, limits }: Launch) {
     '--worker', String(worker), '--mode', mode, '--delivery', delivery,
     '--max-header-bytes', String(limits.maxHeaderBytes), '--max-payload-bytes', String(limits.maxPayloadBytes),
     '--store-bytes', '0', '--lifecycle', '64', '--progress', '2', '--pictures', '4', '--picture-bytes', '33177600',
-    '--progress-us', '100000', '--retirement-ms', '30000', '--software-threads', '1',
+    '--progress-us', '100000', '--retirement-ms', '30000',
     '--seek-seed-us', '1000000', '--seek-min-us', '250000', '--seek-max-us', '3000000', '--seek-history-weight', '3',
   ]
 }
@@ -40,7 +40,7 @@ function grant(mode: Launch['mode'], p: Body<'Planned'>): Message<'Grant'> {
   const { scope, command, request, plan, width, height } = p
   const outputSet = 89n + command
   return { kind: 'Grant', body: {
-    scope, command, request, plan, decoderThreads: 1, maxActiveDecoders: 1, allowSpare: false,
+    scope, command, request, plan, decoderThreads: 1, softwareThreads: 2, maxActiveDecoders: 1, allowSpare: false,
     retainedCredits: p.retained.map(r => r.credit), fixedReservation: 10n + command,
     outputs: mode === 'inspection' ? { kind: 'inspection', outputSet, count: 1 } : {
       kind: 'bytes', outputSet, width, height, format: 'rgba8', alpha: 'straight', count: 1,

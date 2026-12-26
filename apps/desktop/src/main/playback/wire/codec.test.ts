@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { decode, encode, maxSupplyBytes, readPrefix, WireError } from './codec'
+import { decode, encode, maxSupplyBytes, readPrefix, version, WireError } from './codec'
 import { kinds, type Field } from './model'
 import { corpus, frame, json, limits, object, outsideProject, withJson, type Example } from './testing/corpus'
 
@@ -126,7 +126,7 @@ test('each required field, closed object, variant and integer rejects damage at 
 test('small wire integers reject floating tokens even when their values round to integers', () => {
   const bytes = frame('hello.empty')
   for (const raw of ['1.0', '1e0', '1.00000000000000001', '-0']) {
-    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":10', '"major":' + raw), 'major')
+    reject({ name: 'hello', from: 'main', frame: bytes }, json(bytes).replace('"major":' + version.major, '"major":' + raw), 'major')
   }
 })
 

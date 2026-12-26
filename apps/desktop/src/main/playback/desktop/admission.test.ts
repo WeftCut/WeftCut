@@ -47,7 +47,7 @@ test('each plan follows processing effort with a two-owner floor and unchanged d
     hydrateResourceAllocation(allocation)
     const grant = accepted(host.plan(quote, new Map()))
     expect(grant).toMatchObject({
-      decoderThreads: Math.max(2, allocation.task_threads), maxActiveDecoders: slots.length, allowSpare: false,
+      decoderThreads: Math.max(2, allocation.task_threads), softwareThreads: 1, maxActiveDecoders: slots.length, allowSpare: false,
     })
     charges ??= snapshot()
     expect(snapshot()).toEqual(charges)

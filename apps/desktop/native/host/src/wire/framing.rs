@@ -24,7 +24,7 @@ pub struct Version {
 impl Version {
     /// Current private wire.
     pub const CURRENT: Self = Self {
-        major: 10,
+        major: 11,
         minor: 0,
     };
 }

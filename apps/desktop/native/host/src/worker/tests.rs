@@ -33,7 +33,7 @@ fn start(
     (app, rx)
 }
 fn real(mode: Mode) -> (App, mpsc::Receiver<Ending>) {
-    start(launch(mode), Arc::new(DecoderFactory::new(1).unwrap()))
+    start(launch(mode), Arc::new(DecoderFactory::default()))
 }
 fn done(mut app: App, rx: mpsc::Receiver<Ending>) {
     app.send(shutdown());
@@ -105,6 +105,51 @@ fn inspection_reports_accepted_ingress_and_returns_the_lease() {
 }
 
 #[test]
+fn a_retained_owner_opens_only_the_new_cursor_with_the_new_grant() {
+    let (tx, counts) = mpsc::channel();
+    let (mut app, rx) = start(
+        launch(Mode::Inspection),
+        Arc::new(crate::decoder::tests::Measured(tx)),
+    );
+    let mut owners = Vec::new();
+    for (command, threads) in [(1, 1), (2, weftcut_media::stream::MAX_SOFTWARE_THREADS)] {
+        let mut scene = stage(command, command as usize);
+        for path in scene.paths.values_mut() {
+            *path = weftcut_media::software::TINY_H264.into();
+        }
+        app.send(scene);
+        let Message::Planned(p) = app.next(Kind::Planned).message else {
+            unreachable!()
+        };
+        assert_eq!(
+            p.retained.iter().map(|r| r.owner).collect::<Vec<_>>(),
+            owners
+        );
+        let mut grant = app.grant(&p);
+        grant.decoder_threads = 1;
+        grant.software_threads = threads;
+        app.send(grant);
+        if command == 2 {
+            assert_eq!(app.ended(1).final_counters.credits_transferred, U(1));
+        }
+        app.next(Kind::Ready);
+        app.send(observe(p.scope, 1));
+        let Message::Inspection(pic) = app.next(Kind::Inspection).message else {
+            unreachable!()
+        };
+        assert_eq!(counts.try_iter().collect::<Vec<_>>(), [threads as usize]);
+        assert_eq!(pic.selections.len(), command as usize);
+        let current: Vec<_> = pic.selections.iter().map(|s| s.owner).collect();
+        assert!(owners.iter().all(|id| current.contains(id)));
+        owners = current;
+    }
+    app.send(shutdown());
+    app.ended(2);
+    app.bye();
+    assert_eq!(rx.recv_timeout(WATCH).unwrap(), Ending::Bye);
+}
+
+#[test]
 fn candidate_rejections_preserve_the_serving_scene_and_settle_once() {
     let (mut app, rx) = real(Mode::Inspection);
     let serving = app.ready(stage(1, 0));
@@ -130,7 +175,7 @@ fn candidate_rejections_preserve_the_serving_scene_and_settle_once() {
             && f.previous_scene_usable
             && f.scope.session == U(0)
     );
-    for n in [4, 5] {
+    for n in [4, 5, 6, 7] {
         app.send(stage(n, 1));
         let Message::Planned(p) = app.next(Kind::Planned).message else {
             unreachable!()
@@ -148,7 +193,11 @@ fn candidate_rejections_preserve_the_serving_scene_and_settle_once() {
             assert_eq!(app.ended(n).reason, Reason::AdmissionDenied(Denial::Area));
         } else {
             let mut g = app.grant(&p);
-            g.fixed_reservation = U(0);
+            match n {
+                5 => g.fixed_reservation = U(0),
+                6 => g.software_threads = 0,
+                _ => g.software_threads = weftcut_media::stream::MAX_SOFTWARE_THREADS + 1,
+            }
             app.send(g);
             app.next(Kind::Invalid);
             assert_eq!(app.ended(n).reason, Reason::InvalidStage(StageError::Grant));
@@ -274,7 +323,7 @@ impl e::FrameSource for BrokenCursor {
 fn after_first(mode: Mode, kind: Kind) {
     let (mut app, rx) = start(
         launch(mode),
-        Arc::new(LateFailure(DecoderFactory::new(1).unwrap())),
+        Arc::new(LateFailure(DecoderFactory::default())),
     );
     let scope = app.ready(stage(1, 1));
     app.send(observe(scope, 1));
@@ -322,7 +371,7 @@ fn render(s: &Stage, audible_us: i64) -> (Vec<u8>, Option<i64>) {
         |id| Ok(s.paths[id].clone().into()),
     )
     .unwrap();
-    let (producer, control, clock) = e::create(Arc::new(DecoderFactory::new(1).unwrap())).unwrap();
+    let (producer, control, clock) = e::create(Arc::new(DecoderFactory::default())).unwrap();
     let mut handle = control
         .stage(e::Stage {
             snapshot: e::Snapshot::new(&scene).unwrap(),
@@ -485,7 +534,7 @@ fn only_an_exact_release_returns_a_written_picture() {
 fn full_picture_queue_returns_the_unpublished_output() {
     let mut config = launch(Mode::Viewer);
     config.allowance.picture_bytes = 1;
-    let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
+    let (mut app, rx) = start(config, Arc::new(DecoderFactory::default()));
     let scope = app.ready(stage(1, 0));
     app.send(observe(scope, 1));
     let end = app.ended(1);
@@ -564,7 +613,7 @@ fn application_loss_interrupts_each_phase() {
         let config = launch(Mode::Inspection);
         let (mut app, read, write) = pipes(&config);
         let (tx, rx) = mpsc::channel();
-        let factory = Arc::new(DecoderFactory::new(1).unwrap());
+        let factory = Arc::new(DecoderFactory::default());
         let remaining = Arc::downgrade(&factory);
         thread::spawn(move || {
             tx.send(worker::run(read, write, config, factory).unwrap())
@@ -679,7 +728,7 @@ fn with_streams(
             read,
             write,
             config,
-            Arc::new(DecoderFactory::new(1).unwrap()),
+            Arc::new(DecoderFactory::default()),
             Arc::new(move |p| {
                 for probe in &probes {
                     probe(p)
@@ -1031,7 +1080,7 @@ fn failure_flushing_the_handshake_interrupts_without_further_input() {
                 input,
                 Closed(output),
                 config,
-                Arc::new(DecoderFactory::new(1).unwrap()),
+                Arc::new(DecoderFactory::default()),
             )
             .unwrap(),
         )
@@ -1053,16 +1102,8 @@ fn stalled_payload_does_not_strand_loss_or_shutdown() {
         let mut app = App::connect(stall, parent, &config);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            tx.send(
-                worker::run(
-                    read,
-                    write,
-                    config,
-                    Arc::new(DecoderFactory::new(1).unwrap()),
-                )
-                .unwrap(),
-            )
-            .unwrap()
+            tx.send(worker::run(read, write, config, Arc::new(DecoderFactory::default())).unwrap())
+                .unwrap()
         });
         app.stall(&gate);
         if shutdown_sent {
@@ -1144,7 +1185,7 @@ fn progress_cadence_and_queue_are_independent_of_final_counters() {
         } else {
             config.allowance.progress = 0
         }
-        let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
+        let (mut app, rx) = start(config, Arc::new(DecoderFactory::default()));
         let scope = app.ready(stage(1, 0));
         for epoch in 1..=2 {
             app.send(observe(scope, epoch));
@@ -1325,16 +1366,8 @@ fn duplicate_capacity_answers_cannot_strand_the_reader() {
     );
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        tx.send(
-            worker::run(
-                read,
-                write,
-                config,
-                Arc::new(DecoderFactory::new(1).unwrap()),
-            )
-            .unwrap(),
-        )
-        .unwrap()
+        tx.send(worker::run(read, write, config, Arc::new(DecoderFactory::default())).unwrap())
+            .unwrap()
     });
     app.hello();
     let scope = app.ready(stage(1, 1));
@@ -1406,7 +1439,7 @@ fn render_divisor_sizes_the_quote_and_publication_in_both_modes() {
         if mode == Mode::Viewer {
             config.limits.max_payload_bytes = U(u64::from(size.0 * size.1 * 4));
         }
-        let (mut app, rx) = start(config, Arc::new(DecoderFactory::new(1).unwrap()));
+        let (mut app, rx) = start(config, Arc::new(DecoderFactory::default()));
         let mut s = stage(1, 1);
         s.render_divisor = divisor.try_into().unwrap();
         let root = &mut s.project.get_mut("compositions").unwrap()["timeline"];

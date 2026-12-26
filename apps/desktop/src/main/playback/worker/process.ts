@@ -10,7 +10,7 @@ function args(l: Launch, rendezvous?: Host['rendezvous']) {
     ...(rendezvous && { rendezvous: rendezvous.name }),
     'max-header-bytes': l.maxHeaderBytes, 'max-payload-bytes': l.maxPayloadBytes,
     'store-bytes': l.storeBytes ?? 0n, lifecycle: l.lifecycle, progress: l.progress, pictures: l.pictures, 'picture-bytes': l.pictureBytes,
-    'progress-us': l.progressUs, 'retirement-ms': l.retirementMs, 'software-threads': l.softwareThreads,
+    'progress-us': l.progressUs, 'retirement-ms': l.retirementMs,
     'seek-seed-us': l.seekSeedUs, 'seek-min-us': l.seekMinUs, 'seek-max-us': l.seekMaxUs,
     'seek-history-weight': l.seekHistoryWeight,
   }

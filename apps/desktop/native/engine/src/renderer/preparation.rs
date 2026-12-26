@@ -264,6 +264,7 @@ impl Video {
                         &mut p.spare.job,
                         worker,
                         &clip.source,
+                        self.open_context.as_ref().ok_or(INVALID)?,
                         input,
                         credit,
                         &d,

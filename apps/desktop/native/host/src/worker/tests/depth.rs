@@ -108,7 +108,7 @@ fn main10_wide_gamut_picture_matches_the_f64_chain_at_both_ranges() {
 fn d3d11va_main10_planes_feed_a_shared_viewer() {
     let (mut app, rx) = start(
         support::shared::config(Mode::Viewer),
-        Arc::new(DecoderFactory::new(1).unwrap()),
+        Arc::new(DecoderFactory::default()),
     );
     let mut s = main10(false);
     let expected = reference(&s);

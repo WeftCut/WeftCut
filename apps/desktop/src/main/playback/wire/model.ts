@@ -1,5 +1,7 @@
-// Protocol 10.0. Keep the table aligned with native/host/src/wire/mod.rs
+// Protocol 11.0. Keep the table aligned with native/host/src/wire/mod.rs
 // and the nested shapes with schema.rs.
+
+export const maxSoftwareThreads = 16
 
 type Fields = Record<string, Field>
 export type Field = 'U' | 'I' | 'u16' | 'u32' | 'divisor' | 'number' | 'string' | 'bool' | 'project' | 'paths'
@@ -134,7 +136,7 @@ export const kinds = {
     pictures, sequences, renderDivisor: 'divisor', delivery, output: format, requireHardware: 'bool', policy,
   }],
   Grant: [4, 'main', {
-    ...quote, decoderThreads: 'u32', maxActiveDecoders: 'u32', allowSpare: 'bool',
+    ...quote, decoderThreads: 'u32', softwareThreads: 'u32', maxActiveDecoders: 'u32', allowSpare: 'bool',
     retainedCredits: list('U'), fixedReservation: 'U', outputs,
   }],
   DenyPlan: [5, 'main', { ...quote, reason: denial, detail: 'string' }],

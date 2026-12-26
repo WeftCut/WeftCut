@@ -390,7 +390,7 @@ fn planes_reach_the_shared_pool_with_the_same_pixels_as_byte_delivery() {
 fn retry_transfers_the_healthy_cursor_and_asks_only_for_planes() {
     let (mut app, rx) = start(
         config(Mode::Viewer),
-        Arc::new(LateFailure(DecoderFactory::new(1).unwrap())),
+        Arc::new(LateFailure(DecoderFactory::default())),
     );
     let mut video = Stage {
         delivery: Delivery::SharedD3d11,
@@ -595,7 +595,7 @@ impl Drop for Unbound {
 fn inspection_suspends_and_closes_a_failed_bind_on_the_retained_thread() {
     let (mut app, rx) = start(
         config(Mode::Inspection),
-        Arc::new(WrongAdapter(DecoderFactory::new(1).unwrap())),
+        Arc::new(WrongAdapter(DecoderFactory::default())),
     );
     let mut video = Stage {
         delivery: Delivery::SharedD3d11,

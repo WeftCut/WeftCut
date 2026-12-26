@@ -2,7 +2,7 @@
 
 Use one link for one launch. See the [worker guide](../../../../native/host/README.md)
 for arguments, exit status and examples, and [Conversation](../../../../native/host/src/wire/conversation.rs)
-for the duplex rules. This directory owns framing, the closed 10.0 schema, launch
+for the duplex rules. This directory owns framing, the closed 11.0 schema, launch
 identity and agreement, direction, contiguous serials, monotone acknowledgements
 bounded by accepted sends, payload shape and terminal dispatch. The codec works
 in both directions for scripted peers. Only the link speaks for main.
@@ -137,6 +137,12 @@ Ready and Picture. A viewer grant names it in `outputs.kind`. SourceFailed
 suspends the serving scope until replacement or park. It does not settle
 credits or end the session.
 
+| Grant field | Required u32 range | Ready echo |
+| --- | --- | --- |
+| `decoderThreads` | 1 through slot count, zero without slots | Yes |
+| `softwareThreads` | 1 through 16 regardless of slot count | No, it applies only to new software decoders |
+| `maxActiveDecoders` | 1 through slot count, zero without slots | No |
+
 For desktop capacity decisions see the [governor’s decoder credits by source kind](../governor/README.md#decoder-credits).
 
 - **Graph.** Use separate increasing positive Stage and Park commands. Track
@@ -157,11 +163,11 @@ For desktop capacity decisions see the [governor’s decoder credits by source k
   answer before settlement. Undo provisional allocations and burn issued IDs.
   At Ended require all picture questions settled, withdrawn or transferred.
   Withdraw other unanswered questions and settle remaining answers.
-- **Resources.** Validate thread and active decoder counts against slots,
+- **Resources.** Validate owner and active decoder counts against slots,
   spare eligibility, fixed charges, mode, format, dimensions, packed size,
   byte payload ceiling, generation, count, distinct positive reservations and
   handles. Inspection has one synchronous destination. Match Ready to a valid
-  grant by scope, plan, command, count, threads and delivery. Use its increasing
+  grant by scope, plan, command, count, owner threads and delivery. Use its increasing
   positive outputSet, independent of the proposed ID. Grant one distinct new
   credit per slot in order, all above every prior batch in both lanes. Retain
   only a distinct subset of quoted credits covering the new demand. Transfer

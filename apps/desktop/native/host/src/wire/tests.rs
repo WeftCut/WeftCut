@@ -101,6 +101,7 @@ pub(crate) fn grant() -> Grant {
         request: U(3),
         plan: U(4),
         decoder_threads: 1,
+        software_threads: 2,
         max_active_decoders: 1,
         allow_spare: true,
         retained_credits: vec![],

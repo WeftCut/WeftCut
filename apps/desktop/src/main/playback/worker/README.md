@@ -154,7 +154,9 @@ The ledger calls its original `release()` exactly once.
 
 - `plan(quote, existing)` receives a map from eligible quoted credit IDs to
   their original leases. Return decoder threads and maximum active decoders
-  in 1 through the slot count, both zero for no slots. Allow a spare only
+  in 1 through the slot count, both zero for no slots. Supply
+  `softwareThreads` in 1 through 16 independently of the slot count.
+  Each new software decoder uses that grant for its lifetime. Allow a spare only
   when preparation is possible. Approve a distinct subset in
   `retainedCredits`. The host certifies that each reservation covers the
   entire destination slot, including later clips and decode-ahead. Only

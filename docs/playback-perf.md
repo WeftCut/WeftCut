@@ -53,7 +53,7 @@ The bench drives the built bundle in `out/`, not the dev server: rebuild
 | `--route hw,sw,webcodecs,engine,engine-copy` | `hw,sw,webcodecs` | see route pinning |
 | `--memory-mib N` | automatic | Pin the cooperative memory target for every route to an integer from 1024 through 262144 MiB. Keep pinned and automatic comparisons separate. |
 | `--lead N` | viewer policy | Engine cells only. Accepts 0, 1 or 2 frames. Run separate tags for each lead. Read the actual `routeProof.leadFrames` in the cell. |
-| `--software-threads N` | 1 | Codec threads per software decoder, from 1 through 16. Hardware decoders ignore this launch argument. |
+| `--software-threads N` | `task_threads` | Pin the grant for each new software decoder from 1 through 16. Hardware decoders ignore it. |
 | `--decoder-threads N` | `max(2, task_threads)` | Pin the foreground decoder owner ceiling per scene from 1 through 32. By default each plan uses the current machine allocation and processing effort. The governor grants at most one owner per decoder slot. |
 | `--max-tracks N` | 8 | sweeps 1..N, stops after 2 consecutive non-smooth cells |
 | `--tracks 1,3,5` | — | Explicit video counts disable early stop. Zero requires at least one Motif. |
@@ -85,9 +85,11 @@ npm run bench:playback -- --route engine-copy --software-threads 4 --decoder-thr
 ```
 
 The report keeps requested counts in `config`. The columns beside the lead
-show `routeProof.softwareThreads` from the serving worker's launch and
-`routeProof.decoderThreads` from its plan grant, even when the counts are
-unpinned. With `--decoder-threads`, the grant must equal the smaller of
+show `routeProof.softwareThreads` and `routeProof.decoderThreads` from the
+serving plan's grant, even when the counts are unpinned. With
+`--software-threads`, the grant must match the requested count exactly.
+A decoder retained from an earlier plan keeps its original count.
+With `--decoder-threads`, the grant must equal the smaller of
 the requested ceiling and `routeProof.slots`. For example,
 a one-slot plan gets one owner even with a ceiling of three. The engine
 may start fewer threads than granted. Missing or mismatched evidence for

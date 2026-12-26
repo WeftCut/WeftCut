@@ -281,6 +281,7 @@ impl Governor for MemoryGovernor {
                 plan: p.id,
                 retained: p.retained.iter().map(|r| r.credit).collect(),
                 decoder_threads: limit,
+                software_threads: 1,
                 max_active_decoders: limit,
                 allow_spare,
                 outputs: MemoryBinding(p.output_bytes),

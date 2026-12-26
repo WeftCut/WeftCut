@@ -261,7 +261,11 @@ identified by its device name. These are the serving plan's lanes. A clip
 outside the observed range may never open a decoder.
 
 In E2E builds, `app.nativeVideoInspection()` returns recent events, worker
-PIDs and budget snapshots. The [viewer spec](../../../../e2e/electron/native-viewer.spec.ts)
+PIDs and budget snapshots. Each granted `Planned` row includes the
+`softwareThreads` and `decoderThreads` from the governor's answer.
+`WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS` overrides the per-decoder count
+in all three modes for E2E builds only.
+The [viewer spec](../../../../e2e/electron/native-viewer.spec.ts)
 reads the last tick, selected identity and RGBA pixels through
 `window.__weftcutTest.nativeVideoPicture(points)` and records individual
 ticks through `nativeVideoTicks(listener)`. The viewer summary includes

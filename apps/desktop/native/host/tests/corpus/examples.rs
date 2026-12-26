@@ -125,6 +125,7 @@ pub(super) fn grant(p: &Planned, outputs: Outputs) -> Grant {
         request: p.request,
         plan: p.plan,
         decoder_threads: slots,
+        software_threads: 4,
         max_active_decoders: slots,
         allow_spare: false,
         retained_credits: p.retained.iter().map(|r| r.credit).collect(),

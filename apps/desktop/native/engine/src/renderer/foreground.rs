@@ -153,13 +153,19 @@ impl CursorBinding {
         job: &mut Job,
         worker: &Worker,
         source: &Source,
+        context: &Arc<OpenContext>,
         input: InputRequirements,
         credit: CreditId,
         d: &Dispatch<'_>,
     ) -> Result<Self, EndReason> {
         let owner = d.state.owner()?;
         let source = Arc::new(source.clone());
-        job.send(worker, owner, Operation::Open(source.clone(), input), d)?;
+        job.send(
+            worker,
+            owner,
+            Operation::Open(source.clone(), input, context.clone()),
+            d,
+        )?;
         Ok(Self {
             source,
             owner,
@@ -428,6 +434,7 @@ impl Slot {
         worker: &Worker,
         active: Active,
         source: &Source,
+        context: &Arc<OpenContext>,
         input: InputRequirements,
         d: &Dispatch<'_>,
     ) -> Result<(), EndReason> {
@@ -440,6 +447,7 @@ impl Slot {
                 &mut self.job,
                 worker,
                 source,
+                context,
                 input,
                 credit,
                 d,
@@ -469,6 +477,7 @@ impl Slot {
 pub(crate) struct Video {
     state: Rc<ProducerState>,
     surface: Option<Surface>,
+    open_context: Option<Arc<OpenContext>>,
     slots: Vec<Slot>,
     workers: Vec<Worker>,
     available_spare: Option<Spare>,
@@ -592,12 +601,6 @@ impl Video {
                 count,
                 setup.bell,
                 setup.factory.clone(),
-                OpenContext {
-                    #[cfg(windows)]
-                    adapter_luid: Some(self.state.graphics.get().ok_or(INVALID)?.luid.clone()),
-                    #[cfg(not(windows))]
-                    adapter_luid: None,
-                },
             )?);
         }
         Ok(())
@@ -697,6 +700,7 @@ impl Video {
                 self.workers.get(slot.worker).ok_or(INVALID)?,
                 a,
                 source,
+                self.open_context.as_ref().ok_or(INVALID)?,
                 input,
                 &d,
             )?;
@@ -814,6 +818,13 @@ impl Renderer for Video {
             .try_reserve_exact(max)
             .map_err(|_| StageError::Allocation)?;
         let graphics = self.state.graphics.get().ok_or(INVALID)?;
+        self.open_context = Some(Arc::new(OpenContext {
+            software_threads: setup.software_threads,
+            #[cfg(windows)]
+            adapter_luid: Some(graphics.luid.clone()),
+            #[cfg(not(windows))]
+            adapter_luid: None,
+        }));
         self.surface = graphics.configure_scene(
             setup.stage,
             setup.cancel.clock().clone(),

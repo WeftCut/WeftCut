@@ -10,7 +10,7 @@ export function setup(overrides: Partial<GovernorOptions> = {}) {
   const settings = { ...PERFORMANCE_DEFAULTS }
   const limits = { bytes: settings.gpu_buffer_mib * MIB, memory: 2048 }
   const policy: ReturnType<GovernorOptions['policy']> = {
-    decoderThreads: 3, maxActiveDecoders: 4, allowSpare: true, outputCount: 1,
+    decoderThreads: 3, softwareThreads: 4, maxActiveDecoders: 4, allowSpare: true, outputCount: 1,
   }
   const buffers = createGpuBufferBudget(() => limits.bytes)
   const preview = createPreviewGpuBudget(() => ({ ...settings }), buffers)

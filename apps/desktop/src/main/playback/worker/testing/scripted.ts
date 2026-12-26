@@ -9,7 +9,7 @@ import { startWorker, type Archive, type Event, type Host, type Launch, type Lea
 export const launch: Launch = {
   worker: 29n, mode: 'viewer', delivery: 'bytes', maxHeaderBytes: 4194304n, maxPayloadBytes: 8294400n,
   lifecycle: 64, progress: 2, pictures: 4, pictureBytes: 33177600n, progressUs: 100000n,
-  retirementMs: 30000n, softwareThreads: 1, seekSeedUs: 1000000n, seekMinUs: 250000n,
+  retirementMs: 30000n, seekSeedUs: 1000000n, seekMinUs: 250000n,
   seekMaxUs: 3000000n, seekHistoryWeight: 3,
 }
 export const ceilings = { maxHeaderBytes: Number(launch.maxHeaderBytes), maxPayloadBytes: launch.maxPayloadBytes }
@@ -114,7 +114,7 @@ export class Bank {
         this.views.push(v)
         return v
       }) }
-    return { fixed, outputs, decoderThreads: size, maxActiveDecoders: size, allowSpare: p.preparationPossible,
+    return { fixed, outputs, decoderThreads: size, softwareThreads: 4, maxActiveDecoders: size, allowSpare: p.preparationPossible,
       retainedCredits: p.retained.map(r => r.credit) }
   }
   capacity(q: Body<'Capacity'>) { return q.slots.map(() => this.loan('credit', q.scope)) }

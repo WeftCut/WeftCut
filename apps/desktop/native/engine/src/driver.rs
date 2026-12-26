@@ -456,6 +456,7 @@ impl<R: Renderer, B: OutputBinding> Scene<R, B> {
             cancel: &Cancel::new(&self.scope, None),
             bell: &p.ingress.bell,
             decoder_threads: grant.decoder_threads,
+            software_threads: grant.software_threads,
             max_active_decoders: self.limit,
             allow_spare: self.spare_allowed,
         })?;

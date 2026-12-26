@@ -11,7 +11,7 @@ import { gpuBufferBudget } from '../../gpuBufferBudget'
 import { killDecodeProbe, spawnDecodeProbe } from '../../macDecodeProbe'
 import { previewGpuBudget } from '../../previewGpuBudget'
 import { reserveResources, resourceSnapshot } from '../../resources'
-import { startWorker } from '../worker'
+import { startWorker, type Grant } from '../worker'
 import { createPlayback, type Desktop } from '.'
 import { inspectionResolver, type Hardware } from './hardware'
 import { json } from './log'
@@ -145,12 +145,12 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     let read: MainStage['publication'] | undefined
     let pipeMs: number | undefined
     // The ledger asks the governor before forwarding the same Planned body.
-    const grants = new WeakMap<object, number>()
+    const grants = new WeakMap<object, Pick<Grant, 'decoderThreads' | 'softwareThreads'>>()
     test.workerEvent = (worker, event) => {
       const { kind } = event
       if (kind === 'Planned') {
         const { scope, clips, delivery, sequences } = event.body
-        record({ kind, scope, ...(sequences && { sequences }), slots: event.body.slots.length, decoderThreads: grants.get(event.body),
+        record({ kind, scope, ...(sequences && { sequences }), slots: event.body.slots.length, ...grants.get(event.body),
           slotQuotes: event.body.slots,
           lanes: clips.map(c => c.decodePath.lane),
           worker, delivery, clips: clips.map(({ clipIndex, layerId, mediaId, decodePath }) =>
@@ -180,23 +180,26 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
     }
     processHooks.guard = pid => { pids.push(pid); return inputs.guard(pid) }
     // A retiring launch can overlap its replacement. Guard order cannot identify a worker.
-    if (playback) test.start = host => {
+    test.start = host => {
       if (host.launch.delivery === 'bytes') host.launch.onPictureRead = (publication, elapsed) => {
         read = publication
         pipeMs = elapsed
       }
-      const { worker, softwareThreads } = host.launch
+      const { worker } = host.launch
       return startWorker({
         ...host,
         guard(pid) {
-          append(playback.events, { kind: 'spawned', worker, pid, softwareThreads })
+          if (playback) append(playback.events, { kind: 'spawned', worker, pid })
           return host.guard!(pid)
         },
         governor: {
           ...host.governor,
           plan(quote, existing) {
             const answer = host.governor.plan(quote, existing)
-            if ('decoderThreads' in answer) grants.set(quote, answer.decoderThreads)
+            if ('decoderThreads' in answer) {
+              const { decoderThreads, softwareThreads } = answer
+              grants.set(quote, { decoderThreads, softwareThreads })
+            }
             return answer
           },
         },

@@ -349,12 +349,11 @@ export function memoryPinError({ requestedMiB, effective }) {
 
 export function pinEngine({ events, leadFrames }, plan, requested) {
   const spawn = events.find((e) => e.kind === "spawned" && e.worker === plan.worker);
-  const softwareThreads = spawn?.softwareThreads ?? null;
-  const { slots, decoderThreads } = plan;
-  const routeProof = { ...plan, leadFrames, pid: spawn?.pid ?? null, softwareThreads, decoderThreads: decoderThreads ?? null };
+  const { slots, decoderThreads, softwareThreads } = plan;
+  const routeProof = { ...plan, leadFrames, pid: spawn?.pid ?? null, softwareThreads: softwareThreads ?? null, decoderThreads: decoderThreads ?? null };
   const errors = [];
   if (requested.softwareThreads !== undefined && softwareThreads !== requested.softwareThreads)
-    errors.push(`software threads requested ${requested.softwareThreads}, worker launched with ${softwareThreads ?? "unknown"}`);
+    errors.push(`software threads requested ${requested.softwareThreads}, plan granted ${softwareThreads ?? "unknown"}`);
   if (requested.decoderThreads !== undefined) {
     if (!Number.isInteger(slots) || slots < 0)
       errors.push(`decoder threads requested ${requested.decoderThreads}, plan granted ${decoderThreads ?? "unknown"} without a slot count`);

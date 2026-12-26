@@ -145,6 +145,7 @@ pub(super) fn permission(
         plan: e::PlanId::new(g.plan.0).map_err(|_| Violation::Answer)?,
         retained: credits(&g.retained_credits)?,
         decoder_threads: g.decoder_threads,
+        software_threads: g.software_threads,
         max_active_decoders: g.max_active_decoders,
         allow_spare: g.allow_spare,
         outputs: binding,

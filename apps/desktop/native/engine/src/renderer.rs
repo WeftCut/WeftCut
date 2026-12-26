@@ -37,6 +37,7 @@ pub(crate) struct Setup<'a> {
     pub cancel: &'a Cancel,
     pub bell: &'a Arc<wake::Bell>,
     pub decoder_threads: u32,
+    pub software_threads: u32,
     pub max_active_decoders: u32,
     pub allow_spare: bool,
 }

@@ -386,7 +386,7 @@ fn suspension_requires_a_live_attempt_and_a_sent_notification() {
     )
     .unwrap();
     let (_producer, control, clock) =
-        e::create(Arc::new(crate::DecoderFactory::new(1).unwrap())).unwrap();
+        e::create(Arc::new(crate::DecoderFactory::default())).unwrap();
     let desk = Desk {
         config,
         control,

@@ -14,7 +14,6 @@ export interface Launch extends Pick<WireLaunch, 'onPictureRead'> {
   storeBytes?: bigint
   progressUs: bigint
   retirementMs: bigint
-  softwareThreads: number
   seekSeedUs: bigint
   seekMinUs: bigint
   seekMaxUs: bigint
@@ -49,7 +48,7 @@ export interface Degradation {
 }
 /** Only reason and detail cross the wire. */
 export type Denial = Pick<Body<'DenyPlan'>, 'reason' | 'detail'> & { degrade?: Degradation }
-export type Grant = Pick<Body<'Grant'>, 'decoderThreads' | 'maxActiveDecoders' | 'allowSpare' | 'retainedCredits'> & {
+export type Grant = Pick<Body<'Grant'>, 'decoderThreads' | 'softwareThreads' | 'maxActiveDecoders' | 'allowSpare' | 'retainedCredits'> & {
   fixed: Lease
   outputs: Outputs
 }

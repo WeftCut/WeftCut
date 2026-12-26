@@ -243,6 +243,8 @@ pub struct Grant<B> {
     /// Retained cursors sharing a worker stay together. The engine starts
     /// fewer threads if the remaining slots cannot use the full grant.
     pub decoder_threads: u32,
+    /// Per software source opened under this grant, independent of owner count.
+    pub software_threads: u32,
     /// Simultaneously open foreground cursors including retained ones, same range.
     pub max_active_decoders: u32,
     /// Allow one separately admitted decoder. If a slot can use the spare,

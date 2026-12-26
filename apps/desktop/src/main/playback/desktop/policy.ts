@@ -1,16 +1,18 @@
-import type { Launch } from '../worker'
+import type { Launch, Outputs } from '../worker'
+import { maxSoftwareThreads } from '../wire/model'
 import { posix, win32 } from 'node:path'
 import { probeDefaults } from '../../decodeProbeProcess'
 import { MIB, PERFORMANCE_FIELDS } from '../../../shared/performance-settings'
 import { resourceAllocation } from '../../../shared/resource-policy'
 
-const e2eViewer = process.env.WEFTCUT_E2E_BUILD === '1'
+const e2e = process.env.WEFTCUT_E2E_BUILD === '1'
+const e2eViewer = e2e
   && (process.env.WEFTCUT_NATIVE_VIDEO === 'viewer' || process.env.WEFTCUT_NATIVE_VIDEO === 'copy')
 
-// policy.test.ts checks the software ceiling against DecoderFactory and weftcut_media.
+// policy.test.ts checks the software ceiling against weftcut_media.
 // A scene never runs more owner threads than it may have live decoders.
 export const threadLimits = {
-  softwareThreads: { variable: 'WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', max: 16 },
+  softwareThreads: { variable: 'WEFTCUT_E2E_VIDEO_SOFTWARE_THREADS', max: maxSoftwareThreads },
   decoderThreads: { variable: 'WEFTCUT_E2E_VIDEO_DECODER_THREADS', max: PERFORMANCE_FIELDS.preview_gpu_sessions.max },
 }
 
@@ -20,8 +22,8 @@ export function threadCount(name: string, raw: string, max: number) {
   return Number(raw)
 }
 
-function threadOverride({ variable, max }: { variable: string, max: number }) {
-  const raw = e2eViewer ? process.env[variable] : undefined
+function threadOverride(enabled: boolean, { variable, max }: { variable: string, max: number }) {
+  const raw = enabled ? process.env[variable] : undefined
   return raw === undefined ? undefined : threadCount(variable, raw, max)
 }
 
@@ -40,7 +42,23 @@ function pictureOverride(variable: string, fallback: number) {
   return raw === undefined ? fallback : pictureDistance(variable, raw)
 }
 
-const decoderOverride = threadOverride(threadLimits.decoderThreads)
+const decoderOverride = threadOverride(e2eViewer, threadLimits.decoderThreads)
+const softwareOverride = threadOverride(e2eViewer || (e2e && process.env.WEFTCUT_NATIVE_VIDEO === '1'), threadLimits.softwareThreads)
+
+export function governorPolicy(kind: Outputs['kind']) {
+  const inspecting = kind === 'inspection'
+  const { task_threads } = resourceAllocation()
+  return {
+    // Two owners allow overlap at cuts.
+    decoderThreads: decoderOverride ?? Math.max(2, task_threads),
+    // During inspection Pixi still decodes the same sources for display.
+    softwareThreads: softwareOverride ?? (inspecting ? 1 : task_threads),
+    // Leave the live session limit (including zero) to shared textures.
+    maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
+    allowSpare: false,
+    outputCount: inspecting ? 1 : viewer.outputCount,
+  }
+}
 
 export const inspection = {
   mode: 'inspection', requireHardware: false,
@@ -51,8 +69,8 @@ export const inspection = {
     // One second at 120 fps plus a write, two parks, two retirements and
     // three control records. Keep one progress write and one pending at 10 Hz.
     lifecycle: 128, progress: 2, progressUs: 100_000n,
-    // Allow several GPU waits to drain. Limit CPU competition with Pixi.
-    retirementMs: 30_000n, softwareThreads: threadOverride(threadLimits.softwareThreads) ?? 1,
+    // Allow several GPU waits to drain.
+    retirementMs: 30_000n,
     // Match engine cursor::SeekPolicy::default and desktop GOP learning.
     seekSeedUs: 1_000_000n, seekMinUs: 250_000n, seekMaxUs: 3_000_000n, seekHistoryWeight: 3,
   },
@@ -72,15 +90,6 @@ export const inspection = {
     // the display so a spare never takes its last decoder.
     decodeAhead: true, prepareNext: false, cutLookaheadUs: 0n,
     gpuTimeoutMs: 10_000n, // Bound a stalled readback even on software adapters.
-  },
-  governor: {
-    // Processing effort can change between plans. Two owners allow overlap at cuts.
-    get decoderThreads() {
-      return decoderOverride ?? Math.max(2, resourceAllocation().task_threads)
-    },
-    // Leave the live session limit (including zero) to shared textures.
-    maxActiveDecoders: PERFORMANCE_FIELDS.preview_gpu_sessions.max,
-    allowSpare: false, outputCount: 1, // Synchronous inspection destination.
   },
   ledgerSampleMs: 250, // Keep background job releases well within the first-picture window.
   cadenceMs: 50, // Two clock corrections per progress interval, well inside expiry.

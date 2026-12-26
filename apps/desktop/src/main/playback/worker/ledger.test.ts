@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { encode } from '../wire'
+import { maxSoftwareThreads } from '../wire/model'
 import {
   Bank, bound, capacity, ceilings, denial, ended, inspection, invalid, launch, next, park, picture, plan,
   problem, progress, ready, refused, replacement, retired, rig, sample, scope, spec, voidPlan, withdrawal,
@@ -206,6 +207,28 @@ test('denials echo addresses and the first rejection survives the final report',
     { complete: false, progress, terminal: { kind: 'Fault', body: loop } },
     { complete: true, finalCounters: ended.finalCounters, terminal: { kind: 'Refused', body: rejection } },
   ])
+})
+
+test.each([0, 1.5, maxSoftwareThreads + 1])('unwinds a grant of %s software threads before sending it', softwareThreads => {
+  const bank = new Bank()
+  const r = rig({ governor: {
+    plan: p => ({ ...bank.plan(p), softwareThreads }), capacity: () => denial,
+  } }, bank)
+  r.quote()
+  expect(r.child.of('Grant')).toHaveLength(0)
+  expect(r.child.of('DenyPlan')[0].body.detail).toMatch(/software threads/i)
+  bank.check()
+})
+
+test.each([1, maxSoftwareThreads])('passes through %s software threads regardless of slot count', softwareThreads => {
+  const bank = new Bank()
+  const r = rig({ governor: {
+    plan: p => ({ ...bank.plan(p), softwareThreads }), capacity: () => denial,
+  } }, bank)
+  r.quote()
+  expect(r.child.of('Grant')[0].body.softwareThreads).toBe(softwareThreads)
+  r.child.exit()
+  bank.check()
 })
 
 test.each(['threads', 'active', 'spare', 'retention', 'adapter', 'handles', 'owner', 'null adapter', 'dimensions', 'ceiling', 'storage', 'alias', 'mode'])(

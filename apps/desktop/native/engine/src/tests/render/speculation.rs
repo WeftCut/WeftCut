@@ -3,6 +3,7 @@ use super::*;
 mod pictures;
 mod retention;
 
+const SOFTWARE_THREADS: u32 = 5;
 const FIRST: i64 = 17;
 const NEXT: i64 = PERIOD + FIRST;
 const CUT: i64 = 2 * PERIOD;
@@ -95,6 +96,7 @@ impl Governor for Offers {
         };
         g.max_active_decoders = self.limit.unwrap_or(n);
         g.decoder_threads = self.workers.unwrap_or(n);
+        g.software_threads = SOFTWARE_THREADS;
         self.thread_budget =
             usize::try_from(g.decoder_threads).unwrap() + usize::from(g.allow_spare);
         self.proposed = p.retained.iter().map(|v| (v.slot, v.credit)).collect();
@@ -169,6 +171,7 @@ impl FrameSourceFactory for Mutex<Synthetic> {
         context: &OpenContext,
         c: &Cancel,
     ) -> Result<Box<dyn FrameSource>, OpenError> {
+        assert_eq!(context.software_threads, SOFTWARE_THREADS);
         let factory = lock(self).for_source(s);
         factory.open(s, context, c)
     }
@@ -1066,6 +1069,7 @@ fn first_decode(p: &Playback, adjust: impl FnOnce(&mut Plan)) -> FirstDecode {
             cancel: &root,
             bell,
             decoder_threads: 1,
+            software_threads: SOFTWARE_THREADS,
             max_active_decoders: 1,
             allow_spare: true,
         })

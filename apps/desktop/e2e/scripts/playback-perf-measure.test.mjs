@@ -1318,12 +1318,12 @@ test("thread flags set independent engine launch variables and keep the numeric 
 test("the serving launch and granted plan prove the cell independently of clip count and later attempts", () => {
   const { journal, capture } = engineFixture();
   journal.leadFrames = 0;
-  journal.events.unshift({ kind: "spawned", worker: "1", pid: 7, softwareThreads: 1 },
-    { kind: "spawned", worker: plan.worker, pid: 8, softwareThreads: 4 });
-  journal.events.push({ kind: "spawned", worker: "3", pid: 9, softwareThreads: 5 },
-    { ...plan, scope: { ...scope, session: "4" }, decoderThreads: 1 });
+  journal.events.unshift({ kind: "spawned", worker: "1", pid: 7 },
+    { kind: "spawned", worker: plan.worker, pid: 8 });
+  journal.events.push({ kind: "spawned", worker: "3", pid: 9 },
+    { ...plan, scope: { ...scope, session: "4" }, softwareThreads: 5, decoderThreads: 1 });
   for (const [slots, granted] of [[0, 0], [1, 1], [5, 3]]) {
-    journal.events[2] = { ...plan, slots, decoderThreads: granted };
+    journal.events[2] = { ...plan, slots, softwareThreads: 4, decoderThreads: granted };
     const serving = enginePlan(journal.events, capture.startScreen.submitted, layers);
     for (const requested of [{}, { softwareThreads: 4 }, { decoderThreads: 3 }, { softwareThreads: 4, decoderThreads: 3 }]) {
       const cell = pinEngine(journal, serving, requested);
@@ -1335,24 +1335,24 @@ test("the serving launch and granted plan prove the cell independently of clip c
 
 test("thread mismatches invalidate the cell and retain the actual launch and grant", () => {
   const journal = { events: [{ kind: "spawned", worker: plan.worker, softwareThreads: 4 }] };
-  const actual = { ...plan, slots: 3, decoderThreads: 2 };
+  const actual = { ...plan, slots: 3, softwareThreads: 4, decoderThreads: 2 };
   const pin = (requested, quote = actual) => {
     const cell = pinEngine(journal, quote, requested);
     assert.equal(cell.kind, "invalid");
+    assert.equal(cell.routeProof.softwareThreads, quote.softwareThreads ?? null);
     assert.equal(cell.routeProof.decoderThreads, quote.decoderThreads ?? null);
     return cell.error;
   };
   assert.match(pin({ decoderThreads: 1 }), /decoder threads requested 1 .*expected 1.*granted 2/);
   assert.match(pin({ decoderThreads: 7 }), /decoder threads requested 7 .*expected 3.*granted 2/);
-  assert.match(pin({ softwareThreads: 6 }), /software threads requested 6.*launched with 4/);
+  assert.match(pin({ softwareThreads: 6 }), /software threads requested 6.*granted 4/);
   const both = pin({ softwareThreads: 6, decoderThreads: 7 });
-  assert.match(both, /requested 6.*launched with 4/);
+  assert.match(both, /requested 6.*granted 4/);
   assert.match(both, /requested 7.*granted 2/);
   for (const slots of [undefined, -1, 2.5])
     assert.match(pin({ decoderThreads: 2 }, { ...actual, slots }), /without a slot count/);
   assert.match(pin({ decoderThreads: 2 }, { ...actual, decoderThreads: undefined }), /granted unknown/);
-  journal.events = [];
-  assert.match(pin({ softwareThreads: 4 }), /launched with unknown/);
+  assert.match(pin({ softwareThreads: 4 }, { ...actual, softwareThreads: undefined }), /granted unknown/);
 });
 
 test("loading the desktop policy preserves the app launch environment", async (t) => {

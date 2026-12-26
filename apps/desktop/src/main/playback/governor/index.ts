@@ -41,10 +41,11 @@ export interface GovernorOptions {
   track?(held: Holdings): (() => void) | undefined
   /** Filter returns by owner before coalescing notifications. */
   wakes?(lease: object, buffer?: object): boolean
-  /** Read current policy for every question. The thread and active limits
+  /** Read current policy for every question. The owner and active limits
    * are maxima. Enabling preparation permits one additional owner thread. */
   policy(): {
     decoderThreads: number
+    softwareThreads: number
     maxActiveDecoders: number
     allowSpare: boolean
     /** Inspection has one synchronous destination on the worker wire. */
@@ -106,6 +107,7 @@ export function createDesktopGovernor(options: GovernorOptions): DesktopGovernor
       }
       return {
         fixed, outputs: { ...outputs, lease: set }, retainedCredits,
+        softwareThreads: policy.softwareThreads,
         decoderThreads: slots ? Math.min(slots, policy.decoderThreads) : 0,
         maxActiveDecoders: slots ? Math.min(slots, policy.maxActiveDecoders) : 0,
         allowSpare: slots > 0 && policy.allowSpare && p.preparationPossible,

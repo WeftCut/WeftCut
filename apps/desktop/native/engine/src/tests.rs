@@ -242,6 +242,7 @@ fn grant(id: PlanId, count: u32, cost: u64) -> Grant<Binding> {
         plan: id,
         retained: vec![],
         decoder_threads: 1,
+        software_threads: 2,
         max_active_decoders: 1,
         allow_spare: false,
         outputs: Binding(count, cost * u64::from(count)),

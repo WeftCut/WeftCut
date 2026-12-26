@@ -26,7 +26,7 @@ allowance for two overlapping two-output HD grants.
 weftcut-video-host --worker 29 --mode viewer --delivery bytes
   --max-header-bytes 4194304 --max-payload-bytes 8294400
   --store-bytes 16777216 --lifecycle 64 --progress 2 --pictures 4 --picture-bytes 33177600
-  --progress-us 100000 --retirement-ms 30000 --software-threads 2
+  --progress-us 100000 --retirement-ms 30000
   --seek-seed-us 1000000 --seek-min-us 250000 --seek-max-us 3000000
   --seek-history-weight 3
 ```
@@ -46,7 +46,6 @@ weftcut-video-host --worker 29 --mode viewer --delivery bytes
 | `--picture-bytes` | u64 total queued and in-flight payload bytes, positive for a viewer using bytes |
 | `--progress-us` | u64 minimum interval between forwarded serving callbacks per session. Zero allows every callback |
 | `--retirement-ms` | Positive u32 deadline for interruption, retirement and final delivery together |
-| `--software-threads` | 1 through 16 FFmpeg threads per software decoder, independent of the grant's decoder owners |
 | `--seek-seed-us` | u64 initial forward seek cost |
 | `--seek-min-us`, `--seek-max-us` | u64 lower and upper bounds for the learned interval, minimum no greater than maximum |
 | `--seek-history-weight` | u32 parts of history per new key interval. See engine `cursor::SeekPolicy` |
@@ -87,7 +86,7 @@ explicit nulls for nullable members. Planned includes `adapterLuid`, the
 compositor adapter as eight lowercase hex digits per half (`high:low`),
 or null where unavailable. Project is the adapter's JSON object.
 
-The worker offer is version 10.0 with the launched mode and limits, no features
+The worker offer is version 11.0 with the launched mode and limits, no features
 and only the launched delivery. Wait for HelloAck before sending
 numbered records. The application should supply a schema-8 document with
 probed media and a trusted path per used media ID. Select a decode path
@@ -101,6 +100,18 @@ integer from 1 to 65535. Use 1 for the original size. Both modes honour it.
 For viewer delivery allocate from Planned's `width`, `height` and
 `outputBytes`, including for shared outputs. The packed payload ceiling
 applies to a single planned byte output.
+
+Every Grant includes the following u32 counts. Invalid counts reject the
+candidate before it can replace the serving scene.
+
+| Field | Domain and meaning |
+| --- | --- |
+| `decoderThreads` | Foreground owner ceiling, 1 through the slot count or zero without slots |
+| `softwareThreads` | 1 through 16 FFmpeg threads for each new software decoder, even on a reused owner. Required for every plan. Hardware ignores it |
+| `maxActiveDecoders` | Foreground cursor ceiling, 1 through the slot count or zero without slots |
+
+Ready echoes the owner ceiling. Software decoders can open later, and
+retained decoders keep their original counts.
 
 ### Supplying pictures
 
@@ -226,7 +237,8 @@ Progress may interleave.
 3. Planned supplies scope `{"view":"8","revision":"9","session":"1"}`,
    plan and request `"1"`, one slot with `"sourceKind":"planes"` and the resource quote. Main reserves
    the approved resources, then sends Grant echoing scope, command, plan and
-   request with decoderThreads and maxActiveDecoders 1, allowSpare false,
+   request with decoderThreads and maxActiveDecoders 1, softwareThreads 2,
+   allowSpare false,
    retainedCredits empty, fixedReservation `"11"` and outputs
    `{"kind":"bytes","outputSet":"90","width":320,"height":240,"format":"rgba8","alpha":"straight","count":1,"bytesPerOutput":"307200","reservationIds":["12"]}`.
 4. Ready reports the **actual** outputSet, say `"1"`. Main sends Observe

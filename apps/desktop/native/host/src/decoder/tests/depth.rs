@@ -59,7 +59,9 @@ fn probed_depth_selects_the_declared_and_materialised_planes() {
         (TINY_12, "yuv420p12le", (64, 16), I420p10),
     ] {
         let s = probed(path, name, size);
-        check(&s, &OpenContext::default(), format);
+        for threads in [1, 2, 8] {
+            check(&s, &context(threads), format);
+        }
     }
 }
 
@@ -67,7 +69,7 @@ fn probed_depth_selects_the_declared_and_materialised_planes() {
 fn ten_bit_declaration_rejects_an_eight_bit_stream_or_packed_frame() {
     let s = probed(TINY_HEVC10, "yuv420p10le", (192, 144));
     let token = live();
-    let planes = factory().decoder(&s, &token).unwrap();
+    let planes = factory().decoder(&s, &context(1), &token).unwrap();
     let mut stream = Stream::open(
         TINY_HEVC10,
         DecodeAccel::Software,
@@ -112,7 +114,7 @@ fn packed_length_must_fit_ffmpeg_at_the_selected_depth() {
 fn main10_d3d11va_copies_back_on_the_requested_adapter() {
     let mut s = probed(TINY_HEVC10, "yuv420p10le", (192, 144));
     s.decode_path = DecodePath::D3d11va;
-    let mut context = OpenContext::default();
+    let mut context = context(1);
     context.adapter_luid = Some("absent".into());
     assert!(matches!(
         factory().open(&s, &context, &live()),
@@ -121,11 +123,16 @@ fn main10_d3d11va_copies_back_on_the_requested_adapter() {
             ..
         }))
     ));
-    let Some(context) = shared::gpu() else { return };
+    let Some(mut context) = shared::gpu() else {
+        return;
+    };
     let (planes, _) = d3d11_decoder(&s, &context, &live()).unwrap();
     assert!(planes.stream.info().surface_format.is_some());
     drop(planes);
-    check(&s, &context, SwOutFormat::I420p10);
+    for threads in [1, stream::MAX_SOFTWARE_THREADS] {
+        context.software_threads = threads;
+        check(&s, &context, SwOutFormat::I420p10);
+    }
 }
 
 #[test]
@@ -142,9 +149,11 @@ fn main10_copy_back_matches_software_on_each_requested_device() {
     }
     for lane in lanes {
         s.decode_path = lane;
-        let decoder = factory().decoder(&s, &live()).unwrap();
+        let decoder = factory().decoder(&s, &context(1), &live()).unwrap();
         assert!(decoder.stream.info().surface_format.is_some());
         drop(decoder);
-        check(&s, &OpenContext::default(), SwOutFormat::I420p10);
+        for threads in [1, stream::MAX_SOFTWARE_THREADS] {
+            check(&s, &context(threads), SwOutFormat::I420p10);
+        }
     }
 }

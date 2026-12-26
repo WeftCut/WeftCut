@@ -134,9 +134,10 @@ impl Binding {
     // Only a consistent quote and grant can authorize Ready.
     fn check(p: &BindingQuote, g: &Grant, ack: &HelloAck) -> Option<Self> {
         let slots = u32::try_from(p.slots).ok()?;
-        if [g.decoder_threads, g.max_active_decoders]
-            .into_iter()
-            .any(|n| n > slots || (n == 0) != (slots == 0))
+        if !(1..=weftcut_media::stream::MAX_SOFTWARE_THREADS).contains(&g.software_threads)
+            || [g.decoder_threads, g.max_active_decoders]
+                .into_iter()
+                .any(|n| n > slots || (n == 0) != (slots == 0))
             || (g.allow_spare && !p.preparation_possible)
             || g.fixed_reservation.0 == 0
         {

@@ -1,3 +1,4 @@
+import { maxSoftwareThreads } from '../wire/model'
 import { WireError, type Body, type Intent, type Scope, type Violation } from '../wire'
 import type { Archive, Denial, Event, Grant, Host, Lease, Outputs } from './contract'
 
@@ -123,9 +124,11 @@ export class Resources {
 
   private bind(p: Quote, g: Grant, existing: Map<bigint, Lease>): Omit<Binding, 'serial'> | Denial {
     const { scope, command, request, plan, slots } = p
-    const { decoderThreads, maxActiveDecoders, allowSpare, retainedCredits, fixed } = g
+    const { decoderThreads, softwareThreads, maxActiveDecoders, allowSpare, retainedCredits, fixed } = g
     const fits = (n: number) => Number.isInteger(n) && (slots.length ? n > 0 && n <= slots.length : n === 0)
     if (!fits(decoderThreads)) return invalid('Decoder threads outside quoted slot range')
+    if (!Number.isInteger(softwareThreads) || softwareThreads < 1 || softwareThreads > maxSoftwareThreads)
+      return invalid('Software threads outside decoder range')
     if (!fits(maxActiveDecoders)) return invalid('Active decoders outside quoted slot range')
     if (allowSpare && !p.preparationPossible) return invalid('Spare without preparation')
     if (new Set(retainedCredits).size !== retainedCredits.length) return invalid('Repeated retained credit')
@@ -133,7 +136,7 @@ export class Resources {
     const outputs = this.describe(p, g.outputs)
     if ('reason' in outputs) return outputs
     const count = outputs.kind === 'inspection' ? outputs.count : outputs.reservationIds.length
-    const body = { scope, command, request, plan, decoderThreads, maxActiveDecoders, allowSpare,
+    const body = { scope, command, request, plan, decoderThreads, softwareThreads, maxActiveDecoders, allowSpare,
       retainedCredits, outputs, fixedReservation: ++this.reservation }
     const pool: Pool = { scope, outputs: g.outputs, readers: new Map(), retired: false }
     return { quote: p, fixed, body, count, pool }

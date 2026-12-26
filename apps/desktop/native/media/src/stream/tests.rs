@@ -16,12 +16,15 @@ fn cancelled() -> Cancel {
     Arc::new(|| true)
 }
 fn open(path: &str) -> Stream {
+    open_with_threads(path, 1)
+}
+fn open_with_threads(path: &str, threads: u32) -> Stream {
     Stream::open(
         path,
         DecodeAccel::Software,
         SwOutFormat::Nv12,
         PlaneColor::BT709_LIMITED,
-        1,
+        threads,
         &live(),
     )
     .unwrap()
@@ -317,6 +320,9 @@ fn equal_times_survive_in_decode_order() {
 #[test]
 fn every_walk_matches_the_full_read_including_missing_times_and_eof() {
     for path in [
+        TINY_H264,
+        TINY_HEVC10,
+        TINY_PRORES,
         TS_25,
         PS_25,
         PS_H264_25,
@@ -325,35 +331,37 @@ fn every_walk_matches_the_full_read_including_missing_times_and_eof() {
         TS_30_LATE_START,
     ] {
         let reference = read_through(path);
-        let mut s = open(path);
-        for &(pts, duration) in &reference {
-            let frame = s.next_frame(&live()).unwrap().unwrap();
-            assert_eq!(
-                (frame.pts_us(), frame.duration_us()),
-                (pts, (duration > 0).then_some(duration)),
-                "{path}"
-            );
-        }
-        assert!(matches!(s.next_frame(&live()), Ok(None)));
-        assert!(matches!(s.next_frame(&live()), Ok(None)));
-        let last = reference.last().unwrap().0;
-        for target in [last + 5_000_000, last / 2, 0] {
-            let Ok(Landing::Frame(first)) = s.seek_at_or_before(target, &live()) else {
-                panic!("expected a verified frame after repositioning to {target} in {path}")
-            };
-            assert!(first.pts_us() <= target);
-            let mut selected = first;
-            while let Some(candidate) = s.next_frame(&live()).unwrap() {
-                if candidate.pts_us() > target {
-                    break;
-                }
-                selected = candidate;
+        for threads in [1, 2, 8] {
+            let mut s = open_with_threads(path, threads);
+            for &(pts, duration) in &reference {
+                let frame = s.next_frame(&live()).unwrap().unwrap();
+                assert_eq!(
+                    (frame.pts_us(), frame.duration_us()),
+                    (pts, (duration > 0).then_some(duration)),
+                    "{path}"
+                );
             }
-            assert_eq!(
-                selected.pts_us(),
-                reference.iter().rev().find(|f| f.0 <= target).unwrap().0,
-                "{path}"
-            );
+            assert!(matches!(s.next_frame(&live()), Ok(None)));
+            assert!(matches!(s.next_frame(&live()), Ok(None)));
+            let last = reference.last().unwrap().0;
+            for target in [last + 5_000_000, last / 2, 0, last] {
+                let Ok(Landing::Frame(first)) = s.seek_at_or_before(target, &live()) else {
+                    panic!("expected a verified frame after repositioning to {target} in {path}")
+                };
+                assert!(first.pts_us() <= target);
+                let mut selected = first;
+                while let Some(candidate) = s.next_frame(&live()).unwrap() {
+                    if candidate.pts_us() > target {
+                        break;
+                    }
+                    selected = candidate;
+                }
+                assert_eq!(
+                    selected.pts_us(),
+                    reference.iter().rev().find(|f| f.0 <= target).unwrap().0,
+                    "{path}"
+                );
+            }
         }
     }
 }

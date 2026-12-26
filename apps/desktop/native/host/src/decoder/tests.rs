@@ -14,7 +14,33 @@ use weftcut_media::software::{
 use weftcut_video::description::{BitDepth, Chroma, YuvFormat};
 
 fn factory() -> DecoderFactory {
-    DecoderFactory::new(1).unwrap()
+    DecoderFactory::default()
+}
+
+fn context(software_threads: u32) -> OpenContext {
+    OpenContext {
+        software_threads,
+        adapter_luid: None,
+    }
+}
+
+pub(crate) struct Measured(pub std::sync::mpsc::Sender<usize>);
+
+impl FrameSourceFactory for Measured {
+    fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
+        factory().supports(s)
+    }
+
+    fn open(
+        &self,
+        s: &Source,
+        context: &OpenContext,
+        cancel: &Cancel,
+    ) -> Result<Box<dyn FrameSource>, OpenError> {
+        let decoder = factory().decoder(s, context, cancel)?;
+        self.0.send(decoder.stream.info().thread_count).unwrap();
+        Ok(Box::new(decoder.into_cursor(SeekPolicy::default())))
+    }
 }
 
 fn live() -> Cancel {
@@ -135,38 +161,40 @@ fn every_fixture_matches_a_sequential_read_in_three_orders() {
             seed ^= seed << 5;
             shuffle.swap(i, seed as usize % (i + 1));
         }
-        let mut src = factory().open(&s, &OpenContext::default(), &token).unwrap();
-        let declared = factory().supports(&s).unwrap();
-        assert!(
-            matches!(src.input(), Input::Planes(d) if declared == InputRequirements::Planes(*d))
-        );
-        let mut previous = None;
-        for &t in grid.iter().chain(grid.iter().rev()).chain(&shuffle) {
-            let index = frames.partition_point(|f| f.pts_us <= t).saturating_sub(1);
-            let expected = &frames[index];
-            let (f, _) = get(&mut *src, t, &token);
-            assert_eq!(
-                f.duration_us,
-                (expected.dur_us > 0).then_some(expected.dur_us)
-            );
-            assert_eq!(f.pts_us, expected.pts_us, "{path} target {t}");
+        for threads in [1, 2, 8] {
+            let mut src = factory().open(&s, &context(threads), &token).unwrap();
+            let declared = factory().supports(&s).unwrap();
             assert!(
-                **bytes(&f) == expected.data,
-                "{path} target {t} at {}",
-                f.pts_us
+                matches!(src.input(), Input::Planes(d) if declared == InputRequirements::Planes(*d))
             );
-            if let Some((last, id)) = previous {
-                if last == index {
-                    assert_eq!(f.content, id);
-                } else {
-                    assert!(f.content > id);
+            let mut previous = None;
+            for &t in grid.iter().chain(grid.iter().rev()).chain(&shuffle) {
+                let index = frames.partition_point(|f| f.pts_us <= t).saturating_sub(1);
+                let expected = &frames[index];
+                let (f, _) = get(&mut *src, t, &token);
+                assert_eq!(
+                    f.duration_us,
+                    (expected.dur_us > 0).then_some(expected.dur_us)
+                );
+                assert_eq!(f.pts_us, expected.pts_us, "{path} target {t}");
+                assert!(
+                    **bytes(&f) == expected.data,
+                    "{path} target {t} at {}",
+                    f.pts_us
+                );
+                if let Some((last, id)) = previous {
+                    if last == index {
+                        assert_eq!(f.content, id);
+                    } else {
+                        assert!(f.content > id);
+                    }
                 }
+                previous = Some((index, f.content));
+                let (again, w) = get(&mut *src, t, &token);
+                assert_eq!(w, DecodeWork::default());
+                assert_eq!(again.content, f.content);
+                assert!(Arc::ptr_eq(bytes(&f), bytes(&again)));
             }
-            previous = Some((index, f.content));
-            let (again, w) = get(&mut *src, t, &token);
-            assert_eq!(w, DecodeWork::default());
-            assert_eq!(again.content, f.content);
-            assert!(Arc::ptr_eq(bytes(&f), bytes(&again)));
         }
     }
 }
@@ -215,15 +243,17 @@ fn cut_inside_a_gop_shows_the_opening_until_its_true_time() {
     let first = &frames[0];
     assert!(first.pts_us > 0);
     let token = live();
-    let mut src = factory().open(&s, &OpenContext::default(), &token).unwrap();
-    let (opening, _) = get(&mut *src, 0, &token);
-    assert_eq!(opening.pts_us, first.pts_us);
-    assert!(**bytes(&opening) == first.data);
-    for t in [first.pts_us - 1, first.pts_us] {
-        let (f, w) = get(&mut *src, t, &token);
-        assert_eq!(w, DecodeWork::default());
-        assert_eq!(f.content, opening.content);
-        assert!(Arc::ptr_eq(bytes(&f), bytes(&opening)));
+    for threads in [1, 2, 8] {
+        let mut src = factory().open(&s, &context(threads), &token).unwrap();
+        let (opening, _) = get(&mut *src, 0, &token);
+        assert_eq!(opening.pts_us, first.pts_us);
+        assert!(**bytes(&opening) == first.data);
+        for t in [first.pts_us - 1, first.pts_us] {
+            let (f, w) = get(&mut *src, t, &token);
+            assert_eq!(w, DecodeWork::default());
+            assert_eq!(f.content, opening.content);
+            assert!(Arc::ptr_eq(bytes(&f), bytes(&opening)));
+        }
     }
 }
 
@@ -295,14 +325,14 @@ fn preflight_uses_only_the_declaration_and_names_the_exact_path() {
 fn unavailable_named_device_never_falls_back_to_software() {
     let (mut s, _) = reference(TINY_H264);
     let c = live();
-    let mut software = factory().open(&s, &OpenContext::default(), &c).unwrap();
+    let mut software = factory().open(&s, &context(1), &c).unwrap();
     get(&mut *software, 0, &c);
     for device in ["absent-render-node", "node\0suffix"] {
         s.decode_path = DecodePath::Vaapi {
             device: device.into(),
         };
         assert!(matches!(
-            factory().open(&s, &OpenContext::default(), &c),
+            factory().open(&s, &context(1), &c),
             Err(OpenError::Failed(SourceError {
                 phase: SourcePhase::Open,
                 kind: SourceFailureKind::Negotiation,
@@ -316,12 +346,10 @@ fn unavailable_named_device_never_falls_back_to_software() {
 fn open_honours_interruption_but_preserves_an_actual_error() {
     let (mut s, _) = reference(TINY_H264);
     let (c, stop) = Cancel::standalone().unwrap();
-    let mut src = factory()
-        .open(&s, &OpenContext::default(), &live())
-        .unwrap();
+    let mut src = factory().open(&s, &context(1), &live()).unwrap();
     stop.cancel();
     assert!(matches!(
-        factory().open(&s, &OpenContext::default(), &c),
+        factory().open(&s, &context(1), &c),
         Err(OpenError::Cancelled)
     ));
     assert!(matches!(
@@ -331,7 +359,7 @@ fn open_honours_interruption_but_preserves_an_actual_error() {
     get(&mut *src, 0, &live());
     s.path = "bad\0path".into();
     assert!(matches!(
-        factory().open(&s, &OpenContext::default(), &c),
+        factory().open(&s, &context(1), &c),
         Err(OpenError::Failed(SourceError {
             phase: SourcePhase::Open,
             kind: SourceFailureKind::Io,
@@ -344,11 +372,11 @@ fn open_honours_interruption_but_preserves_an_actual_error() {
 fn software_thread_count_reaches_the_codec_and_priming_is_excluded() {
     let (s, frames) = reference(TINY_H264);
     let token = live();
-    for threads in [1, 2] {
-        let f = DecoderFactory::new(threads).unwrap();
-        let decoder = f.decoder(&s, &token).unwrap();
+    for threads in [1, 2, 8, stream::MAX_SOFTWARE_THREADS] {
+        let f = factory();
+        let decoder = f.decoder(&s, &context(threads), &token).unwrap();
         assert_eq!(decoder.stream.info().thread_count, threads as usize);
-        let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
+        let mut src = f.open(&s, &context(threads), &token).unwrap();
         let mut stream = decoder.stream;
         stream.take_work();
         let t = frames[0].pts_us;
@@ -369,21 +397,10 @@ fn software_thread_count_reaches_the_codec_and_priming_is_excluded() {
 }
 
 #[test]
-fn factory_validates_threads_before_any_source_exists() {
-    for n in [0, stream::MAX_SOFTWARE_THREADS + 1] {
-        assert!(DecoderFactory::new(n).is_none());
-    }
-    for n in [1, stream::MAX_SOFTWARE_THREADS] {
-        let f = DecoderFactory::new(n).unwrap();
-        assert_eq!(f.seek, SeekPolicy::default());
-    }
-}
-
-#[test]
 fn mismatched_extent_or_layout_is_rejected_before_selection() {
     let (mut s, _) = reference(TINY_H264);
     let c = live();
-    let planes = factory().decoder(&s, &c).unwrap();
+    let planes = factory().decoder(&s, &context(1), &c).unwrap();
     let other = Stream::open(
         TINY_H264,
         DecodeAccel::Software,
@@ -403,7 +420,7 @@ fn mismatched_extent_or_layout_is_rejected_before_selection() {
     ));
     s.width += 2;
     assert!(matches!(
-        factory().open(&s, &OpenContext::default(), &c),
+        factory().open(&s, &context(1), &c),
         Err(OpenError::Failed(SourceError {
             phase: SourcePhase::Open,
             kind: SourceFailureKind::Descriptor,
@@ -415,7 +432,7 @@ fn mismatched_extent_or_layout_is_rejected_before_selection() {
 #[test]
 fn packed_layout_extent_and_length_are_checked_and_the_buffer_moves() {
     let (s, mut frames) = reference(TINY_H264);
-    let planes = factory().decoder(&s, &live()).unwrap();
+    let planes = factory().decoder(&s, &context(1), &live()).unwrap();
     for i in 0..5 {
         let mut f = frames.pop().unwrap();
         match i {
@@ -485,47 +502,49 @@ fn real_seek_and_walk_resume_at_every_cancellation_poll() {
     let expected = &frames[frames.len() / 2];
     let target = expected.pts_us;
     let token = live();
-    let (_, fresh) = get(
-        &mut *factory().open(&s, &OpenContext::default(), &token).unwrap(),
-        target,
-        &token,
-    );
-    assert!(
-        fresh.frames_decoded > 2,
-        "fixture must require a walk after landing"
-    );
-    let mut resumed_walk = false;
-    for k in 1.. {
-        let mut planes = factory().decoder(&s, &token).unwrap();
-        let (c, handle) = Cancel::standalone().unwrap();
-        let polls = AtomicUsize::new(0);
-        let stop = planes.bridge.poll.clone();
-        let cancel: stream::Cancel = Arc::new(move || {
-            if polls.fetch_add(1, Ordering::Relaxed) + 1 == k {
-                handle.cancel();
+    for threads in [1, 2, 8] {
+        let (_, fresh) = get(
+            &mut *factory().open(&s, &context(threads), &token).unwrap(),
+            target,
+            &token,
+        );
+        assert!(
+            fresh.frames_decoded > 2,
+            "fixture must require a walk after landing"
+        );
+        let mut resumed_walk = false;
+        for k in 1.. {
+            let mut planes = factory().decoder(&s, &context(threads), &token).unwrap();
+            let (c, handle) = Cancel::standalone().unwrap();
+            let polls = AtomicUsize::new(0);
+            let stop = planes.bridge.poll.clone();
+            let cancel: stream::Cancel = Arc::new(move || {
+                if polls.fetch_add(1, Ordering::Relaxed) + 1 == k {
+                    handle.cancel();
+                }
+                stop()
+            });
+            let mut w = DecodeWork::default();
+            planes.bridge.poll = cancel;
+            let mut src = planes.into_cursor(SeekPolicy::default());
+            let result = src.frame_at_or_before(target, &c, &mut w).unwrap();
+            if !c.is_cancelled() {
+                assert!(matches!(result, Decode::Frame(_)));
+                break;
             }
-            stop()
-        });
-        let mut w = DecodeWork::default();
-        planes.bridge.poll = cancel;
-        let mut src = planes.into_cursor(SeekPolicy::default());
-        let result = src.frame_at_or_before(target, &c, &mut w).unwrap();
-        if !c.is_cancelled() {
-            assert!(matches!(result, Decode::Frame(_)));
-            break;
+            assert!(matches!(result, Decode::Cancelled), "poll {k}");
+            let (f, more) = get(&mut src, target, &token);
+            assert_eq!(f.pts_us, target);
+            assert!(**bytes(&f) == expected.data);
+            if more.seek_attempts == 0 {
+                resumed_walk |= w.frames_decoded > 1 && w.frames_decoded < fresh.frames_decoded;
+                assert_eq!(w.frames_decoded + more.frames_decoded, fresh.frames_decoded);
+            } else {
+                assert_eq!(more, fresh);
+            }
         }
-        assert!(matches!(result, Decode::Cancelled), "poll {k}");
-        let (f, more) = get(&mut src, target, &token);
-        assert_eq!(f.pts_us, target);
-        assert!(**bytes(&f) == expected.data);
-        if more.seek_attempts == 0 {
-            resumed_walk |= w.frames_decoded > 1 && w.frames_decoded < fresh.frames_decoded;
-            assert_eq!(w.frames_decoded + more.frames_decoded, fresh.frames_decoded);
-        } else {
-            assert_eq!(more, fresh);
-        }
+        assert!(resumed_walk);
     }
-    assert!(resumed_walk);
 }
 
 // The shipped rule's bounds and fold exist only where the shipped GPU lane does.
@@ -548,23 +567,25 @@ fn factory_policy_and_decoder_keys_control_real_forward_seeks() {
     let (s, frames) = reference(TS_25);
     let token = live();
     let target = frames[3].pts_us;
-    let f = factory().with_seek_policy(SeekPolicy::new(0, 0, u64::MAX, 0).unwrap());
-    let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
-    get(&mut *src, frames[0].pts_us, &token);
-    assert!(get(&mut *src, target, &token).1.seek_attempts > 0);
-    let mut decoder = f.decoder(&s, &token).unwrap();
-    let mut keys = Vec::new();
-    while let Some(frame) = decoder.stream.next_frame(&predicate(&token)).unwrap() {
-        if frame.is_key() {
-            keys.push(frame.pts_us());
+    let f = DecoderFactory::new(SeekPolicy::new(0, 0, u64::MAX, 0).unwrap());
+    for threads in [1, 2, 8] {
+        let mut src = f.open(&s, &context(threads), &token).unwrap();
+        get(&mut *src, frames[0].pts_us, &token);
+        assert!(get(&mut *src, target, &token).1.seek_attempts > 0);
+        let mut decoder = f.decoder(&s, &context(threads), &token).unwrap();
+        let mut keys = Vec::new();
+        while let Some(frame) = decoder.stream.next_frame(&predicate(&token)).unwrap() {
+            if frame.is_key() {
+                keys.push(frame.pts_us());
+            }
         }
+        let mut src = f.open(&s, &context(threads), &token).unwrap();
+        for frame in frames.iter().take_while(|f| f.pts_us < keys[1]) {
+            get(&mut *src, frame.pts_us, &token);
+        }
+        let inside = keys[1] + (keys[1] - keys[0]) / 2;
+        assert_eq!(get(&mut *src, inside, &token).1.seek_attempts, 0);
     }
-    let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
-    for frame in frames.iter().take_while(|f| f.pts_us < keys[1]) {
-        get(&mut *src, frame.pts_us, &token);
-    }
-    let inside = keys[1] + (keys[1] - keys[0]) / 2;
-    assert_eq!(get(&mut *src, inside, &token).1.seek_attempts, 0);
 }
 
 #[test]
@@ -588,31 +609,33 @@ fn unpositioned_provider_error_is_a_seek_descriptor_failure() {
 fn real_index_vetoes_only_a_jump_without_an_intervening_key() {
     let (s, frames) = reference(TINY_HEVC_OPEN_GOP);
     let token = live();
-    let f = factory().with_seek_policy(SeekPolicy::new(0, 0, 0, 0).unwrap());
-    let mut decoder = f.decoder(&s, &token).unwrap();
-    let mut keys = Vec::new();
-    let live = predicate(&token);
-    while let Some(frame) = decoder.stream.next_frame(&live).unwrap() {
-        if frame.is_key() {
-            keys.push(frame.pts_us());
+    let f = DecoderFactory::new(SeekPolicy::new(0, 0, 0, 0).unwrap());
+    for threads in [1, 2, 8] {
+        let mut decoder = f.decoder(&s, &context(threads), &token).unwrap();
+        let mut keys = Vec::new();
+        let live = predicate(&token);
+        while let Some(frame) = decoder.stream.next_frame(&live).unwrap() {
+            if frame.is_key() {
+                keys.push(frame.pts_us());
+            }
         }
-    }
-    let frontier = frames[1].pts_us;
-    for veto in [true, false] {
-        let target = frames
-            .iter()
-            .skip(2)
-            .map(|f| f.pts_us)
-            .find(|&t| {
-                let has_key = keys.iter().any(|&k| k > frontier && k <= t);
-                has_key != veto && decoder.stream.no_key_ahead(frontier, t) == veto
-            })
-            .expect("indexed fixture must cover both decisions");
-        let mut src = f.open(&s, &OpenContext::default(), &token).unwrap();
-        get(&mut *src, frames[0].pts_us, &token);
-        let (_, w) = get(&mut *src, target, &token);
-        assert_eq!(w.seek_vetoes, u64::from(veto));
-        assert_eq!(w.seek_attempts > 0, !veto);
+        let frontier = frames[1].pts_us;
+        for veto in [true, false] {
+            let target = frames
+                .iter()
+                .skip(2)
+                .map(|f| f.pts_us)
+                .find(|&t| {
+                    let has_key = keys.iter().any(|&k| k > frontier && k <= t);
+                    has_key != veto && decoder.stream.no_key_ahead(frontier, t) == veto
+                })
+                .expect("indexed fixture must cover both decisions");
+            let mut src = f.open(&s, &context(threads), &token).unwrap();
+            get(&mut *src, frames[0].pts_us, &token);
+            let (_, w) = get(&mut *src, target, &token);
+            assert_eq!(w.seek_vetoes, u64::from(veto));
+            assert_eq!(w.seek_attempts > 0, !veto);
+        }
     }
 }
 
@@ -630,7 +653,7 @@ fn rgb_input_is_packed_using_the_declared_matrix_and_range() {
         (Matrix::Smpte170m, false),
     ] {
         (s.matrix, s.full_range) = (matrix, full_range);
-        let mut planes = factory().decoder(&s, &token).unwrap();
+        let mut planes = factory().decoder(&s, &context(1), &token).unwrap();
         let frame = planes.next_frame(&token).unwrap().unwrap();
         let result = planes.materialise(&frame.handle, &token).unwrap();
         match result {

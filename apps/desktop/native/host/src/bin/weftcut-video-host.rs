@@ -101,8 +101,6 @@ impl Arguments {
         if retirement.is_zero() {
             return Err("zero --retirement-ms".into());
         }
-        let factory = DecoderFactory::new(self.number("--software-threads")?)
-            .ok_or("invalid --software-threads")?;
         let seek = SeekPolicy::new(
             self.number("--seek-seed-us")?,
             self.number("--seek-min-us")?,
@@ -143,7 +141,7 @@ impl Arguments {
                 retirement,
                 on_stuck: || std::process::exit(i32::from(EXPIRED)),
             },
-            factory.with_seek_policy(seek),
+            DecoderFactory::new(seek),
         ))
     }
 }

@@ -15,33 +15,19 @@ use weftcut_media::{
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Opens the named decoder on its owner thread. Preflight uses only the
 /// source declaration, including for the choice of D3D11VA transport.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DecoderFactory {
-    software_threads: u32,
     seek: SeekPolicy,
 }
 
 impl DecoderFactory {
-    /// Use the default seek policy. Software threads must be in
-    /// 1..=weftcut_media::stream::MAX_SOFTWARE_THREADS per decoder.
-    /// Hardware ignores the validated count.
-    pub fn new(software_threads: u32) -> Option<Self> {
-        (1..=stream::MAX_SOFTWARE_THREADS)
-            .contains(&software_threads)
-            .then_some(Self {
-                software_threads,
-                seek: SeekPolicy::default(),
-            })
-    }
-
-    /// Set the forward seek policy. Each opened cursor measures its own intervals.
-    #[must_use]
-    pub fn with_seek_policy(self, seek: SeekPolicy) -> Self {
-        Self { seek, ..self }
+    /// Each opened cursor measures its own seek intervals.
+    pub fn new(seek: SeekPolicy) -> Self {
+        Self { seek }
     }
 }
 
@@ -138,8 +124,6 @@ impl FrameSourceFactory for DecoderFactory {
         context: &OpenContext,
         cancel: &Cancel,
     ) -> Result<Box<dyn FrameSource>, OpenError> {
-        #[cfg(not(windows))]
-        let _ = context;
         #[cfg(windows)]
         if s.decode_path == DecodePath::D3d11va {
             let (planes, luid) = d3d11_decoder(s, context, cancel)?;
@@ -149,12 +133,19 @@ impl FrameSourceFactory for DecoderFactory {
             let (shared, input) = shared_decoder(planes, s, luid, cancel)?;
             return Ok(Box::new(Cursor::new(shared, input, self.seek)));
         }
-        Ok(Box::new(self.decoder(s, cancel)?.into_cursor(self.seek)))
+        Ok(Box::new(
+            self.decoder(s, context, cancel)?.into_cursor(self.seek),
+        ))
     }
 }
 
 impl DecoderFactory {
-    fn decoder(&self, s: &Source, cancel: &Cancel) -> Result<Planes, OpenError> {
+    fn decoder(
+        &self,
+        s: &Source,
+        context: &OpenContext,
+        cancel: &Cancel,
+    ) -> Result<Planes, OpenError> {
         let accel = accelerator(&s.decode_path)
             .ok_or_else(|| failed(SourceFailureKind::Negotiation, "D3D11VA unavailable"))?;
         let (desc, path, color) = opening(s)?;
@@ -166,7 +157,7 @@ impl DecoderFactory {
                     accel,
                     output_format(desc.layout),
                     color,
-                    self.software_threads,
+                    context.software_threads,
                     poll,
                 )
             })

@@ -143,12 +143,7 @@ fn zero_retirement_rejects_launch_before_any_io() {
     config.retirement = std::time::Duration::ZERO;
     let (mut app, input, output) = pipes(&config);
     app.disconnect();
-    let result = worker::run(
-        input,
-        output,
-        config,
-        Arc::new(DecoderFactory::new(1).unwrap()),
-    );
+    let result = worker::run(input, output, config, Arc::new(DecoderFactory::default()));
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     app.terminal(transport::Terminal::Eof);
     assert!(app.log.is_empty());
@@ -234,7 +229,7 @@ fn protocol_diagnosis_waits_for_its_flush() {
                 fail: false,
             },
             config,
-            Arc::new(DecoderFactory::new(1).unwrap()),
+            Arc::new(DecoderFactory::default()),
             Arc::new(move |point| {
                 if point == Point::OutputPending {
                     let _ = waiting.send(None);
@@ -326,10 +321,7 @@ fn a_decoder_ignoring_cancellation_triggers_the_retirement_watchdog() {
         std::panic::resume_unwind(Box::new(()))
     };
     let (decode, hold) = Gate::at(Point::Decode);
-    let (mut app, rx) = start(
-        config,
-        Arc::new(Blocking(DecoderFactory::new(1).unwrap(), hold)),
-    );
+    let (mut app, rx) = start(config, Arc::new(Blocking(DecoderFactory::default(), hold)));
     let scope = app.ready(stage(1, 1));
     app.send(observe(scope, 1));
     let Message::Capacity(q) = app.next(Kind::Capacity).message else {

@@ -2,7 +2,7 @@ import { createDesktopGovernor, denialAmounts, inspectionOutputs, type OutputPro
 import type { Denial, Governor, Launch } from '../worker'
 import type { Desktop } from '.'
 import type { DecoderCredits } from './handover'
-import { inspection, viewer } from './policy'
+import { governorPolicy } from './policy'
 
 // A worker can retire after its replacement has subscribed to the same
 // budgets. Session numbers are local to a launch.
@@ -32,8 +32,7 @@ export function admission(
 
   const governor = createDesktopGovernor({
     resources, delivery, outputs, preview, buffers, wakes,
-    policy: () => outputs.kind === 'inspection' ? inspection.governor
-      : { ...inspection.governor, outputCount: viewer.outputCount },
+    policy: () => governorPolicy(outputs.kind),
     track(held) {
       if (held.buffer) owners.set(held.buffer, allocating)
       if (held.decoder?.session) owners.set(held.decoder.session, allocating)

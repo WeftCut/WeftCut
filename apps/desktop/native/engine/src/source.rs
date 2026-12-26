@@ -116,11 +116,11 @@ pub trait FrameSource {
     ) -> Result<Decode, SourceError>;
 }
 
-/// Graphics identity shared by the sources on a decoder worker.
-/// The default has no adapter identity.
-#[derive(Debug, Default)]
-#[non_exhaustive]
+/// Settings of the plan requesting this open. An owner can outlive that plan.
+#[derive(Debug)]
 pub struct OpenContext {
+    /// The grant's per-decoder count. Hardware sources ignore it.
+    pub software_threads: u32,
     /// Compositor adapter in `weftcut_d3d::luid_string` form (eight lowercase
     /// hex digits per half, high:low). None when unavailable. Shared D3D11
     /// sources must fail open if absent and use this exact adapter otherwise.

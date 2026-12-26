@@ -45,7 +45,6 @@ fn arguments(config: &worker::Launch) -> Vec<String> {
         ("--picture-bytes", a.picture_bytes.to_string()),
         ("--progress-us", config.progress_us.to_string()),
         ("--retirement-ms", config.retirement.as_millis().to_string()),
-        ("--software-threads", "1".into()),
         ("--seek-seed-us", "1000000".into()),
         ("--seek-min-us", "250000".into()),
         ("--seek-max-us", "3000000".into()),
@@ -143,7 +142,6 @@ fn launch_requires_every_argument_and_rejects_invalid_values_before_output() {
             | "--picture-bytes"
             | "--max-payload-bytes" => "0",
             "--lifecycle" => "1",
-            "--software-threads" => "17",
             "--seek-min-us" => "4000000",
             _ => "-1",
         }
@@ -609,6 +607,7 @@ fn withdrawn_iosurface_answer_drains_before_the_replacement_grant() {
         scope: p.scope,
         plan: p.plan,
         decoder_threads: 0,
+        software_threads: 1,
         max_active_decoders: 0,
         allow_spare: false,
         retained_credits: vec![],

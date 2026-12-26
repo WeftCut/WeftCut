@@ -25,7 +25,7 @@ test('inspection splits fixed and publication charges and reads thread policy at
   const { governor, policy, snapshot } = setup()
   const before = snapshot()
   const grant = accepted(governor.plan(plan, new Map()))
-  expect(grant).toMatchObject({ decoderThreads: plan.slots.length, maxActiveDecoders: plan.slots.length,
+  expect(grant).toMatchObject({ decoderThreads: plan.slots.length, softwareThreads: policy.softwareThreads, maxActiveDecoders: plan.slots.length,
     allowSpare: true, outputs: { kind: 'inspection' } })
   expect(snapshot()).toMatchObject({ buffers: { preview_bytes: fixed + output }, preview: before.preview, held: 3 })
   grant.fixed.release()
@@ -39,16 +39,17 @@ test('inspection splits fixed and publication charges and reads thread policy at
   expect(noSpare.allowSpare).toBe(false)
   noSpare.fixed.release()
   noSpare.outputs.lease.release()
+  policy.softwareThreads = 2
   policy.maxActiveDecoders = policy.decoderThreads = 1
   policy.allowSpare = false
   const second = accepted(governor.plan(plan, new Map()))
-  expect(second).toMatchObject({ maxActiveDecoders: 1, decoderThreads: 1, allowSpare: false })
+  expect(second).toMatchObject({ maxActiveDecoders: 1, decoderThreads: 1, softwareThreads: 2, allowSpare: false })
   second.outputs.lease.release()
   expect(snapshot()).toMatchObject({ buffers: { preview_bytes: fixed }, held: 2 })
   second.fixed.release()
   policy.allowSpare = true
   const empty = accepted(governor.plan({ ...plan, preparationPossible: false, slots: [] }, new Map()))
-  expect(empty).toMatchObject({ decoderThreads: 0, maxActiveDecoders: 0, allowSpare: false })
+  expect(empty).toMatchObject({ decoderThreads: 0, softwareThreads: 2, maxActiveDecoders: 0, allowSpare: false })
   empty.fixed.release()
   empty.outputs.lease.release()
   expect(snapshot()).toEqual(before)

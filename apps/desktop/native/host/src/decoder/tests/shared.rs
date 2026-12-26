@@ -3,7 +3,7 @@ use std::{os::windows::io::AsRawHandle, sync::mpsc, time::Duration};
 use weftcut_media::stream::test_support::{adapters, with_shared_key};
 
 pub(super) fn gpu() -> Option<OpenContext> {
-    let mut context = OpenContext::default();
+    let mut context = context(1);
     context.adapter_luid = adapters()
         .into_iter()
         .find_map(|(id, software)| (!software).then_some(id));
@@ -70,7 +70,7 @@ fn refused(s: &Source, context: &OpenContext, kind: SourceFailureKind) -> String
 #[test]
 fn shared_open_requires_the_named_adapter_and_the_declared_nv12_extent() {
     let mut s = hardware(TINY_H264);
-    let mut missing = OpenContext::default();
+    let mut missing = context(1);
     refused(&s, &missing, SourceFailureKind::Negotiation);
     missing.adapter_luid = Some("absent".into());
     refused(&s, &missing, SourceFailureKind::Negotiation);
