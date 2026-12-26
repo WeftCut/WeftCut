@@ -203,8 +203,9 @@ for texture descriptors and failure timing.
   its launch parent. Supply that process's numeric PID as `ownerPid` in the
   shared grant. There is no PID launch argument. Keep a picture count
   allowance even when both byte ceilings for pixels are zero. Require hardware
-  and request RGBA8 for viewing. D3D11VA requires eight-bit NV12 input.
-  Software and copy-back sources may share the same stage.
+  and request RGBA8 for viewing. D3D11VA shares eight-bit NV12
+  inputs and copies deeper inputs back as planes. Software and copy-back
+  sources may share the same stage.
   Shared inspection uses the same decoder and adapter selection with an
   ordinary inspection grant and no textures.
 - **Adapter and handles.** Wait for Planned. Create the device on its exact

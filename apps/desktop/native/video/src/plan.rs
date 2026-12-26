@@ -610,6 +610,7 @@ impl<'a> Builder<'a> {
                                         decode_path: media.decode_path.clone(),
                                         width: media.size.0,
                                         height: media.size.1,
+                                        format: media.color.format,
                                         matrix: media.color.matrix,
                                         primaries: media.color.primaries,
                                         full_range: media.color.full_range,

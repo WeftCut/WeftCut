@@ -308,12 +308,7 @@ fn d3d11_uses_the_order_checked_receive_path() {
 #[test]
 fn high10_is_a_negotiation_failure_on_a_supported_codec() {
     let Some(id) = gpu() else { return };
-    // ffmpeg -f lavfi -i testsrc2=size=192x144:rate=25 -frames:v 2 -c:v libx264
-    // -pix_fmt yuv420p10le -profile:v high10 tiny_h264_high10.mp4
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/tiny_h264_high10.mp4"
-    );
+    let path = crate::software::TINY_H264_HIGH10;
     assert!(open(path).next_frame(&live()).unwrap().is_some());
     fails(
         attempt(path, &id, SwOutFormat::Nv12, &live()),

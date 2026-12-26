@@ -112,6 +112,33 @@ the [IOSurface addon](../apps/desktop/native/iosurface/README.md). A viewer
 that falls back to bytes still plays, but its cell is `unavailable`.
 The proof keeps the observed delivery and the error names the requested one.
 
+### Ten-bit SDR
+
+From `apps/desktop/e2e`, generate HEVC Main 10 (`hi10p`, 4:2:0) and
+ProRes 422 (`prores`, 4:2:2). Run each lane with its own tag.
+
+```sh
+npm run bench:decode:fixtures -- --only hi10p-1080,hi10p-2160,prores-1080,prores-2160
+WEFTCUT_FORCE_HW_LANE=software npm run bench:playback -- --codec hi10p,prores --resolution 1080,2160 --route engine,engine-copy --tracks 1 --tag ten-sw
+WEFTCUT_FORCE_HW_LANE=videotoolbox npm run bench:playback -- --codec hi10p,prores --resolution 1080,2160 --route engine --tracks 1 --tag ten-vt
+```
+
+In PowerShell set `$env:WEFTCUT_FORCE_HW_LANE = 'software'` before the
+command. The [desktop eligibility list](../apps/desktop/src/shared/hwLaneEligibility.ts)
+excludes these rows on D3D11VA, NVDEC and VAAPI. Forcing those lanes
+cannot override eligibility. Check `routeProof.clips` for the planned
+lane. A forced hardware cell without that lane is unavailable. On macOS
+the VideoToolbox probe also needs to succeed for the selected file.
+
+The serving plan's `routeProof.slotQuotes` preserves the worker's slot
+demands. Both fixtures use `sourceKind: planes` on all lanes, including
+when the Viewer receives shared output. With desktop decode-ahead,
+`inputBytes` includes three bytes per coded pixel for the upload, eight
+for the working picture and three for a waiting successor. That is
+29,030,400 bytes per 1080p slot and 116,121,600 per 2160p slot at any
+playback resolution. The governor rounds the reservation up to whole
+RGBA8 frames.
+
 ## What a cell is
 
 A cell selects a codec, resolution, route, video track count and optional

@@ -10,6 +10,7 @@ use std::{
 };
 use weftcut_engine as e;
 mod addressing;
+mod depth;
 mod endings;
 mod sequences;
 mod supplied;

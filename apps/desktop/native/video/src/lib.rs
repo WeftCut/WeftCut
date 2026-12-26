@@ -30,6 +30,15 @@ pub enum PlaneLayout {
     I420p10,
 }
 
+impl PlaneLayout {
+    pub fn bits(self) -> u8 {
+        match self {
+            Self::Nv12 => 8,
+            Self::I420p10 => 10,
+        }
+    }
+}
+
 /// How a source's frames are decoded. The host names it; the engine uses it
 /// as named or refuses the source, and never substitutes another.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -89,18 +98,24 @@ impl std::fmt::Display for InvalidPlanes {
 impl std::error::Error for InvalidPlanes {}
 
 impl FrameDesc {
+    /// Tight storage for a validated even-sized picture.
+    pub fn packed_bytes(self) -> Option<u64> {
+        let (w, h) = self.size;
+        let triple = (u64::from(w) * u64::from(h)).checked_mul(3)?;
+        Some(match self.layout {
+            PlaneLayout::Nv12 => triple / 2,
+            PlaneLayout::I420p10 => triple,
+        })
+    }
+
     /// Validate the complete plane declaration before allocating its resources.
     pub fn validate(self) -> Result<(), InvalidPlanes> {
         use weftcut_color::{ColorChain, ColorDesc, Encoding};
-        let bits = match self.layout {
-            PlaneLayout::Nv12 => 8,
-            PlaneLayout::I420p10 => 10,
-        };
         let (w, h) = self.size;
         if w.min(h) == 0 || !w.is_multiple_of(2) || !h.is_multiple_of(2) {
             return Err(InvalidPlanes::Extent);
         }
-        if self.color.bits != Some(bits)
+        if self.color.bits != Some(self.layout.bits())
             || !matches!(self.color.encoding, Encoding::YCbCr(_))
             || ColorChain::new(self.color, ColorDesc::WORKING).is_err()
         {
@@ -123,12 +138,33 @@ pub struct Source {
     pub width: u32,
     /// Coded height in pixels.
     pub height: u32,
+    pub format: description::YuvFormat,
     /// YCbCr conversion matrix.
     pub matrix: weftcut_color::Matrix,
     /// Primaries used for conversion.
     pub primaries: weftcut_color::Primaries,
     /// True for full-range code values.
     pub full_range: bool,
+}
+
+impl Source {
+    /// The samples presented to the colour chain, after packing.
+    pub fn planes(&self) -> FrameDesc {
+        use weftcut_color::{Alpha, ColorDesc, Encoding, Transfer};
+        let layout = self.format.layout();
+        FrameDesc {
+            size: (self.width, self.height),
+            layout,
+            color: ColorDesc {
+                encoding: Encoding::YCbCr(self.matrix),
+                primaries: self.primaries,
+                full_range: self.full_range,
+                alpha: Alpha::Opaque,
+                bits: Some(layout.bits()),
+                transfer: Transfer::Bt1886,
+            },
+        }
+    }
 }
 
 /// Compiled placement of a video on the root timeline.

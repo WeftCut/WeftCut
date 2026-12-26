@@ -5,12 +5,13 @@ use std::{
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use weftcut_color::{Matrix, Primaries, Transfer};
+use weftcut_color::{Alpha, ColorDesc, Encoding, Matrix, Primaries, Transfer};
 use weftcut_engine::{Cancel, Decode, DecodeWork, Decoded};
 use weftcut_media::software::{
     PS_25, PS_H264_25, TINY_H264, TINY_H264_640, TINY_HEVC10, TINY_HEVC_OPEN_GOP, TINY_MPEG2,
     TINY_PRORES, TS_25, TS_30_LATE_START,
 };
+use weftcut_video::description::{BitDepth, Chroma, YuvFormat};
 
 fn factory() -> DecoderFactory {
     DecoderFactory::new(1).unwrap()
@@ -32,6 +33,10 @@ fn source(path: &str, size: (u32, u32)) -> Source {
         decode_path: DecodePath::Software,
         width: size.0,
         height: size.1,
+        format: YuvFormat {
+            depth: BitDepth::Eight,
+            chroma: Chroma::Yuv420,
+        },
         matrix: Matrix::Smpte170m,
         primaries: Primaries::Bt470bg,
         full_range: true,
@@ -41,10 +46,20 @@ fn source(path: &str, size: (u32, u32)) -> Source {
 fn reference(path: &str) -> (Source, Vec<SwFrame>) {
     let token = predicate(&live());
     let mut s = source(path, (0, 0));
+    let format = match path {
+        TINY_HEVC10 | TINY_PRORES => {
+            s.format.depth = BitDepth::Ten;
+            if path == TINY_PRORES {
+                s.format.chroma = Chroma::Yuv422;
+            }
+            SwOutFormat::I420p10
+        }
+        _ => SwOutFormat::Nv12,
+    };
     let mut stream = Stream::open(
         path,
         DecodeAccel::Software,
-        SwOutFormat::Nv12,
+        format,
         PlaneColor::new(s.matrix, s.full_range),
         1,
         &token,
@@ -63,7 +78,7 @@ fn bytes(frame: &Decoded) -> &Arc<Vec<u8>> {
     match &frame.pixels {
         Pixels::Planes(data) => data,
         #[cfg(windows)]
-        Pixels::Shared => panic!("expected NV12"),
+        Pixels::Shared => panic!("expected planes"),
     }
 }
 
@@ -654,5 +669,6 @@ fn bridge_uses_only_the_active_token_and_reuses_its_predicate() {
     });
 }
 
+mod depth;
 #[cfg(windows)]
 mod shared;

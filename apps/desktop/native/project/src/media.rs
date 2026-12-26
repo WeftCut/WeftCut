@@ -23,6 +23,54 @@ fn decode_path(value: &Value) -> Result<DecodePath> {
     })
 }
 
+fn pixel_format(name: &str) -> Result<YuvFormat> {
+    use BitDepth::*;
+    use Chroma::*;
+    let (chroma, depth) = match name {
+        "yuv420p" | "yuvj420p" | "nv12" | "nv21" => (Yuv420, Eight),
+        "yuv422p" | "yuvj422p" | "nv16" => (Yuv422, Eight),
+        "yuv440p" | "yuvj440p" => (Yuv440, Eight),
+        "yuv444p" | "yuvj444p" | "nv24" | "nv42" => (Yuv444, Eight),
+        "yuv420p9le" => (Yuv420, Nine),
+        "yuv422p9le" => (Yuv422, Nine),
+        "yuv444p9le" => (Yuv444, Nine),
+        "yuv420p10le" | "p010le" => (Yuv420, Ten),
+        "yuv422p10le" | "p210le" | "nv20le" => (Yuv422, Ten),
+        "yuv440p10le" => (Yuv440, Ten),
+        "yuv444p10le" | "yuv444p10msble" | "p410le" => (Yuv444, Ten),
+        "yuv420p12le" | "p012le" => (Yuv420, Twelve),
+        "yuv422p12le" | "p212le" => (Yuv422, Twelve),
+        "yuv440p12le" => (Yuv440, Twelve),
+        "yuv444p12le" | "yuv444p12msble" | "p412le" => (Yuv444, Twelve),
+        "yuv420p14le" => (Yuv420, Fourteen),
+        "yuv422p14le" => (Yuv422, Fourteen),
+        "yuv444p14le" => (Yuv444, Fourteen),
+        "yuv420p16le" | "p016le" => (Yuv420, Sixteen),
+        "yuv422p16le" | "p216le" => (Yuv422, Sixteen),
+        "yuv444p16le" | "p416le" => (Yuv444, Sixteen),
+        _ => {
+            let starts = |prefixes: &[&str]| prefixes.iter().any(|p| name.starts_with(p));
+            let reason = if starts(&[
+                "yuva", "ayuv", "vuya", "uyva", "ya", "gbrap", "rgba", "bgra", "argb", "abgr",
+            ]) {
+                "video with alpha"
+            } else if starts(&["rgb", "bgr", "gbr", "0rgb", "0bgr", "x2rgb", "x2bgr"]) {
+                "RGB video"
+            } else if name == "pal8" {
+                "palette video"
+            } else if starts(&["gray", "mono"]) {
+                "gray video"
+            } else if name.ends_with("be") {
+                "big-endian video"
+            } else {
+                "unknown pixel format"
+            };
+            return Err(refused(format!("{reason}: {name}")));
+        }
+    };
+    Ok(YuvFormat { chroma, depth })
+}
+
 fn color(meta: Record<'_>, original: (u32, u32)) -> Result<SourceColor> {
     let pixel = meta.nullable("pix_fmt", text)?;
     let transfer = meta.nullable("color_transfer", text)?;
@@ -32,14 +80,12 @@ fn color(meta: Record<'_>, original: (u32, u32)) -> Result<SourceColor> {
     // ADR 0198's display-referred SDR profile uses one transfer for all
     // admitted video, including declared sRGB (iec61966-2-1). SourceColor
     // carries the conversion choices. Engine plane preflight requires Bt1886.
-    if !matches!(pixel, Some("yuv420p" | "yuvj420p"))
-        || !matches!(
-            transfer,
-            None | Some("bt709" | "smpte170m" | "iec61966-2-1" | "bt2020-10" | "bt2020-12")
-        )
-    {
-        return Err(refused("expected 8-bit SDR video"));
+    match transfer {
+        None | Some("bt709" | "smpte170m" | "iec61966-2-1" | "bt2020-10" | "bt2020-12") => {}
+        Some(name) => return Err(refused(format!("unsupported video transfer: {name}"))),
     }
+    let pixel = pixel.ok_or_else(|| refused("missing pixel format"))?;
+    let format = pixel_format(pixel)?;
     let matrix = match matrix {
         Some("bt2020nc") => Matrix::Bt2020Ncl,
         Some("bt709") => Matrix::Bt709,
@@ -54,8 +100,9 @@ fn color(meta: Record<'_>, original: (u32, u32)) -> Result<SourceColor> {
         Some("bt2020") => Primaries::Bt2020,
         _ => Primaries::Bt709,
     };
-    let full_range = range.map_or(pixel == Some("yuvj420p"), |v| v == "pc");
+    let full_range = range.map_or(pixel.starts_with("yuvj"), |v| v == "pc");
     Ok(SourceColor {
+        format,
         matrix,
         primaries,
         full_range,

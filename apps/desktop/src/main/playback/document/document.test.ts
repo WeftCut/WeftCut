@@ -106,6 +106,22 @@ test('generated edits stage exactly changes to the visible graph', async () => {
   }
 })
 
+test('a depth edit changes both the resolved class and the staged source declaration', async () => {
+  const resolve = vi.fn(async () => lane('d3d11va'))
+  const { first, flush, script, stages } = setup({ delivery: 'shared-d3d11', resolve })
+  const tags = { codec: 'hevc', color_transfer: 'bt2020-10', color_primaries: 'bt2020', color_matrix: 'bt2020nc', color_range: 'pc' }
+  script.edit(p => Object.assign(p.media_pool[first].metadata.video!, tags))
+  await flush()
+  script.edit(p => { p.media_pool[first].metadata.video!.pix_fmt = 'yuv420p10le' })
+  await flush()
+  expect(resolve).toHaveBeenCalledWith({
+    path: script.project.media_pool[first].path_abs, classKey: classKeyOf('hevc', 'yuv420p10le', 320, 240),
+  }, expect.any(AbortSignal))
+  expect(pool(stages()[1])[first]).toMatchObject({
+    metadata: { video: { ...tags, pix_fmt: 'yuv420p10le' } }, decode_path: { lane: 'd3d11va' },
+  })
+})
+
 test('proxy selection uses the selected file, original extent and versioned probe cache', async () => {
   const file = structuredClone(facts)
   const probe = vi.fn(async () => structuredClone(file))

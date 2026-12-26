@@ -2,7 +2,6 @@
 use super::*;
 #[cfg(windows)]
 use weftcut_color::Alpha;
-use weftcut_color::{Encoding, Transfer};
 use weftcut_video::{RGBA8_BYTES, WORKING_BYTES};
 
 /// Rejected configuration value.
@@ -275,19 +274,10 @@ pub(crate) fn input(s: &Source, req: InputRequirements, ahead: bool) -> Result<u
     let bad = EndReason::Refused(Refusal::Descriptor);
     match req {
         InputRequirements::Planes(d) => {
-            let packed = match d.layout {
-                PlaneLayout::Nv12 => bytes(pixels, 3)? / 2,
-                PlaneLayout::I420p10 => bytes(pixels, 3)?,
-            };
-            if size != d.size
-                || d.validate().is_err()
-                || d.color.primaries != s.primaries
-                || d.color.transfer != Transfer::Bt1886
-                || d.color.encoding != Encoding::YCbCr(s.matrix)
-                || d.color.full_range != s.full_range
-            {
+            if d != s.planes() || d.validate().is_err() {
                 return Err(bad);
             }
+            let packed = d.packed_bytes().ok_or(StageError::Overflow)?;
             usize::try_from(packed).map_err(|_| StageError::Overflow)?;
             // The upload planes and converted texture remain live while the
             // next packed selection waits in the addressed reply or slot.
@@ -303,7 +293,7 @@ pub(crate) fn input(s: &Source, req: InputRequirements, ahead: bool) -> Result<u
                 alpha: Alpha::Opaque,
                 ..ColorDesc::RGBA8_PREMULTIPLIED
             };
-            if size != actual || color != expected {
+            if s.format.layout() != PlaneLayout::Nv12 || size != actual || color != expected {
                 return Err(bad);
             }
             // Decoder surface plus local import.

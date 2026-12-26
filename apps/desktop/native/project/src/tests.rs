@@ -998,3 +998,111 @@ fn ignored_effects_leave_no_draw_or_storage_changes() {
     );
     assert_eq!(passes[0].draws[0].effects().len(), 0);
 }
+
+#[test]
+fn probed_sampling_reaches_the_compiled_source_and_selects_playback_depth() {
+    use weftcut_video::{
+        description::{BitDepth::*, Chroma::*, YuvFormat},
+        PlaneLayout, Snapshot,
+    };
+
+    for (chroma, depth, names) in [
+        (Yuv420, Eight, "yuv420p yuvj420p nv12 nv21"),
+        (Yuv422, Eight, "yuv422p yuvj422p nv16"),
+        (Yuv440, Eight, "yuv440p yuvj440p"),
+        (Yuv444, Eight, "yuv444p yuvj444p nv24 nv42"),
+        (Yuv420, Nine, "yuv420p9le"),
+        (Yuv422, Nine, "yuv422p9le"),
+        (Yuv444, Nine, "yuv444p9le"),
+        (Yuv420, Ten, "yuv420p10le p010le"),
+        (Yuv422, Ten, "yuv422p10le p210le nv20le"),
+        (Yuv440, Ten, "yuv440p10le"),
+        (Yuv444, Ten, "yuv444p10le yuv444p10msble p410le"),
+        (Yuv420, Twelve, "yuv420p12le p012le"),
+        (Yuv422, Twelve, "yuv422p12le p212le"),
+        (Yuv440, Twelve, "yuv440p12le"),
+        (Yuv444, Twelve, "yuv444p12le yuv444p12msble p412le"),
+        (Yuv420, Fourteen, "yuv420p14le"),
+        (Yuv422, Fourteen, "yuv422p14le"),
+        (Yuv444, Fourteen, "yuv444p14le"),
+        (Yuv420, Sixteen, "yuv420p16le p016le"),
+        (Yuv422, Sixteen, "yuv422p16le p216le"),
+        (Yuv444, Sixteen, "yuv444p16le p416le"),
+    ] {
+        for name in names.split_whitespace() {
+            let mut p = project();
+            p["media_pool"]["bars"]["metadata"]["video"]["pix_fmt"] = name.into();
+            let scene = describe(&p, &Default::default(), |_| Ok("clip.mov".into())).unwrap();
+            let snapshot = Snapshot::new(&scene).unwrap();
+            let source = &snapshot.clips()[0].source;
+            assert_eq!(source.format, YuvFormat { chroma, depth }, "{name}");
+            assert_eq!(source.full_range, name.contains("yuvj"), "{name}");
+            let frame = source.planes();
+            let expected = if depth == Eight {
+                (PlaneLayout::Nv12, Some(8))
+            } else {
+                (PlaneLayout::I420p10, Some(10))
+            };
+            assert_eq!((frame.layout, frame.color.bits), expected, "{name}");
+        }
+    }
+}
+
+#[test]
+fn refused_video_names_the_category_and_probe_value_before_path_resolution() {
+    for (field, reason, names) in [
+        (
+            "color_transfer",
+            "transfer",
+            "smpte2084 arib-std-b67 gamma22",
+        ),
+        (
+            "pix_fmt",
+            "alpha",
+            "yuva420p yuva444p10le ayuv64le vuya uyva ya8 gbrap rgba bgra argb abgr",
+        ),
+        (
+            "pix_fmt",
+            "RGB",
+            "rgb24 bgr24 gbrp10le 0rgb 0bgr x2rgb10le x2bgr10le",
+        ),
+        ("pix_fmt", "palette", "pal8"),
+        ("pix_fmt", "gray", "gray gray16le monob"),
+        ("pix_fmt", "big-endian", "yuv420p10be p010be"),
+        (
+            "pix_fmt",
+            "unknown pixel format",
+            "unrecognized yuv420p11le yuv444p10le-extra yuvj420p10le nv13 p010 yuv440p16le",
+        ),
+    ] {
+        for name in names.split_whitespace() {
+            let mut p = project();
+            p["media_pool"]["bars"]["metadata"]["video"][field] = name.into();
+            let Err(Error::Refused(detail)) =
+                describe(&p, &Default::default(), |_| panic!("resolved {name}"))
+            else {
+                panic!("expected a refusal for {name}")
+            };
+            assert!(detail.contains(reason) && detail.contains(name), "{detail}");
+        }
+    }
+}
+
+#[test]
+fn admitted_sdr_transfers_keep_the_display_referred_profile() {
+    for transfer in [
+        "bt709",
+        "smpte170m",
+        "iec61966-2-1",
+        "bt2020-10",
+        "bt2020-12",
+    ] {
+        let mut p = project();
+        let v = &mut p["media_pool"]["bars"]["metadata"]["video"];
+        v["pix_fmt"] = "yuv420p10le".into();
+        v["color_transfer"] = transfer.into();
+        let scene = describe(&p, &Default::default(), |_| Ok("clip.mp4".into())).unwrap();
+        let snapshot = weftcut_video::Snapshot::new(&scene).unwrap();
+        assert_eq!(snapshot.clips()[0].source.planes().validate(), Ok(()));
+    }
+}

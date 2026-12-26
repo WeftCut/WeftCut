@@ -126,6 +126,10 @@ fn snapshot() -> Result<Snapshot, String> {
         size: SIZE,
         extent: SIZE,
         color: SourceColor {
+            format: YuvFormat {
+                depth: BitDepth::Eight,
+                chroma: Chroma::Yuv420,
+            },
             matrix: Matrix::Bt709,
             primaries: Primaries::Bt709,
             full_range: false,

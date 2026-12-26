@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { runInNewContext } from "node:vm";
 import { PNG } from "pngjs";
 import { bakeMotif, drawMotif, motifOptions, motifPackage, motifLayout, motifCell, motifDisk, motifFrames, motifScreen } from "./playback-perf-motif.mjs";
+import { BENCH_MATRIX, benchFixturePath } from "./gen-decode-bench-fixtures.mjs";
 import { RESOURCE_MEMORY_RANGE } from "../../src/shared/resource-policy.ts";
 
 import {
@@ -24,6 +25,19 @@ const sample = (atMs, playheadFrame, sourceUs) => ({
 });
 const measure = (samples, source = sourceRate, composition = compositionRate) =>
   measureVisibleFrames(samples, { compositionRate: composition, sourceRate: source });
+
+test("the ten-bit playback rows cover both resolutions with the probed format", () => {
+  for (const [key, codec, pixFmt] of [["hi10p", "hevc", "yuv420p10le"], ["prores", "prores", "yuv422p10le"]]) {
+    for (const [width, height] of [[1920, 1080], [3840, 2160]]) {
+      const name = key + "-" + height;
+      const row = BENCH_MATRIX.find(r => r.name === name);
+      assert.ok(row, name);
+      assert.deepEqual([row.codec, row.width, row.height, row.pixFmt], [codec, width, height, pixFmt]);
+      assert.equal(row.args[row.args.indexOf("-pix_fmt") + 1], pixFmt);
+      assert.ok(benchFixturePath(name).endsWith(name + "." + row.ext));
+    }
+  }
+});
 
 test("a picture already at the expected source frame is shown on time", () => {
   const result = measure([sample(0, 0, 0), sample(34, 1, 33_333)]);

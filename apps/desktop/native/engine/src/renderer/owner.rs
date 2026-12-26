@@ -100,19 +100,9 @@ fn valid(frame: &Decoded, input: InputRequirements, target: i64, opening: bool) 
     }
     match (input, &frame.pixels) {
         (InputRequirements::Planes(d), Pixels::Planes(bytes)) => {
-            let pixels = u64::from(d.size.0) * u64::from(d.size.1);
-            let Ok(len) = u64::try_from(bytes.len()) else {
-                return false;
-            };
-            let Some(triple) = pixels.checked_mul(3) else {
-                return false;
-            };
-            match d.layout {
-                PlaneLayout::Nv12 => len == triple / 2,
-                PlaneLayout::I420p10 => {
-                    len == triple && bytes.as_chunks::<2>().0.iter().all(|[_, high]| *high < 4)
-                }
-            }
+            d.packed_bytes() == Some(bytes.len() as u64)
+                && (d.layout == PlaneLayout::Nv12
+                    || bytes.as_chunks::<2>().0.iter().all(|[_, high]| *high < 4))
         }
         #[cfg(windows)]
         (InputRequirements::Shared { .. }, Pixels::Shared) => true,

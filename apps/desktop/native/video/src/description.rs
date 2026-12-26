@@ -297,8 +297,44 @@ pub struct StillSource {
     pub extent: (u32, u32),
 }
 
+/// Sampling of the coded picture before packing for playback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct YuvFormat {
+    pub depth: BitDepth,
+    pub chroma: Chroma,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chroma {
+    Yuv420,
+    Yuv422,
+    Yuv440,
+    Yuv444,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BitDepth {
+    Eight,
+    Nine,
+    Ten,
+    Twelve,
+    Fourteen,
+    Sixteen,
+}
+
+impl YuvFormat {
+    /// All playback planes have 4:2:0 chroma.
+    pub fn layout(self) -> crate::PlaneLayout {
+        match self.depth {
+            BitDepth::Eight => crate::PlaneLayout::Nv12,
+            _ => crate::PlaneLayout::I420p10,
+        }
+    }
+}
+
 /// SDR video conversion choices for the display-referred profile.
 pub struct SourceColor {
+    pub format: YuvFormat,
     /// YCbCr matrix of the input planes.
     pub matrix: Matrix,
     /// Primaries used by the working-space conversion.

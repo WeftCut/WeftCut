@@ -8,8 +8,8 @@
 // Flags:
 //   --force          regenerate outputs that already exist
 //   --only a,b       generate just these rows (default: the whole matrix). The
-//                    e2e conformance gates that read these fixtures need two of
-//                    twelve rows; a CI leg generating the whole matrix would
+//                    e2e conformance gates that read these fixtures need only
+//                    two rows; a CI leg generating the whole matrix would
 //                    spend minutes and gigabytes on cells nothing there reads.
 //
 // Clip length is fixed at 60 s: the specs are written against it (preview-sw-
@@ -54,12 +54,12 @@ export const BENCH_MATRIX = [
   { name: "av1-1080", ext: "mp4", codec: "av1", width: 1920, height: 1080, pixFmt: "yuv420p", durationUs: DUR_S * 1_000_000, encoder: "libsvtav1",
     args: ["-c:v", "libsvtav1", "-preset", "8", "-b:v", "8M",
       "-svtav1-params", "keyint=240", "-pix_fmt", "yuv420p"] },
-  // WebCodecs-only reference row (native N/A: P010 import is blocked).
   { name: "hi10p-1080", ext: "mp4", codec: "hevc", width: 1920, height: 1080, pixFmt: "yuv420p10le", durationUs: DUR_S * 1_000_000, encoder: "libx265",
     args: ["-c:v", "libx265", "-preset", "fast", "-profile:v", "main10", "-b:v", "8M",
       "-x265-params", X265_GOP, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"] },
-  // preview-sw fixtures: all-intra 10-bit 4:2:2, WebCodecs-blind — decoded
-  // only via the ffmpeg engine's software lane (FfmpegSource).
+  { name: "hi10p-2160", ext: "mp4", codec: "hevc", width: 3840, height: 2160, pixFmt: "yuv420p10le", durationUs: DUR_S * 1_000_000, encoder: "libx265",
+    args: ["-c:v", "libx265", "-preset", "fast", "-profile:v", "main10", "-b:v", "40M",
+      "-x265-params", X265_GOP, "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"] },
   { name: "prores-1080", ext: "mov", codec: "prores", width: 1920, height: 1080, pixFmt: "yuv422p10le", durationUs: DUR_S * 1_000_000, encoder: "prores_ks",
     args: ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"] },
   { name: "prores-2160", ext: "mov", codec: "prores", width: 3840, height: 2160, pixFmt: "yuv422p10le", durationUs: DUR_S * 1_000_000, encoder: "prores_ks",

@@ -891,3 +891,58 @@ fn only_the_first_key_sets_the_hardware_h264_presentation_floor() {
         assert!(other.accepts(false, Some(4)));
     }
 }
+
+#[test]
+fn p010_copy_back_preserves_all_ten_bits_of_each_component() {
+    let mut src = VideoFrame::new(Pixel::P010LE, 128, 32);
+    for plane in 0..2 {
+        let stride = src.stride(plane);
+        for (y, row) in src.data_mut(plane).chunks_exact_mut(stride).enumerate() {
+            for (x, word) in row[..256].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let i = if plane == 0 {
+                    y * 128 + x
+                } else {
+                    y * 64 + x / 2
+                };
+                let code = if plane == 1 && x % 2 == 1 {
+                    1023 - i
+                } else {
+                    i % 1024
+                };
+                *word = ((code as u16) << 6).to_le_bytes();
+            }
+        }
+    }
+    let mut packer = Packer::new(SwOutFormat::I420p10, PlaneColor::BT709_LIMITED);
+    let bytes = packer.pack(&src).unwrap();
+    let codes = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes);
+    assert!(codes.eq((0..1024).cycle().take(5 * 1024).chain((0..1024).rev())));
+}
+
+#[test]
+fn twelve_bit_ramp_is_reduced_to_ten_bit_codes() {
+    let mut stream = Stream::open(
+        crate::software::TINY_12,
+        DecodeAccel::Software,
+        SwOutFormat::I420p10,
+        PlaneColor::BT709_LIMITED,
+        1,
+        &live(),
+    )
+    .unwrap();
+    let first = stream.next_frame(&live()).unwrap().unwrap();
+    assert_eq!(first.pixel_format(), Pixel::YUV420P12LE);
+    let packed = stream.materialise(&first, &live()).unwrap();
+    let words = packed.data.as_chunks::<2>().0;
+    for row in words[..64 * 16].as_chunks::<64>().0 {
+        assert!(row.iter().copied().map(u16::from_le_bytes).eq(256..320));
+    }
+    assert!(words[64 * 16..]
+        .iter()
+        .all(|c| u16::from_le_bytes(*c) == 512));
+}

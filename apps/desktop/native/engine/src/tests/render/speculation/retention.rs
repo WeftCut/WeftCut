@@ -152,7 +152,10 @@ fn each_source_input_or_device_requirement_change_closes_then_opens() {
                 v.color.full_range = true;
                 d.color.full_range = true;
             }
-            "input" => d = desc(10, Matrix::Bt709, Primaries::Bt709, false),
+            "input" => {
+                v.color.format.depth = BitDepth::Ten;
+                d = desc(10, Matrix::Bt709, Primaries::Bt709, false);
+            }
             _ => output = OutputFormat::Working,
         }
         lock(&p.factory).desc = d;

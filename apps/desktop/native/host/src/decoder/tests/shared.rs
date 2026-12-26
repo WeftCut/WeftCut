@@ -2,7 +2,7 @@ use super::*;
 use std::{os::windows::io::AsRawHandle, sync::mpsc, time::Duration};
 use weftcut_media::stream::test_support::{adapters, with_shared_key};
 
-fn gpu() -> Option<OpenContext> {
+pub(super) fn gpu() -> Option<OpenContext> {
     let mut context = OpenContext::default();
     context.adapter_luid = adapters()
         .into_iter()
@@ -101,11 +101,9 @@ fn shared_open_requires_the_named_adapter_and_the_declared_nv12_extent() {
     );
     s.width += 2;
     refused(&s, &context, SourceFailureKind::Descriptor);
-    let message = refused(
-        &hardware(TINY_HEVC10),
-        &context,
-        SourceFailureKind::Negotiation,
-    );
+    let mut stale = hardware(TINY_HEVC10);
+    stale.format.depth = BitDepth::Eight;
+    let message = refused(&stale, &context, SourceFailureKind::Negotiation);
     assert!(message.contains("P010"), "{message}");
 }
 
@@ -124,7 +122,8 @@ fn shared_selection_resumes_at_every_stream_interruption() {
     assert!(fresh.frames_decoded > 2);
     let mut resumed = false;
     for k in 1.. {
-        let (mut shared, input) = shared_decoder(&s, &context, &token).unwrap();
+        let (planes, luid) = d3d11_decoder(&s, &context, &token).unwrap();
+        let (mut shared, input) = shared_decoder(planes, &s, luid, &token).unwrap();
         let (c, stop) = Cancel::standalone().unwrap();
         let poll = shared.bridge.poll.clone();
         let polls = AtomicUsize::new(0);
@@ -164,7 +163,8 @@ fn repeat_needs_no_key_and_a_contended_write_cancels_without_losing_the_selectio
     let (mut s, frames) = reference(TINY_H264);
     s.decode_path = DecodePath::D3d11va;
     let token = live();
-    let (mut shared, input) = shared_decoder(&s, &context, &token).unwrap();
+    let (planes, luid) = d3d11_decoder(&s, &context, &token).unwrap();
+    let (mut shared, input) = shared_decoder(planes, &s, luid, &token).unwrap();
     let Input::Shared {
         handle,
         adapter_luid,

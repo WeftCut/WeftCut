@@ -1,7 +1,8 @@
 //! Decoder preflight and owner-thread storage for the selection cursor.
 
 use std::sync::{Arc, Mutex};
-use weftcut_color::{Alpha, ColorDesc, Encoding, Transfer};
+#[cfg(windows)]
+use weftcut_color::{Alpha, ColorDesc};
 use weftcut_engine::{
     cursor::{Cursor, Landing, Picture, SeekPolicy, Storage, StorageError},
     Cancel, DecodePath, DecodeWork, FrameDesc, FrameSource, FrameSourceFactory, Input,
@@ -16,10 +17,8 @@ use weftcut_media::{
 #[cfg(test)]
 mod tests;
 
-/// Opens the named decoder on its owner thread. Software and copy-back
-/// paths supply packed NV12. On Windows D3D11VA requires a keyed texture and
-/// the compositor's adapter LUID. Shared open rejects non-NV12 surfaces.
-/// Preflight uses only the source declaration.
+/// Opens the named decoder on its owner thread. Preflight uses only the
+/// source declaration, including for the choice of D3D11VA transport.
 #[derive(Clone, Copy, Debug)]
 pub struct DecoderFactory {
     software_threads: u32,
@@ -86,28 +85,26 @@ fn accelerator(path: &DecodePath) -> Option<DecodeAccel> {
     })
 }
 
-// FFmpeg's tight image buffer size and copy length are signed ints.
-fn nv12_len((w, h): (u32, u32)) -> Option<usize> {
-    let len = (u64::from(w) * u64::from(h)).checked_mul(3)? / 2;
-    usize::try_from(i32::try_from(len).ok()?).ok()
+fn output_format(layout: PlaneLayout) -> SwOutFormat {
+    match layout {
+        PlaneLayout::Nv12 => SwOutFormat::Nv12,
+        PlaneLayout::I420p10 => SwOutFormat::I420p10,
+    }
 }
 
 fn declaration(s: &Source) -> Result<FrameDesc, Refusal> {
-    let desc = FrameDesc {
-        size: (s.width, s.height),
-        layout: PlaneLayout::Nv12,
-        color: ColorDesc {
-            encoding: Encoding::YCbCr(s.matrix),
-            primaries: s.primaries,
-            full_range: s.full_range,
-            alpha: Alpha::Opaque,
-            bits: Some(8),
-            transfer: Transfer::Bt1886,
-        },
-    };
+    let desc = s.planes();
     desc.validate().map_err(|_| Refusal::Descriptor)?;
-    nv12_len(desc.size).ok_or(Refusal::Descriptor)?;
+    // FFmpeg's tight image buffer size and copy length are signed ints.
+    i32::try_from(desc.packed_bytes().ok_or(Refusal::Descriptor)?)
+        .map_err(|_| Refusal::Descriptor)?;
     Ok(desc)
+}
+
+#[cfg(windows)]
+fn shared(s: &Source) -> bool {
+    // The keyed slot and its conversion shader are both eight-bit.
+    s.decode_path == DecodePath::D3d11va && s.format.layout() == PlaneLayout::Nv12
 }
 
 fn failed(kind: SourceFailureKind, detail: &str) -> OpenError {
@@ -120,16 +117,19 @@ fn failed(kind: SourceFailureKind, detail: &str) -> OpenError {
 
 impl FrameSourceFactory for DecoderFactory {
     fn supports(&self, s: &Source) -> Result<InputRequirements, Refusal> {
-        match s.decode_path {
-            #[cfg(windows)]
-            DecodePath::D3d11va => declaration(s).map(|d| InputRequirements::Shared {
-                size: d.size,
-                color: SHARED_COLOR,
-            }),
-            #[cfg(not(windows))]
-            DecodePath::D3d11va => Err(Refusal::Transport),
-            _ => declaration(s).map(InputRequirements::Planes),
+        #[cfg(not(windows))]
+        if s.decode_path == DecodePath::D3d11va {
+            return Err(Refusal::Transport);
         }
+        let desc = declaration(s)?;
+        #[cfg(windows)]
+        if shared(s) {
+            return Ok(InputRequirements::Shared {
+                size: desc.size,
+                color: SHARED_COLOR,
+            });
+        }
+        Ok(InputRequirements::Planes(desc))
     }
 
     fn open(
@@ -142,7 +142,11 @@ impl FrameSourceFactory for DecoderFactory {
         let _ = context;
         #[cfg(windows)]
         if s.decode_path == DecodePath::D3d11va {
-            let (shared, input) = shared_decoder(s, context, cancel)?;
+            let (planes, luid) = d3d11_decoder(s, context, cancel)?;
+            if !shared(s) {
+                return Ok(Box::new(planes.into_cursor(self.seek)));
+            }
+            let (shared, input) = shared_decoder(planes, s, luid, cancel)?;
             return Ok(Box::new(Cursor::new(shared, input, self.seek)));
         }
         Ok(Box::new(self.decoder(s, cancel)?.into_cursor(self.seek)))
@@ -151,12 +155,8 @@ impl FrameSourceFactory for DecoderFactory {
 
 impl DecoderFactory {
     fn decoder(&self, s: &Source, cancel: &Cancel) -> Result<Planes, OpenError> {
-        let accel = accelerator(&s.decode_path).ok_or_else(|| {
-            failed(
-                SourceFailureKind::Negotiation,
-                "decoder requires shared input",
-            )
-        })?;
+        let accel = accelerator(&s.decode_path)
+            .ok_or_else(|| failed(SourceFailureKind::Negotiation, "D3D11VA unavailable"))?;
         let (desc, path, color) = opening(s)?;
         let mut bridge = Bridge::new();
         let stream = bridge
@@ -164,7 +164,7 @@ impl DecoderFactory {
                 Stream::open(
                     path,
                     accel,
-                    SwOutFormat::Nv12,
+                    output_format(desc.layout),
                     color,
                     self.software_threads,
                     poll,
@@ -177,7 +177,7 @@ impl DecoderFactory {
 
 fn opening(s: &Source) -> Result<(FrameDesc, &str, PlaneColor), OpenError> {
     let desc = declaration(s)
-        .map_err(|_| failed(SourceFailureKind::Descriptor, "invalid NV12 declaration"))?;
+        .map_err(|_| failed(SourceFailureKind::Descriptor, "invalid plane declaration"))?;
     let path = s
         .path
         .to_str()
@@ -222,11 +222,11 @@ const SHARED_COLOR: ColorDesc = ColorDesc {
 struct Shared;
 
 #[cfg(windows)]
-fn shared_decoder(
+fn d3d11_decoder<'a>(
     s: &Source,
-    context: &OpenContext,
+    context: &'a OpenContext,
     cancel: &Cancel,
-) -> Result<(Decoder<Shared>, Input), OpenError> {
+) -> Result<(Planes, &'a str), OpenError> {
     let luid = context.adapter_luid.as_deref().ok_or_else(|| {
         failed(
             SourceFailureKind::Negotiation,
@@ -235,17 +235,26 @@ fn shared_decoder(
     })?;
     let (desc, path, color) = opening(s)?;
     let mut bridge = Bridge::new();
-    let mut stream = bridge
+    let stream = bridge
         .run(cancel, |poll| {
-            Stream::open_d3d11(path, luid, SwOutFormat::Nv12, color, poll)
+            Stream::open_d3d11(path, luid, output_format(desc.layout), color, poll)
         })
         .map_err(open_error)?;
-    if (stream.info().width, stream.info().height) != desc.size {
-        return Err(failed(
-            SourceFailureKind::Descriptor,
-            "opened texture extent differs from declaration",
-        ));
-    }
+    Ok((Planes::checked(stream, desc, bridge)?, luid))
+}
+
+#[cfg(windows)]
+fn shared_decoder(
+    planes: Planes,
+    s: &Source,
+    luid: &str,
+    cancel: &Cancel,
+) -> Result<(Decoder<Shared>, Input), OpenError> {
+    let Planes {
+        mut stream,
+        desc,
+        mut bridge,
+    } = planes;
     let conversion = weftcut_color::Conversion::new(s.matrix, s.full_range, s.primaries);
     let handle = bridge
         .run(cancel, |poll| stream.enable_shared(conversion, poll))
@@ -283,7 +292,9 @@ impl Planes {
 
     fn checked(stream: Stream, desc: FrameDesc, bridge: Bridge) -> Result<Self, OpenError> {
         let info = stream.info();
-        if (info.width, info.height) != desc.size || stream.output_format() != SwOutFormat::Nv12 {
+        if (info.width, info.height) != desc.size
+            || stream.output_format() != output_format(desc.layout)
+        {
             return Err(failed(
                 SourceFailureKind::Descriptor,
                 "opened planes differ from declaration",
@@ -298,8 +309,8 @@ impl Planes {
 
     fn pixels(&self, f: SwFrame) -> Result<Pixels, Error> {
         if (f.width, f.height) != self.desc.size
-            || f.format != SwOutFormat::Nv12
-            || Some(f.data.len()) != nv12_len(self.desc.size)
+            || f.format != output_format(self.desc.layout)
+            || Some(f.data.len() as u64) != self.desc.packed_bytes()
         {
             return Err(Error::Failed {
                 operation: Operation::Convert,

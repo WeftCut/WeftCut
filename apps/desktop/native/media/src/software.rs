@@ -1362,6 +1362,24 @@ pub const TINY_H264_640: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/tiny_h264_640.mp4"
 );
+/// ffmpeg -f lavfi -i testsrc2=size=192x144:rate=25 -frames:v 2 -c:v libx264
+/// -pix_fmt yuv420p10le -profile:v high10 tiny_h264_high10.mp4
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_H264_HIGH10: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/tiny_h264_high10.mp4"
+);
+
+/// ffmpeg -f lavfi -i 'testsrc2=size=64x48:rate=1,format=yuv422p'
+/// -frames:v 1 -c:v ffv1 tiny_422.mkv
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_422: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_422.mkv");
+
+/// ffmpeg -f lavfi -i 'nullsrc=size=64x16:rate=1,format=yuv420p12le,geq=lum=4*(256+X):cb=2048:cr=2048'
+/// -frames:v 1 -c:v ffv1 tiny_12.mkv
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_12: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_12.mkv");
+
 #[cfg(any(test, feature = "test-support"))]
 pub const TINY_HEVC10: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

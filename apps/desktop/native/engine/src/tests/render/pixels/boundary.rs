@@ -235,3 +235,35 @@ fn render_divisor_cannot_admit_an_oversized_source() {
         Err(EndReason::InvalidStage(StageError::Extent))
     );
 }
+
+#[test]
+fn a_valid_frame_at_another_depth_cannot_stand_in_for_the_source() {
+    let eight = nv12();
+    let ten = desc(10, Matrix::Bt709, Primaries::Bt709, false);
+    for (declared, offered) in [(eight, ten), (ten, eight)] {
+        let stage = candidate(
+            description(declared, &[(80, 0, PERIOD)]),
+            OutputFormat::Working,
+        );
+        let source = &stage.snapshot.clips()[0].source;
+        assert_eq!(offered.validate(), Ok(()));
+        assert_eq!(
+            plan::input(source, InputRequirements::Planes(offered), false),
+            Err(EndReason::Refused(Refusal::Descriptor))
+        );
+        #[cfg(windows)]
+        {
+            let shared = InputRequirements::Shared {
+                size: SIZE,
+                color: ColorDesc {
+                    alpha: Alpha::Opaque,
+                    ..ColorDesc::RGBA8_PREMULTIPLIED
+                },
+            };
+            assert_eq!(
+                plan::input(source, shared, false).is_ok(),
+                declared == eight
+            );
+        }
+    }
+}

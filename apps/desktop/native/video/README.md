@@ -15,7 +15,7 @@ and [ADR 0199](../../../../docs/adr/0199-the-playback-engine-is-a-hosted-library
 | `viewer` | Shared textures on a hardware adapter, otherwise copy | IOSurfaces on a capable Mac, otherwise Copy Viewer |
 | `copy` | Copy Viewer without D3D11 interop | Copy Viewer |
 
-The host copy source decodes to NV12 in host memory and passes the planes to the
+The host copy source packs NV12 or I420p10 in host memory and passes the planes to the
 compositor. The Windows shared source converts while it copies the decoder's
 surface into an RGBA8 texture. Both produce the same `Picture`, a
 timestamped, premultiplied GPU texture: RGBA8, or the half-float working
@@ -23,7 +23,7 @@ picture when the caller opens the renderer with `OutputFormat::Working`.
 The Electron Viewer owns the output slot and chooses how to consume it.
 It can read back packed pixels or copy into a Windows shared texture or a macOS IOSurface. Inspection can skip both. These choices are private to the host.
 
-Decoded NV12 video must have even dimensions. The compositor needs a compatible
+Decoded video must have even dimensions. The compositor needs a compatible
 wgpu adapter (Metal, Vulkan or DX12). Software Vulkan can be useful for
 headless tests but may miss playback deadlines.
 
@@ -83,8 +83,8 @@ scene on this device and save the compiled pipeline for its output format.
 
 ## Scene and timing
 
-The root and its reachable Groups use BT.709. Supported inputs are 8-bit
-SDR video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
+The root and its reachable Groups use BT.709. Supported inputs are SDR
+YCbCr video, static PNG and JPEG overlays, supplied pictures, animated Color layers and nested
 Groups. Disabled tracks and audio do not enter the picture. Empty intervals
 clear to transparent. Unsupplied Text or Motif layers, animated images, HDR
 and unsupported time maps require fallback. Still images open only after admission and must
@@ -321,52 +321,45 @@ cover nothing. The geometry is exact in real arithmetic, subject to f32
 transform and intersection error and the target format's rounding. Pixi covers slanted edges in quarters
 in the preview and not at all inside a Group, a transition or an export.
 
-The compositor accepts ten-bit 4:2:0 planes; project admission is still 8-bit
-SDR.
+The [project adapter](../project/src/media.rs) reads the exact FFmpeg
+pixel format of the selected file. The source retains its coded depth and
+chroma sampling. The frame declares the samples the compositor receives.
+
+- Eight-bit sources use NV12. Nine-bit sources expand to ten bits.
+  Ten-bit 4:2:0 keeps every code value. Sources above ten bits lose
+  precision when packed to ten bits. All three deeper cases use I420p10.
+- Packing reduces 4:2:2, 4:4:0 and 4:4:4 chroma to 4:2:0 at the chosen
+  depth before the shader samples it. The packed luma keeps its resolution.
+- Untagged `yuvj` formats use full range. Explicit range takes precedence.
+  BT.2020 SDR uses the same display-referred transfer as other admitted
+  video and converts primaries to BT.709. PQ, HLG, alpha video, RGB,
+  palette, gray, big-endian and unrecognised formats are refused.
+
+On Windows only eight-bit D3D11VA sources use the keyed RGBA8 input.
+Deeper D3D11VA sources copy back on the compositor adapter. VideoToolbox,
+VAAPI and NVDEC also use copy-back. Input storage is independent of the
+Viewer's final output delivery.
 
 ## Check decoded pixels on Windows, macOS and Linux
 
 From `apps/desktop`, configure the [decode test environment](../../../../docs/agents/testing.md#hardware-run-before-a-release)
-for the host's LGPL libraries. Run the adapter tests explicitly.
+for the host's LGPL libraries.
 
 ```sh
 cargo test --locked --manifest-path native/Cargo.toml \
-  -p weftcut-host --test video_copy -- \
-  --ignored --nocapture --test-threads=1
+  -p weftcut-host -p weftcut-media -p weftcut-engine --lib
 ```
 
-Set `WEFTCUT_REQUIRE_HW=1` to require an integrated or discrete GPU.
-Without it, software Vulkan can exercise the same copy on a headless host.
-Check the printed backend, adapter and decoder when reporting a result.
+Set `WEFTCUT_REQUIRE_HW=1` on Windows to require hardware. On Linux,
+set `WEFTCUT_TEST_NVDEC=1` or `WEFTCUT_TEST_VAAPI_DEVICE` to the VAAPI
+device's DRM render node, or set both. Each requested decoder must match
+software for the PTS and packed Main 10 bytes of every frame. The macOS
+test uses VideoToolbox.
 
-The reference is the colour chain evaluated in f64 on the decoder's own codes.
-Output may differ from it by one code value: the GPU computes in f32 and stores
-half floats, so a value near a rounding edge can fall either way. The tests
-cover every frame of the H.264 fixture's clip, a cut to half opacity, a
-transparent gap and a backward seek, then synthetic planes for each matrix,
-range and bit depth. On macOS the fixture repeats with VideoToolbox. Windows
-also holds D3D11VA texture import to the same reference.
-
-On Linux, set `WEFTCUT_TEST_NVDEC=1` for NVIDIA decode or set
-`WEFTCUT_TEST_VAAPI_DEVICE` to the VAAPI device's DRM render node.
-Both can be set together. Each requested decoder must match software
-decode for every frame's PTS, dimensions and packed NV12 bytes through
-end of stream. The test then runs the composition checks for each decoder
-on every eligible adapter. An unavailable requested decoder fails the run.
-`WEFTCUT_TEST_DECODE_PATH` selects a source path in the host integration tests
-that compare the production renderer with the software reference.
-
-The host's production renderer test also compares selected PTS and pixels from
-the software copy path with the configured decoder, or the shared path on
-Windows. The host integration tests also cover cancellation, preparation,
-track order, retimed crop, backward seeks, still images, blending and
-transition pixels with no video cursors.
-
-```sh
-cargo test --locked --manifest-path native/Cargo.toml \
-  -p weftcut-host --test native_video -- \
-  --include-ignored --nocapture --test-threads=1
-```
+The reference is the colour chain evaluated in f64 on decoded codes.
+Output may differ by one code value because the GPU computes in f32 and
+stores half floats. The tests cover full and limited range, BT.2020 SDR,
+and adjacent ten-bit codes in the working picture.
 
 ## Replay a local project
 

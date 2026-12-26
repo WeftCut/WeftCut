@@ -32,15 +32,16 @@ async function author(page: Page, parentFolder: string) {
   }
 
   const media: string[] = []
-  for (const [matrix, primaries, transfer] of [
+  for (const [matrix, primaries, transfer, format = 'yuv420p'] of [
     ['bt709', 'bt709', 'bt709'], ['smpte170m', 'smpte170m', 'smpte170m'], ['bt2020nc', 'bt2020', 'bt2020-10'],
+    ['bt709', 'bt709', 'bt709', 'yuv420p10le'],
   ]) {
     for (const range of ['tv', 'pc']) {
-      const name = matrix + '-' + range
+      const name = [matrix, range, format].join('-')
       const path = join(parentFolder, name + '.mp4')
       execFileSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
         'testsrc2=size=320x240:rate=30:duration=2', '-vf', 'scale=in_range=tv:out_range=' + range,
-        '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-threads', '1', '-colorspace', matrix,
+        '-pix_fmt', format, '-c:v', 'libx264', '-threads', '1', '-colorspace', matrix,
         '-color_primaries', primaries, '-color_trc', transfer, '-color_range', range,
         '-x264-params', `colorprim=${primaries}:transfer=${transfer}:colormatrix=${matrix}`, path])
       const id = await invokeCmd<string>(page, 'import_media', { path })

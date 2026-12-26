@@ -53,6 +53,7 @@ fn scene(s: &Source) -> Snapshot {
         size,
         extent: size,
         color: SourceColor {
+            format: s.format,
             matrix: s.matrix,
             primaries: s.primaries,
             full_range: s.full_range,

@@ -55,7 +55,7 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
         ),
         (
             "/media_pool/bars/metadata/video/pix_fmt",
-            json!("yuv420p10le"),
+            json!("yuva420p10le"),
         ),
         (
             "/media_pool/bars/metadata/video/color_transfer",
@@ -75,7 +75,7 @@ fn unsupported_pictures_fail_as_a_whole_before_opening_a_decoder() {
 
 /// As ffprobe reports them.
 #[test]
-fn eight_bit_sdr_is_admitted_in_every_matrix_and_range() {
+fn sdr_depths_are_admitted_in_every_matrix_and_range() {
     for (matrix, primaries, transfer, expected) in [
         ("bt709", "bt709", "bt709", (Matrix::Bt709, Primaries::Bt709)),
         (
@@ -97,7 +97,12 @@ fn eight_bit_sdr_is_admitted_in_every_matrix_and_range() {
             (Matrix::Bt2020Ncl, Primaries::Bt2020),
         ),
     ] {
-        for (pix_fmt, range) in [("yuv420p", "tv"), ("yuvj420p", "pc")] {
+        for (pix_fmt, range, bits) in [
+            ("yuv420p", "tv", 8),
+            ("yuvj420p", "pc", 8),
+            ("yuv420p10le", "tv", 10),
+            ("yuv420p10le", "pc", 10),
+        ] {
             let mut p = project();
             let video = &mut p["media_pool"]["bars"]["metadata"]["video"];
             video["color_matrix"] = json!(matrix);
@@ -109,7 +114,27 @@ fn eight_bit_sdr_is_admitted_in_every_matrix_and_range() {
             let source = &s.clips()[0].source;
             assert_eq!((source.matrix, source.primaries), expected);
             assert_eq!(source.full_range, range == "pc");
+            assert_eq!(source.planes().color.bits, Some(bits));
         }
+    }
+}
+
+/// Only an 8-bit source is packed to 8 bits, whatever its chroma layout.
+#[test]
+fn every_source_deeper_than_eight_bits_plays_from_ten_bit_planes() {
+    use weftcut_video::PlaneLayout::{I420p10, Nv12};
+    for (pix_fmt, layout) in [
+        ("yuv422p", Nv12),
+        ("yuv420p9le", I420p10),
+        ("yuv422p10le", I420p10),
+        ("yuv444p12le", I420p10),
+        ("yuv420p14le", I420p10),
+        ("p016le", I420p10),
+    ] {
+        let mut p = project();
+        p["media_pool"]["bars"]["metadata"]["video"]["pix_fmt"] = json!(pix_fmt);
+        let s = plan(&p).unwrap();
+        assert_eq!(s.clips()[0].source.planes().layout, layout, "{pix_fmt}");
     }
 }
 

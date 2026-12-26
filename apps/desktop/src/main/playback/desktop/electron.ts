@@ -151,6 +151,7 @@ export function startInspection(inputs: Inputs, mode: '1' | 'viewer' | 'copy') {
       if (kind === 'Planned') {
         const { scope, clips, delivery, sequences } = event.body
         record({ kind, scope, ...(sequences && { sequences }), slots: event.body.slots.length, decoderThreads: grants.get(event.body),
+          slotQuotes: event.body.slots,
           lanes: clips.map(c => c.decodePath.lane),
           worker, delivery, clips: clips.map(({ clipIndex, layerId, mediaId, decodePath }) =>
             ({ clipIndex, layerId, mediaId, lane: decodePath.lane })) })

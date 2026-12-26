@@ -740,7 +740,7 @@ test('viewer evidence retains a whole window independently of the short journal 
   const id = String(host.launch.worker)
   expect(data.leadFrames).toBe(worker.last.policy.leadFrames)
   expect(data.events).toContainEqual({ kind: 'Planned', atMs, worker: id, scope: wire(scope), delivery: plan.delivery,
-    slots: plan.slots.length, lanes: plan.clips.map(c => c.decodePath.lane),
+    slots: plan.slots.length, slotQuotes: wire(plan.slots), lanes: plan.clips.map(c => c.decodePath.lane),
     clips: plan.clips.map(c => ({ clipIndex: c.clipIndex, layerId: c.layerId, mediaId: c.mediaId, lane: c.decodePath.lane })) })
   expect(data.events).toContainEqual({ kind: 'Ended', atMs, worker: id, scope: wire(scope), reason: 'shutdown' })
   expect(data.events).toContainEqual({ kind: 'Failure', atMs, worker: id, reason: { kind: 'boundary' } })

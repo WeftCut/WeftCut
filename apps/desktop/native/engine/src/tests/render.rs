@@ -81,6 +81,14 @@ fn description(d: FrameDesc, clips: &[(u8, i64, i64)]) -> SceneDescription {
                 path: name.clone().into(),
                 version: Some(format!("take-{code}")),
                 color: SourceColor {
+                    format: YuvFormat {
+                        depth: if d.layout == PlaneLayout::Nv12 {
+                            BitDepth::Eight
+                        } else {
+                            BitDepth::Ten
+                        },
+                        chroma: Chroma::Yuv420,
+                    },
                     matrix,
                     primaries: d.color.primaries,
                     full_range: d.color.full_range,
@@ -176,6 +184,7 @@ enum Fault {
     NewContent,
     SameContent,
     Stripe,
+    Gradient,
     Future,
     Opening(i64),
     Duration,
@@ -324,6 +333,12 @@ impl FrameSource for Cursor {
             Some(Fault::Long) => data.push(0),
             Some(Fault::NewContent) => data = planes(codes(self.code + 40, pts, d), d),
             Some(Fault::SameContent) => self.serial = 0,
+            Some(Fault::Gradient) => {
+                data = planes([0, 512, 512], d);
+                for (i, y) in data[..32].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    *y = (512 + i as u16).to_le_bytes();
+                }
+            }
             Some(Fault::Stripe) => {
                 data = planes([16, 90, 240], d);
                 for row in data[..16].as_chunks_mut::<4>().0 {
@@ -641,6 +656,29 @@ fn assert_picture(frame: &Captured, code: u8, time: i64, d: FrameDesc) {
             }
         }
     }
+}
+
+#[test]
+fn adjacent_ten_bit_codes_stay_ordered_in_the_working_picture() {
+    let d = desc(10, Matrix::Bt709, Primaries::Bt709, true);
+    let run = Run::with(
+        d,
+        vec![Action {
+            call: Call::Decode(17),
+            gate: None,
+            fault: Some(Fault::Gradient),
+        }],
+    );
+    let _h = run.start(candidate(
+        description(d, &[(96, 0, PERIOD)]),
+        OutputFormat::Working,
+    ));
+    let picture = run.picture();
+    // Positive half floats sort in bit order.
+    let rgb = picture.halves.as_chunks::<4>().0;
+    assert_eq!(rgb.len(), (SIZE.0 * SIZE.1) as usize);
+    assert!(rgb.windows(2).all(|p| (0..3).all(|i| p[0][i] < p[1][i])));
+    run.stop();
 }
 
 #[test]
@@ -1088,7 +1126,10 @@ fn binding_and_each_decoded_frame_must_match_the_admitted_description() {
                 fault: Some(fault),
             }],
         );
-        let mut h = run.start(layers(&[80]));
+        let mut h = run.start(candidate(
+            description(d, &[(80, 0, 10 * PERIOD)]),
+            OutputFormat::Rgba8,
+        ));
         if !opening {
             run.picture();
             h.observations
