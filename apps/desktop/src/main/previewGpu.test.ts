@@ -49,7 +49,7 @@ function fakePort() {
 /** The document that opens sessions: navigating it away ends them. */
 function fakeOwner() {
   const owner = Object.assign(new EventEmitter(), { mainFrame: { frame: 'main' } })
-  return { owner, contents: owner as unknown as WebContents, reloads: () => owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }) }
+  return { owner, contents: owner as unknown as WebContents, reloads: () => owner.emit('did-navigate', {}, 'app://next') }
 }
 
 const color: PreviewGpuColorSpace = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', range: 'limited' }

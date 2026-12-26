@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { WebContents } from 'electron'
 import { documentOwner } from './documentOwner'
 
-const OWNER_EVENTS = ['destroyed', 'render-process-gone', 'did-start-navigation'] as const
+const OWNER_EVENTS = ['destroyed', 'render-process-gone', 'did-navigate'] as const
 
 function fakeContents() {
   const emitter = new EventEmitter()
@@ -15,7 +15,7 @@ describe('documentOwner', () => {
   it.each([
     ['the contents is destroyed', (e: EventEmitter) => e.emit('destroyed')],
     ['its render process is gone', (e: EventEmitter) => e.emit('render-process-gone', {}, { reason: 'crashed' })],
-    ['its main frame loads another document', (e: EventEmitter) => e.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })],
+    ['its main frame commits another document', (e: EventEmitter) => e.emit('did-navigate', {}, 'app://next')],
   ])('ends every subscriber once when %s', (_cause, cause) => {
     const { emitter, contents, listening } = fakeContents()
     const a = vi.fn(), b = vi.fn()
@@ -34,9 +34,21 @@ describe('documentOwner', () => {
     const { emitter, contents } = fakeContents()
     const gone = vi.fn()
     documentOwner(contents).onGone(gone)
-    emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true })
-    emitter.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false })
+    emitter.emit('did-navigate-in-page', {}, 'app://here#there', true)
+    emitter.emit('did-frame-navigate', {}, 'app://frame', 200, 'OK', false)
     expect(gone).not.toHaveBeenCalled()
+  })
+
+  it('keeps the document until a navigation commits, and through one that never does', () => {
+    const { emitter, contents } = fakeContents()
+    const gone = vi.fn()
+    documentOwner(contents).onGone(gone)
+    // The outgoing document still runs here, and stays if the load is cancelled.
+    emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    emitter.emit('did-stop-loading')
+    expect(gone).not.toHaveBeenCalled()
+    emitter.emit('did-navigate', {}, 'app://next')
+    expect(gone).toHaveBeenCalledOnce()
   })
 
   it('stops listening when the last subscriber leaves, and only then', () => {
@@ -57,7 +69,7 @@ describe('documentOwner', () => {
     const { emitter, contents } = fakeContents()
     const before = vi.fn(), after = vi.fn()
     const leaveBefore = documentOwner(contents).onGone(before)
-    emitter.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    emitter.emit('did-navigate', {}, 'app://next')
     documentOwner(contents).onGone(after)
     // Leaving after the document went is a no-op; it must not detach the
     // listeners the next document's subscriber relies on.
