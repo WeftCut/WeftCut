@@ -331,8 +331,12 @@ test.describe('Preview reopen + GPU-crash stress on the hardware lane', () => {
             .toBe(true)
         }
 
-        // User-level recovery: close + reopen Preview, then the hardware lane
-        // must come back on the NEW GPU process and frames must flow.
+        // The preview rebuilds itself on the NEW GPU process: the hardware lane
+        // is back with no user action.
+        if (crashed) await expectHardwareBound(page, layerId, lane, 700_000, 60_000, 'post-crash, unattended')
+
+        // Closing and reopening after a crash must still release every session
+        // and re-engage the lane, and frames must flow.
         await closePreviewPanel(page)
         await expect
           .poll(async () => (await budget(page)).sessions.used, { timeout: 20_000, message: 'sessions not released after post-crash close' })
