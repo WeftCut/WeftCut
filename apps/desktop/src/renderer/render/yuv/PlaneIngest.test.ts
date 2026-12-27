@@ -134,6 +134,26 @@ describe("PlaneIngest planes", () => {
     expect(target.source.format).toBe("rgba8unorm");
   });
 
+  it("NV12 at an odd width feeds the CbCr texture the whole pairs of every row", () => {
+    const ingest = new Nv12Ingest(renderer);
+    ingests.push(ingest);
+    const w = 7, h = 5, rows = h >> 1;
+    const data = new Uint8Array(w * h + w * rows);
+    // Every CbCr byte names its row and column, so a sheared row cannot pass.
+    for (let row = 0; row < rows; row++) {
+      for (let x = 0; x < w; x++) data[w * h + row * w + x] = 16 * (row + 1) + x;
+    }
+    const f = nv12FrameFromBytes({ data, width: w, height: h, timestamp: 0, duration: null, colorSpace: null });
+    ingest.textureFor("clip", f);
+    const { uY, uUV } = lastPass().planes as { uY: BufferImageSource; uUV: BufferImageSource };
+    expect([uY.width, uY.height, (uY.resource as Uint8Array).byteLength]).toEqual([w, h, w * h]);
+    expect([uUV.width, uUV.height]).toEqual([3, 2]);
+    expect([...(uUV.resource as Uint8Array)]).toEqual([
+      16, 17, 18, 19, 20, 21,
+      32, 33, 34, 35, 36, 37,
+    ]);
+  });
+
   it("10-bit binds three RG8 planes, Y full-res and U, V half-res, tight at the frame's offsets", () => {
     const ingest = new TenBitIngest(renderer);
     ingests.push(ingest);
