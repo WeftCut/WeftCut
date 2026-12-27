@@ -364,9 +364,15 @@ export const PixiPreview = forwardRef<PixiPreviewHandle, Props>(function PixiPre
         compositorRef.current = null;
         applicationRef.current = null;
       });
-      // `app.screen` is exact only here, before the first `resize` — Pixi
-      // initialized it from the composition-sized props at resolution 1.
-      const logical = { width: app.screen.width, height: app.screen.height };
+      // LANDMINE: the Application was created at the size of the render that
+      // started this init, and the size effect has nothing to resize until it
+      // exists. Read the target's size as it is now, as the target itself is
+      // read below; `app.screen` (exact only here, before the first `resize`)
+      // stands in when no project is left.
+      const current = compositionOrRoot(useProjectStore.getState().summary, previewRenderTargetId());
+      const logical = current
+        ? { width: current.width, height: current.height }
+        : { width: app.screen.width, height: app.screen.height };
       logicalSizeRef.current = logical;
       /// The composition size for every closure below — never
       /// `renderer.width/height` (see `logicalSizeRef`).
