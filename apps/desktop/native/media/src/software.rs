@@ -26,6 +26,20 @@ use crate::media_time::{
 use crate::seek_retry::SeekRetry;
 use weftcut_color::Matrix;
 
+/// The decoder libavcodec picks for `id`, when it decodes only through a
+/// hardware accelerator. `None`: it decodes in software, or there is none.
+fn device_only_decoder(id: ffmpeg_next::codec::Id) -> Option<String> {
+    let codec = ffmpeg_next::codec::decoder::find(id)?;
+    // SAFETY: libavcodec owns its registry entries for the life of the process.
+    let capabilities = unsafe { (*codec.as_ptr()).capabilities } as u32;
+    // LANDMINE: libavcodec's own `av1` is hwaccel hooks only yet carries no
+    // AV_CODEC_CAP_HARDWARE: without a device it opens, then fails every frame
+    // ("Failed to get pixel format"). It is the pick wherever the build has no
+    // libdav1d.
+    let device_only = capabilities & ffs::AV_CODEC_CAP_HARDWARE != 0 || codec.name() == "av1";
+    device_only.then(|| codec.name().to_string())
+}
+
 // FF_THREAD_FRAME (1) / FF_THREAD_SLICE (2) from libavcodec/avcodec.h. Literals,
 // not ffs:: symbols: ffmpeg-sys-next does not re-export these #define flags
 // uniformly across versions, and the values are ABI-stable across ffmpeg majors.
@@ -724,6 +738,9 @@ impl SwVideoStream {
         if accel.hw_device_type().is_some() {
             hw_ctx = unsafe { attach_hw_device(&mut codec_ctx, &accel)? };
         } else {
+            if let Some(name) = device_only_decoder(stream.parameters().id()) {
+                return Err(format!("no software decoder for {name}"));
+            }
             let requested_threads = decode_thread_count();
             let thread_type = thread_type_for(stream.parameters().id());
             unsafe {
@@ -1338,6 +1355,10 @@ pub fn read_through(path: &str) -> Vec<(i64, i64)> {
     frames
 }
 
+/// AV1 in MP4, ten frames: `testsrc2=size=192x144:rate=25:duration=0.4` with
+/// `-c:v libaom-av1 -cpu-used 8 -crf 45 -pix_fmt yuv420p -g 5`.
+#[cfg(any(test, feature = "test-support"))]
+pub const TINY_AV1: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_av1.mp4");
 #[cfg(any(test, feature = "test-support"))]
 pub const TINY_H264: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny_h264.mp4");
 #[cfg(any(test, feature = "test-support"))]
@@ -2186,6 +2207,19 @@ mod tests {
             "decoder failed the first hardware frame (Unknown error occurred) \
              but decoded it in software (hardware decode unavailable)"
         );
+    }
+
+    // Which branch runs follows the build: libdav1d decodes AV1 in software,
+    // libavcodec's own decoder only through a device.
+    #[test]
+    fn a_software_open_of_av1_decodes_or_refuses() {
+        match SwVideoStream::open(super::TINY_AV1) {
+            Ok(mut stream) => assert!(
+                stream.next_frame().unwrap().is_some(),
+                "the stream opened and has no frame"
+            ),
+            Err(reason) => assert_eq!(reason, "no software decoder for av1"),
+        }
     }
 
     #[test]

@@ -200,6 +200,17 @@ bug in `ExportFrameStore.waitForPts`, not Worker AV1 decode. On machines that
 cannot decode an admitted codec, the pre-flight probe route-corrects the source
 ([render.md](render.md#export-source-resolution)).
 
+### 13. The macOS Standard engine has no AV1 decoder
+
+The macOS decode libraries are built from source with the SDK's libraries
+only (`scripts/fetch-ffmpeg-lgpl.mjs`), so they carry no libdav1d, and
+libavcodec's own `av1` decoder works only through a hardware accelerator,
+which AV1 never takes (see the matrix). A software open of AV1 fails there
+with `no software decoder for av1`: under `auto` the preview moves that source
+to the Lite engine, and under an `ffmpeg` pin the source is unsupported.
+Windows and Linux carry libdav1d and decode AV1 in the software lane. Guard:
+`e2e/electron/av1-original.spec.ts`.
+
 ## Unmeasured and deferred
 
 - **Open defect:** macOS window restoration,
