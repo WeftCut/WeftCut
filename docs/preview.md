@@ -361,6 +361,14 @@ Export uses the same Automatic/Standard/Lite vocabulary through
   native code and the renderer both reject superseded work. Decode runs in
   8 ms cooperative slices and resumes the same cursor; it cannot interrupt a
   blocking FFmpeg call. Renderer reload closes the session.
+- **A replaced GPU device replaces the preview.** After a GPU process crash or
+  a driver reset Pixi restores only its own device; the frames, decode
+  surfaces and imports made on the old one are gone, and a preview that kept
+  running stayed black. `PreviewSurface` mounts a fresh `PixiPreview` when Pixi
+  installs the new device (`presentedDevices` in `render/webgpuDevice.ts`),
+  which is what closing and reopening the panel does. The transport is not the
+  preview's: it keeps its position and keeps playing
+  (`preview-gpu-loss.spec.ts`).
 - **Hardware→software fallback happens inside the source.** A hardware error
   or device loss, at open or later, closes the failed transport and then opens
   `SwTransport` into the same ring with a fresh `streamId`, keeping the last

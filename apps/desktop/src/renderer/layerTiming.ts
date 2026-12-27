@@ -35,7 +35,12 @@ export function contentAt(params: TimedParams, local: ExactTime): ExactTime {
 export function contentAtUs(params: TimedParams, localUs: number): number {
   // Render consumers can query a fractional composition clock. Preserve it
   // through nesting; authored integer/rational edits use contentAt directly.
-  return approximateTime(sourceIn(params)) + localUs * layerRateNumber(params);
+  // One division, last: a whole local time then gives the float nearest the
+  // exact content time. `local * (num / den)` lands just below a frame start
+  // at rates such as 7/10, and a ring picks the frame at or before its
+  // target, so the clip drew the frame before the one its time names.
+  const start = sourceIn(params), rate = layerRate(params);
+  return (start.num * rate.den + localUs * rate.num * start.den) / (start.den * rate.den);
 }
 export function localAtContent(params: TimedParams, content: ExactTime): ExactTime {
   return divideTime(subtractTime(content, sourceIn(params)), layerRate(params));

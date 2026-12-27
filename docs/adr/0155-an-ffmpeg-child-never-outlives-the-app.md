@@ -64,6 +64,11 @@ reader's pid on its `spawn` (`guardProcess`) and takes it back on its `exit`
   closes it and the kernel kills whatever is left. Windows has no SIGTERM, and
   the owner would have killed the child too. The reader is opened by pid with
   the quota and terminate rights the assignment needs; the job then holds it.
+  Usually one job holds every child. Windows refuses a child that is already
+  in another job (its launcher's, a debugger's) unless every process of the
+  job offered is in that one too, so a job holding a child from outside
+  cannot take a later one from inside. That child gets a job of its own, with
+  the same limit, which later children laid out like it share.
 - **Normal quit and abnormal exit take the same path.** Quit does not wait for
   children. The in-process owner still stops each child and runs the watchdog
   while the app lives. The reader is still asked to `stop` at quit and is

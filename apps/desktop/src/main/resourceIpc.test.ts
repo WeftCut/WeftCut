@@ -44,14 +44,36 @@ it('full navigation returns allocations and removes listeners before re-register
   const owner = sender(3);
   acquire(owner);
   const release = mocks.reserve.mock.results[0].value;
-  owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+  owner.emit('did-navigate-in-page', {}, 'app://here#there', true);
   expect(release).not.toHaveBeenCalled();
-  owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  owner.emit('did-navigate', {}, 'app://next');
   expect(release).toHaveBeenCalledOnce();
   expect(owner.listenerCount('destroyed')).toBe(0);
-  expect(owner.listenerCount('did-start-navigation')).toBe(0);
+  expect(owner.listenerCount('did-navigate')).toBe(0);
   acquire(owner); expect(owner.listenerCount('destroyed')).toBe(1);
   owner.emit('destroyed');
+});
+it('returns what the outgoing document acquires between the start of a navigation and its commit', () => {
+  const owner = sender(5);
+  acquire(owner, 'early');
+  owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  acquire(owner, 'late');
+  const [early, late] = mocks.reserve.mock.results.map(result => result.value);
+  expect(early).not.toHaveBeenCalled();
+  owner.emit('did-navigate', {}, 'app://next');
+  expect(early).toHaveBeenCalledOnce(); expect(late).toHaveBeenCalledOnce();
+  // The incoming document starts with nothing held.
+  acquire(owner, 'late'); owner.emit('destroyed');
+  expect(mocks.reserve.mock.results[2].value).toHaveBeenCalledOnce();
+});
+it('a navigation that never commits leaves the live document its allocations', () => {
+  const owner = sender(6);
+  acquire(owner);
+  const release = mocks.reserve.mock.results[0].value;
+  owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  owner.emit('did-stop-loading');
+  expect(release).not.toHaveBeenCalled();
+  owner.emit('destroyed'); expect(release).toHaveBeenCalledOnce();
 });
 it('rejects duplicate or malformed requests before allocating again', () => {
   const owner = sender(4); acquire(owner);
@@ -170,7 +192,7 @@ it('finalization tokens belong to one renderer and expire on release or reload',
   expect(() => resolveExportFinalization(20, 'export-a')).toThrow('expired');
   expect(mocks.releaseId).toHaveBeenCalledExactlyOnceWith(42);
   await plan('export-b');
-  owner.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  owner.emit('did-navigate', {}, 'app://next');
   expect(() => resolveExportFinalization(20, 'export-b')).toThrow('expired');
   expect(mocks.releaseId).toHaveBeenCalledTimes(2);
 });
@@ -196,7 +218,7 @@ it.each(['release', 'destroyed', 'navigation'])('cancels queued admission on %s 
   expect(mocks.handles.get('resources:status')!({sender:owner}).waiting).toBe(1);
   expect(mocks.queue).toHaveBeenCalledOnce(); expect(mocks.leave).not.toHaveBeenCalled();
   if(action==='release') mocks.listeners.get('resources:release')!({sender:owner},'plan-a');
-  else if(action==='navigation') owner.emit('did-start-navigation',{isMainFrame:true,isSameDocument:false});
+  else if(action==='navigation') owner.emit('did-navigate',{},'app://next');
   else owner.emit('destroyed');
   await rejected;
   expect(mocks.handles.get('resources:status')!({sender:owner}).waiting).toBe(0);

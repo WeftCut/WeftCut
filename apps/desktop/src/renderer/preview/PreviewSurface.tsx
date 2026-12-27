@@ -62,6 +62,12 @@ export const PreviewSurface = forwardRef<PreviewSurfaceHandle, Props>(
     const composition = useProjectStore((s) => compositionOrRoot(s.summary, null));
 
     const pixiRef = useRef<PixiPreviewHandle | null>(null);
+    // A GPU process crash or driver reset takes the device and every texture,
+    // decode surface and import made on it. Pixi restores only its own device,
+    // so the preview is mounted afresh on the new one: what closing and
+    // reopening the panel does. The transport, playhead and project are not
+    // the preview's and stay as they were.
+    const [deviceEpoch, setDeviceEpoch] = useState(0);
     const suspendedBy = useExportPreviewSuspension(s => s.by);
     // The wheel/middle-button view gestures bind HERE rather than inside
     // PixiPreview: this element is the one that contains the canvas AND every
@@ -127,6 +133,8 @@ export const PreviewSurface = forwardRef<PreviewSurfaceHandle, Props>(
       >
         <PixiErrorBoundary>
           <PixiPreview
+            key={deviceEpoch}
+            onDeviceReplaced={() => setDeviceEpoch(epoch => epoch + 1)}
             backgroundExportActive={backgroundExportActive}
             ref={pixiRef}
             previewDecodableOf={previewDecodableOf}
