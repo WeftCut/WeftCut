@@ -33,7 +33,8 @@ let PRORES_FIXTURE: string
 let H264_FIXTURE: string
 // 8-bit AV1 yuv420p — NOT HW-eligible (`hwEligibleCodec` is a per-lane union
 // that never admits AV1, and the app's d3d11va HW probe declines it anyway) but
-// IS WebCodecs-decodable (browser AV1/dav1d) AND ffmpeg-decodable (dav1d SW).
+// IS WebCodecs-decodable (browser AV1/dav1d) AND, off macOS, ffmpeg-decodable
+// (dav1d SW; the macOS libraries have no software AV1 decoder).
 // That split drives two cells: the pinned-webcodecs happy path (AV1 decodes
 // fine on Lite) and the pinned-ffmpeg pin-override cell (Standard still wins
 // even though Lite could have handled it, landing on the software lane since
@@ -390,6 +391,7 @@ test.describe('decode-engine resolution (Electron)', () => {
   // software lane (same lane Cell 2 hits via `auto`, but reached here via an
   // explicit pin instead of the auto-preference default).
   test('pinned ffmpeg (Standard) + AV1: the pin overrides webcodecs decodability — resolves ffmpeg (software lane)', async () => {
+    test.skip(process.platform === 'darwin', 'the macOS Standard engine has no AV1 decoder: the pin leaves this source unsupported')
     test.setTimeout(180_000)
     const { app, page } = await launchApp()
     let toggledOn = false
