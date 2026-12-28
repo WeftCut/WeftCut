@@ -291,6 +291,21 @@ describe("TransformGizmoHost", () => {
     ]);
   });
 
+  it("leaves no override behind when a commit settles after the gizmo is gone", async () => {
+    let settle!: () => void;
+    commit.mockImplementationOnce(() => new Promise<void>((done) => { settle = done; }));
+    render(<TransformGizmoHost />);
+    const el = await box();
+    fireEvent.pointerDown(el, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(el, { clientX: 120, clientY: 110 });
+    fireEvent.pointerUp(el, { clientX: 120, clientY: 110 });
+    act(clearLayerSelection);
+    expect(transformOverrideFor("l1")).toBeUndefined();
+    settle();
+    await settleCommit();
+    expect(transformOverrideFor("l1")).toBeUndefined();
+  });
+
   it("keys a keyframed track at the frame-snapped playhead instead of flattening it", async () => {
     useProjectStore.getState().apply(
       fixture({

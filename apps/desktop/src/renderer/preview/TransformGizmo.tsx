@@ -766,6 +766,9 @@ function TransformGizmo({
   /// — cannot tell "the mirror is behind" from "someone undid me", and
   /// resurrecting an undone drag is the worse failure.
   const inFlightRef = useRef(0);
+  /// A commit can settle after unmount. Its carry would be measured against the
+  /// mirror this instance last saw, and no gizmo is left to lift it.
+  const detachedRef = useRef(false);
 
   /// The base every commit reads from, in one place so no handler reaches into
   /// `layer.params` on its own and re-opens the race.
@@ -803,6 +806,7 @@ function TransformGizmo({
   /// pointermove, Escape, a settling commit and the summary-arrival effect all
   /// route here, so the box, the picture and the ledger cannot drift apart.
   const applyOverride = (drag: Drag | null): void => {
+    if (detachedRef.current) return;
     const l = layerRef.current;
     const d = { ...(drag ? deltaOf(drag) : NO_DELTA), ...boxChannels(drag) };
     // Nothing committed-but-unseen ⇒ the override IS the gesture. A separate
@@ -922,7 +926,11 @@ function TransformGizmo({
 
   useEffect(() => {
     const layerId = layerRef.current.id;
-    return () => clearTransformOverride(layerId);
+    detachedRef.current = false;
+    return () => {
+      detachedRef.current = true;
+      clearTransformOverride(layerId);
+    };
   }, []);
 
   useEffect(() => {
