@@ -23,8 +23,7 @@ import {
   type ListItem,
   type ReleaseNotes,
 } from "./releaseNotes";
-import { useLaunchNotesShowing } from "./launchNotesShowing";
-import { useProjectTrust } from "../motifs/projectTrust";
+import { usePromptTurn } from "../prompts/promptQueue";
 
 interface ReleaseNotesDialogProps {
   notes: readonly ReleaseNotes[];
@@ -151,8 +150,10 @@ export function ReleaseNotesDialog({ notes, fromVersion, dismissOnPointerOutside
 }
 
 /// Closing the launch dialog acknowledges all included versions at once.
-/// Help opens the full history without changing this marker. This dialog opens
-/// by itself and only once, so a backdrop click must not acknowledge it unread.
+/// Help opens the full history without changing this marker, and shows at
+/// once; this one waits its turn among the dialogs the app opens by itself
+/// (ADR 0205). It opens only once, so a backdrop click must not acknowledge
+/// it unread.
 export function LaunchReleaseNotes() {
   const loaded = useAppSettingsLoaded();
   const seen = useAppSettingsStore((s) => s.settings.release_notes_seen_version);
@@ -168,17 +169,12 @@ export function LaunchReleaseNotes() {
     return () => { alive = false; };
   }, []);
 
-  const trustOpen = useProjectTrust((s) => s.open);
   const fromVersion = versions ? launchOriginVersion(seen, versions.previousApp) : undefined;
   const notes = !loaded || !versions || closed ? [] : launchReleaseNotes(releaseHistory(versions.app), seen, versions.previousApp);
   const newest = notes[0];
-  const showing = !!newest && !trustOpen;
-  useEffect(() => {
-    useLaunchNotesShowing.setState(showing, true);
-    return () => useLaunchNotesShowing.setState(false, true);
-  }, [showing]);
+  const turn = usePromptTurn("release-notes", !!newest);
 
-  if (!showing) return null;
+  if (!turn || !newest) return null;
   return (
     <ReleaseNotesDialog
       notes={notes}

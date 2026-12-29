@@ -168,6 +168,7 @@ import {
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
 import { TackComposeCard } from "./agent/TackComposeCard";
 import { WalkthroughLayer } from "./walkthrough/WalkthroughLayer";
+import { usePromptTurn } from "./prompts/promptQueue";
 import { armTackDrag } from "./agent/tackCompose";
 import { openMarkerRenamePrompt } from "./timeline/markerRenamePrompt";
 import {
@@ -562,6 +563,10 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     ? !exportTerminal(exportState.job.state)
     : exportInProgress || exportState?.kind === "error" && !!exportState.onRetry;
   const backgroundExportActive = exportInProgress && exportState?.background === true;
+  // An export an agent started pops its panel in turn among the dialogs the
+  // app opens by itself; one the user started shows at once (ADR 0205).
+  const agentExportPanel = exportState?.job?.agent === true;
+  const agentExportTurn = usePromptTurn("export-panel", agentExportPanel && !backgroundExportActive && !agentMode);
   useEffect(notifyCommandRegistry, [exportEditLocked]);
   // A file the OS handed the app opens as File › Open's pick does. Refused at
   // once, not held, while Open is unavailable: a project replaced minutes
@@ -1225,7 +1230,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
           }}
         />
       )}
-      {!backgroundExportActive && !settingsOpen && exportPanel}
+      {!backgroundExportActive && !settingsOpen && (!agentExportPanel || agentExportTurn) && exportPanel}
       <PickOverlayHost />
       {settingsOpen && (
         <SettingsPanel

@@ -1,10 +1,11 @@
-import { createContext, useContext, type ReactNode, type RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { XIcon } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
+import { useModalLayer } from "./modalStack";
 
 interface AppDialogProps {
   /// Rendered as the <h2> inside <header> that the legacy panel CSS
@@ -31,8 +32,6 @@ interface AppDialogProps {
   initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }
-const DialogDepth = createContext(0);
-
 /// The one modal wrapper for every WeftCut dialog. Base UI supplies the
 /// portal, focus trap, Escape close, backdrop dismiss, and aria wiring.
 /// Callers conditionally render the whole dialog (mount == open), so `open`
@@ -47,30 +46,31 @@ export function AppDialog({
   children,
 }: AppDialogProps) {
   const { t } = useTranslation();
-  const depth = useContext(DialogDepth);
-  // Backdrop, then its popup one above; a dialog opened from a dialog takes
-  // the next pair up (app.css §Stacking owns the numbers and the why).
-  const layer = (above: number) => `calc(var(--layer-dialog) + ${depth * 2 + above})`;
+  // The last opened is on top wherever it is mounted (app.css §Stacking owns
+  // the numbers and the why).
+  const { top, zIndex } = useModalLayer();
   return (
-    <DialogDepth.Provider value={depth + 1}>
     <Dialog
       open
       modal
       disablePointerDismissal={onClose === undefined || !dismissOnPointerOutside}
-      onOpenChange={(open) => {
+      onOpenChange={(open, details) => {
+        // Base UI's Escape listener is on the document, so a dialog mounted
+        // beside the top one (not inside it) hears the same key.
+        if (!top && details.reason === "escape-key") return;
         // Undismissable dialogs (no onClose) ignore every close request —
         // Escape included — so `open` stays true until the caller unmounts.
         if (!open) onClose?.();
       }}
     >
       <DialogPortal>
-        {/* Match the legacy flat rgba(0,0,0,0.5) backdrop (no blur). */}
-        {/* Base UI omits nested backdrops by default. Each stacked app dialog
-            needs its own blocker above its parent's popup. */}
-        <DialogOverlay forceRender style={{ zIndex: layer(0) }} className="bg-black/50 supports-backdrop-filter:backdrop-blur-none" />
+        {/* One dimmer: the top dialog's backdrop covers the dialogs under it.
+            Matches the legacy flat rgba(0,0,0,0.5) backdrop (no blur).
+            `forceRender`: Base UI omits a nested dialog's backdrop. */}
+        {top && <DialogOverlay forceRender style={{ zIndex: zIndex(0) }} className="bg-black/50 supports-backdrop-filter:backdrop-blur-none" />}
         <DialogPrimitive.Popup
           {...(initialFocus && { initialFocus })}
-          style={{ zIndex: layer(1) }}
+          style={{ zIndex: zIndex(1) }}
           className={cn(
             // LANDMINE: centred by layout, not by a -50% translate. A translate
             // can land between device pixels, where a scroller's clip and a
@@ -100,6 +100,5 @@ export function AppDialog({
         </DialogPrimitive.Popup>
       </DialogPortal>
     </Dialog>
-    </DialogDepth.Provider>
   );
 }

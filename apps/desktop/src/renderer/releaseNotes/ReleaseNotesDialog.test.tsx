@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import "../i18n";
 
@@ -14,6 +14,7 @@ import { APP_SETTINGS_DEFAULTS } from "../../shared/app-settings";
 import { HelpMenu } from "../app/HelpMenu";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { LaunchReleaseNotes } from "./ReleaseNotesDialog";
+import { enqueuePrompt, promptsIdle } from "../prompts/promptQueue";
 
 const DIALOG = { name: "What's New in WeftCut 0.9.0" };
 const backdrop = () => document.querySelector('[data-slot="dialog-overlay"]')!;
@@ -30,6 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  expect(promptsIdle()).toBe(true);
   vi.unstubAllEnvs();
   useAppSettingsStore.setState({ settings: APP_SETTINGS_DEFAULTS, loaded: false });
 });
@@ -60,5 +62,32 @@ describe("release notes closing", () => {
 
     await user.click(backdrop());
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("release notes in the prompt queue", () => {
+  it("at launch, wait for the previous-session report to close", async () => {
+    const report = enqueuePrompt("previous-session", () => {});
+    render(<LaunchReleaseNotes />);
+    // The versions read is the witness that the notes know they have something to show.
+    await vi.waitFor(() => expect(window.api.app.versions).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole("dialog", DIALOG)).toBeNull();
+    act(() => report.done());
+    expect(await screen.findByRole("dialog", DIALOG)).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Got it" }));
+  });
+
+  it("from Help, show at once while a launch dialog holds the queue", async () => {
+    const report = enqueuePrompt("previous-session", () => {});
+    const user = userEvent.setup();
+    render(<HelpMenu />);
+    await user.click(screen.getByRole("button", { name: /Help/ }));
+    const item = await screen.findByText("What's New…");
+    await vi.waitFor(() => expect(item.closest("[aria-disabled='true'],[data-disabled]")).toBeNull());
+    await user.click(item);
+    expect(await screen.findByRole("dialog", DIALOG)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Got it" }));
+    report.done();
   });
 });

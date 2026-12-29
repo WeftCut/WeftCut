@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, renderHook } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 // A dispatched shortcut logs through IPC, which has no backend here.
@@ -8,7 +8,14 @@ vi.mock("../ipc", async (importActual) => ({
   logEmit: vi.fn(),
 }));
 
+import { useModalLayer } from "../components/modalStack";
 import { useEscapeRestoresPanel } from "./useEscapeRestoresPanel";
+
+/** An open modal as the stack sees it, without a dialog's own Escape. */
+function OpenModal() {
+  useModalLayer();
+  return null;
+}
 
 afterEach(() => {
   cleanup();
@@ -50,12 +57,11 @@ it("leaves Escape to a text field, an open popup, a dialog and whoever already u
   owner.addEventListener("keydown", (e) => e.preventDefault());
   press(owner);
 
-  const dialog = document.body.appendChild(document.createElement("div"));
-  dialog.className = "app-dialog";
+  const dialog = render(<OpenModal />);
   press();
   expect(restore).not.toHaveBeenCalled();
 
-  dialog.remove();
+  dialog.unmount();
   press();
   expect(restore).toHaveBeenCalledOnce();
 });

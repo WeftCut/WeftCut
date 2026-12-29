@@ -11,6 +11,7 @@ import { usePickSessionStore } from "../colorpick/pickColor";
 import { ACTION_DEFS } from "./defs";
 import { parseBinding } from "./match";
 import { setActiveRegion } from "../focus/focusRegionStore";
+import { useModalLayer } from "../components/modalStack";
 
 // useShortcuts only reaches `logEmit` for activity-log breadcrumbs; stub the
 // whole ipc surface so the dispatcher runs without a backend host (and keeps the
@@ -32,6 +33,12 @@ function Harness({
   overrides?: OverrideMap;
 }) {
   useShortcuts({ handlers, ...(overrides ? { overrides } : {}) });
+  return null;
+}
+
+/** An open modal as the stack sees it. */
+function OpenModal() {
+  useModalLayer();
   return null;
 }
 
@@ -559,8 +566,8 @@ describe("window routing", () => {
   it("blocks capture and bubble shortcuts until the last modal unmounts, even with focus outside", () => {
     const togglePlay = vi.fn(), zoomTimelineIn = vi.fn();
     render(<Harness handlers={{ togglePlay, zoomTimelineIn }} />);
-    const outer = render(<div className="app-dialog" role="dialog" />);
-    const inner = render(<div className="app-dialog" role="dialog" />);
+    const outer = render(<OpenModal />);
+    const inner = render(<OpenModal />);
     const press = () => {
       dispatchKey(document.body, " ");
       dispatchKey(document.body, "=");
