@@ -162,23 +162,24 @@ impl ProxyRecipe {
     ///
     /// Format: export master, source-resolution H.264 capped at 2160p, High
     /// profile, `-bf 0` (PTS=DTS), short fixed GOP, the colour tags asserted
-    /// with `+write_colr` so mediabunny reads a `colr` atom. See ADR 0011,
-    /// 0014 and docs/preview.md §Proxies. Rgb 8: the conversion to
-    /// `RGB_PROXY_COLOR` with tags to match.
+    /// with `+write_colr` so mediabunny reads a `colr` atom, pixels in the
+    /// source's stored orientation (`ffmpeg::command_with_threads`). Rgb
+    /// converts to `RGB_PROXY_COLOR` with tags to match. See ADR 0011, 0014
+    /// and docs/preview.md §Proxies.
     pub const fn full_version(self) -> u32 {
         match self {
-            Self::Ycbcr => 7,
-            Self::Rgb => 8,
+            Self::Ycbcr => 8,
+            Self::Rgb => 9,
         }
     }
 
     /// The quick proxy's version, bumped by the same rule. Recipe: 720p cap,
-    /// short scrub GOP (docs/preview.md §Proxies), colour tags and `colr` as
-    /// for the full proxy. Rgb 5: the conversion to `RGB_PROXY_COLOR`.
+    /// short scrub GOP (docs/preview.md §Proxies); colour tags, `colr`,
+    /// orientation and the Rgb conversion as for the full proxy.
     pub const fn quick_version(self) -> u32 {
         match self {
-            Self::Ycbcr => 4,
-            Self::Rgb => 5,
+            Self::Ycbcr => 5,
+            Self::Rgb => 6,
         }
     }
 }

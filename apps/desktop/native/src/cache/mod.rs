@@ -56,16 +56,17 @@ impl FilmstripSrc {
     /// The disk-LRU sweep treats anything else there as an older layout and
     /// deletes it.
     ///
-    /// The `-2` is the tile recipe: bump it whenever the tile's ffmpeg args
+    /// The `-3` is the tile recipe: bump it whenever the tile's ffmpeg args
     /// change what a tile looks like, so a strip never mixes tiles of two
-    /// recipes. 2 = converted to the JPEG matrix (`jobs/jpeg.rs`).
-    pub const DIR_NAMES: [&'static str; 3] = ["orig-2", "quick-2", "full-2"];
+    /// recipes. Current: converted to the JPEG matrix (`jobs/jpeg.rs`), in the
+    /// source's stored orientation (`ffmpeg::command_with_threads`).
+    pub const DIR_NAMES: [&'static str; 3] = ["orig-3", "quick-3", "full-3"];
 
     pub fn as_str(self) -> &'static str {
         match self {
-            FilmstripSrc::Orig => "orig-2",
-            FilmstripSrc::Quick => "quick-2",
-            FilmstripSrc::Full => "full-2",
+            FilmstripSrc::Orig => "orig-3",
+            FilmstripSrc::Quick => "quick-3",
+            FilmstripSrc::Full => "full-3",
         }
     }
 }
@@ -842,19 +843,19 @@ mod tests {
         use crate::state::ProxyRecipe;
         assert_eq!(
             layout.proxy("abc", ProxyRecipe::Ycbcr),
-            tmp.path().join("proxies").join("abc.full-p7.mp4"),
-        );
-        assert_eq!(
-            layout.quick_proxy("abc", ProxyRecipe::Ycbcr),
-            tmp.path().join("proxies").join("abc.quick-q4.mp4"),
-        );
-        assert_eq!(
-            layout.proxy("abc", ProxyRecipe::Rgb),
             tmp.path().join("proxies").join("abc.full-p8.mp4"),
         );
         assert_eq!(
-            layout.quick_proxy("abc", ProxyRecipe::Rgb),
+            layout.quick_proxy("abc", ProxyRecipe::Ycbcr),
             tmp.path().join("proxies").join("abc.quick-q5.mp4"),
+        );
+        assert_eq!(
+            layout.proxy("abc", ProxyRecipe::Rgb),
+            tmp.path().join("proxies").join("abc.full-p9.mp4"),
+        );
+        assert_eq!(
+            layout.quick_proxy("abc", ProxyRecipe::Rgb),
+            tmp.path().join("proxies").join("abc.quick-q6.mp4"),
         );
         assert_eq!(
             layout.thumbnail("abc", 5),
@@ -909,7 +910,7 @@ mod tests {
             tmp.path()
                 .join("filmstrip")
                 .join("abc")
-                .join("quick-2")
+                .join("quick-3")
                 .join("3")
                 .join("000007.jpg"),
         );

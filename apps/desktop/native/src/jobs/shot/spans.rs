@@ -330,7 +330,7 @@ fn scan_timeout(duration_us: i64) -> Duration {
 /// Decode `video` once, sampling a frame every `step_us`, and measure each.
 /// Frames arrive as PPM (`image2pipe`): raw rgb24 behind a few header bytes
 /// that carry the scaled size, which `scale=W:-2` decides from the source's
-/// storage size and rotation — so the reader never has to predict it.
+/// storage size — so the reader never has to predict it.
 async fn scan(video: &Path, duration_us: i64, step_us: i64) -> Result<Vec<Sample>> {
     if !ffmpeg_is_installed() {
         anyhow::bail!("ffmpeg not installed; cannot scan spans");

@@ -457,6 +457,109 @@ mod tests {
         );
     }
 
+    /// Every decoder reads a source's pixels as stored and ignores the rotation
+    /// its container declares, so a proxy must too, or preview and export draw
+    /// the proxied clip turned against its original (issue #422).
+    #[tokio::test]
+    async fn a_rotated_source_keeps_its_stored_orientation_in_both_proxies() {
+        if !ffmpeg_available() {
+            eprintln!("ffmpeg not on PATH — skipping rotated proxy smoke");
+            return;
+        }
+        let tmp = TempDir::new().unwrap();
+        let cache = CacheLayout::new(tmp.path().join("cache"));
+        cache.ensure_dirs().unwrap();
+
+        // Landscape, black with a white top-left corner, then declared as
+        // turned 90° the way a phone records portrait.
+        let plain = tmp.path().join("plain.mp4");
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("color=black:size=320x180:rate=30:duration=1,drawbox=x=0:y=0:w=80:h=45:color=white:t=fill")
+            .args(["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast"])
+            .arg(&plain)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success(), "plain fixture");
+        let rotated = tmp.path().join("rotated.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-display_rotation",
+                "90",
+                "-i",
+            ])
+            .arg(&plain)
+            .args(["-c", "copy"])
+            .arg(&rotated)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success(), "rotated fixture");
+        let declared = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+            .args(["stream_side_data=rotation", "-of", "csv=p=0"])
+            .arg(&rotated)
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&declared.stdout).contains("90"),
+            "the fixture declares a rotation: {}",
+            String::from_utf8_lossy(&declared.stdout)
+        );
+
+        let mut media = video_with_color(None, None, None, None);
+        media.path_abs = rotated;
+        media.file_hash_blake3 = "rotated".into();
+        let video = media.metadata.video.as_mut().unwrap();
+        (video.width, video.height, video.pix_fmt) = (320, 180, "yuv420p".into());
+
+        let full = run(&cache, &media).await.expect("full proxy");
+        // No GOP figure: the quick proxy transcodes rather than remuxes.
+        let quick = crate::jobs::quick_proxy::run(&cache, &media, None)
+            .await
+            .expect("quick proxy");
+        for proxy in [full, quick] {
+            let size = Command::new("ffprobe")
+                .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+                .args(["stream=width,height", "-of", "csv=p=0"])
+                .arg(&proxy)
+                .output()
+                .await
+                .unwrap();
+            let size = String::from_utf8_lossy(&size.stdout).trim().to_owned();
+            let (w, h) = size.split_once(',').expect("width,height");
+            let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+            assert!(
+                w > h,
+                "{} is stored {size}, not landscape like its source",
+                proxy.display()
+            );
+
+            // The proxy's stored pixels, read the way the decoders read them.
+            let corner = Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-noautorotate", "-i"])
+                .arg(&proxy)
+                .args(["-frames:v", "1", "-vf", "crop=8:8:0:0,format=gray"])
+                .args(["-f", "rawvideo", "-"])
+                .output()
+                .await
+                .unwrap();
+            assert_eq!(corner.stdout.len(), 64, "one 8×8 grey crop");
+            let mean = corner.stdout.iter().map(|&b| u32::from(b)).sum::<u32>() / 64;
+            assert!(
+                mean > 200,
+                "{} lost the white top-left corner (mean {mean})",
+                proxy.display()
+            );
+        }
+    }
+
     /// The proxy must stay color-readable to mediabunny: source ffprobe tags
     /// asserted on the encode + a colr atom in the mp4 (mediabunny never
     /// parses the SPS VUI). This is the integration guard for the machinery

@@ -541,6 +541,14 @@ Routes whose export needs an Export master build their proxies either way.
   preview toggles do not affect export. See
   [ADR 0011](adr/0011-export-master-vs-preview-proxy.md).
 
+Every source is drawn in its **stored orientation**, original and proxies
+alike. A rotation the container declares (a phone's portrait clip is stored
+landscape with a 90° display matrix) is applied nowhere: no decoder honours
+it, and every ffmpeg spawn passes `-noautorotate`
+(`ffmpeg::command_with_threads`), so proxies, thumbnails, filmstrip tiles and
+MCP frames match the original. Such a clip shows on its side until the user
+rotates its layer.
+
 ## Interaction
 
 The preview is not a selection surface. Under Selection, a click on the frame
