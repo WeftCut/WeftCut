@@ -101,6 +101,8 @@ export interface AppFloatProps {
   /// ✕, and Escape while focus is inside the card. Omit while the card must
   /// stay (a save in flight); it then has no ✕ and Escape passes through.
   onClose?: (() => void) | undefined;
+  /// More header buttons, before ✕: `app-float-icon` buttons in tooltips.
+  headerActions?: ReactNode;
   className?: string | undefined;
   "data-testid"?: string | undefined;
   children: ReactNode;
@@ -113,6 +115,7 @@ export function AppFloat({
   placement = "right-start",
   placeKey,
   onClose,
+  headerActions,
   className,
   "data-testid": testId,
   children,
@@ -281,6 +284,7 @@ export function AppFloat({
               </button>
             </AppTooltip>
           )}
+          {headerActions}
           {onClose && (
             <AppTooltip label={t("modal.close")}>
               <button type="button" className="app-float-icon" onClick={onClose} aria-label={t("modal.close")}>

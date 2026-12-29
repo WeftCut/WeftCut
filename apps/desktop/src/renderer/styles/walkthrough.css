@@ -58,3 +58,145 @@
   color: var(--muted-foreground);
   font-size: var(--font-size-caption);
 }
+
+/* A walkthrough the app shows can fold to the pill below. Its card arrives
+   with a short rise on each step and on unfolding; an agent's card does
+   not move. `translate`, not `transform`: the inline placement owns that. */
+.app-float.walkthrough-card-collapsible {
+  animation: walkthrough-arrive var(--transition-base) both;
+}
+
+.walkthrough-detail {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--ui-px));
+}
+
+.walkthrough-detail-summary {
+  display: flex;
+  align-items: center;
+  gap: calc(4 * var(--ui-px));
+  width: fit-content;
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  list-style: none;
+  user-select: none;
+  border-radius: var(--radius-control);
+  transition: color var(--transition-fast);
+}
+
+/* Over `.app-float`'s cursor reset for no-drag content. */
+.app-float .walkthrough-detail > .walkthrough-detail-summary {
+  cursor: pointer;
+}
+
+.walkthrough-detail-summary::-webkit-details-marker {
+  display: none;
+}
+
+.walkthrough-detail-summary:hover,
+.walkthrough-detail[open] > .walkthrough-detail-summary {
+  color: var(--foreground);
+}
+
+.walkthrough-detail-summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.walkthrough-detail-chevron {
+  flex-shrink: 0;
+  transition: transform var(--transition-fast);
+}
+
+.walkthrough-detail[open] > .walkthrough-detail-summary .walkthrough-detail-chevron {
+  transform: rotate(90deg);
+}
+
+/* Long text scrolls inside its well; the card keeps its size. */
+.walkthrough-detail-body {
+  margin: 0;
+  max-height: calc(180 * var(--ui-px));
+  overflow: auto;
+  padding: calc(8 * var(--ui-px)) calc(10 * var(--ui-px));
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The folded walkthrough: out of the way in the corner above the status
+   bar, nothing dimmed, nothing marked. */
+.walkthrough-pill {
+  position: fixed;
+  z-index: calc(var(--layer-walkthrough) + 1);
+  right: calc(16 * var(--ui-px));
+  bottom: calc(48 * var(--ui-px));
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  max-width: calc(220 * var(--ui-px));
+  padding: calc(4 * var(--ui-px)) calc(10 * var(--ui-px));
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  box-shadow: var(--shadow-menu);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+  animation: walkthrough-arrive var(--transition-base) both;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.walkthrough-pill:hover {
+  color: var(--foreground);
+  border-color: var(--border);
+}
+
+.walkthrough-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-menu), var(--focus-ring);
+}
+
+.walkthrough-pill-count {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.walkthrough-pill-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The step's button saying it is done, and its label coming back. */
+.walkthrough-action-swap {
+  animation: walkthrough-swap var(--transition-fast) both;
+}
+
+@keyframes walkthrough-swap {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes walkthrough-arrive {
+  from {
+    opacity: 0;
+    translate: 0 calc(4 * var(--ui-px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-float.walkthrough-card-collapsible,
+  .walkthrough-pill,
+  .walkthrough-action-swap {
+    animation: none;
+  }
+}

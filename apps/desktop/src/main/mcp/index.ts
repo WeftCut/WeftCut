@@ -72,7 +72,15 @@ export interface McpHostCompanion {
 export type McpHostOptions = Omit<McpServerOptions, 'companionLink'> & {
   sessionReaper?: SessionReaperOptions
   companion?: McpHostCompanion
+  /** What `connectionSnapshot()` answers changed: a client connected or
+   *  disconnected, began or stopped listening, or the host closed — at once;
+   *  a client's `last_activity_at` — at most once per `CONNECTION_ACTIVITY_PUSH_MS`. */
+  onConnectionsChanged?: (snapshot: AgentConnectionSnapshot) => void
 }
+
+/** A client mid-task makes several requests a second, each moving its
+ *  `last_activity_at`; the panel shows that time to the second. */
+export const CONNECTION_ACTIVITY_PUSH_MS = 1_000
 
 export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}): Promise<McpHost> {
   let auth: McpAuth = loadOrInitAuth()
@@ -89,7 +97,43 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
       id: c.id, client: c.client, hostProcess: hosts.get(c.id)?.hostProcess ?? null, sessions: hosts.get(c.id)?.sessions ?? new Set(),
     })),
     userMessages: (readers) => opts.getTsHost?.()?.agent?.tacks.userMessages(readers) ?? [],
+    listeningChanged: () => connectionsChanged(),
   })
+  let available = true
+  let url = ''
+  const connectionSnapshot = (): AgentConnectionSnapshot => {
+    const heard = new Set(inbox.listening().flatMap((l) => l.connections))
+    return { available, url, connections: [...connections.values()].map((c) => ({ ...c, listening: heard.has(c.id) })) }
+  }
+  // The push: one per synchronous burst (a wait that replaces another ends one
+  // and opens one in the same turn), and never the same snapshot twice.
+  let pushQueued = false
+  let activityPush: ReturnType<typeof setTimeout> | null = null
+  let pushed = ''
+  const push = (): void => {
+    pushQueued = false
+    if (activityPush !== null) { clearTimeout(activityPush); activityPush = null }
+    if (!opts.onConnectionsChanged) return
+    const snapshot = connectionSnapshot()
+    const key = JSON.stringify(snapshot)
+    if (key === pushed) return
+    pushed = key
+    try {
+      opts.onConnectionsChanged(snapshot)
+    } catch (err) {
+      console.error('[mcp] connections push failed', err)
+    }
+  }
+  const connectionsChanged = (): void => {
+    if (!opts.onConnectionsChanged || pushQueued) return
+    pushQueued = true
+    queueMicrotask(push)
+  }
+  const activityChanged = (): void => {
+    if (!opts.onConnectionsChanged || activityPush !== null || pushQueued) return
+    activityPush = setTimeout(push, CONNECTION_ACTIVITY_PUSH_MS)
+    activityPush.unref?.()
+  }
   /** Per session: whether its standalone SSE stream is open, when that last
    *  changed, and when the last request arrived — the liveness the reaper below
    *  reads. `never` = the client has not opened a stream (yet). Kept here rather
@@ -101,7 +145,6 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
   // one that set the record may change it back.
   let streamSeq = 0
   const reaper = { ...REAPER_DEFAULTS, ...(opts.sessionReaper ?? {}) }
-  let available = true
   const log = opts.log ?? NO_MCP_LOG
 
   /** One transport-lifecycle row. Every row this producer writes is `Mcp`, so
@@ -184,7 +227,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
     let transport = sid ? transports.get(sid) : undefined
     if (transport) {
       const client = connections.get(sid!)
-      if (client) client.last_activity_at = new Date().toISOString()
+      if (client) { client.last_activity_at = new Date().toISOString(); activityChanged() }
       const live = streams.get(sid!)
       if (live) live.lastRequestAt = Date.now()
       // The standalone SSE stream is the session's liveness: note it opening,
@@ -236,6 +279,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
         connections.delete(connectionId)
         hosts.delete(connectionId)
         inbox.changed()
+        connectionsChanged()
         opts.getTsHost?.()?.agent?.end('disconnected', connectionId)
         // `Debug`, not `Info`: a client reconnecting is routine, and at `Info` it
         // would flood the console's default filter.
@@ -285,6 +329,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
         const now = new Date().toISOString()
         connections.set(connectionId, { id: connectionId, client: client?.name ?? 'MCP', version: client?.version ?? '', connected_at: now, last_activity_at: now })
         inbox.changed()
+        connectionsChanged()
         const who = client ? `${client.name}/${client.version ?? '?'}` : 'unknown'
         emitLifecycle('info', { kind: 'System' }, `MCP client connected: ${who}`, {
           ...(client ? { client_info: client } : {}),
@@ -336,7 +381,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
   auth = { ...auth, port }
   saveAuth(auth)
 
-  const url = `http://127.0.0.1:${port}/mcp`
+  url = `http://127.0.0.1:${port}/mcp`
   const companionLink = opts.companion?.link(url) ?? null
   console.log(`[mcp] listening ${url}`)
   // Pre-workspace by construction — the host binds at `app.whenReady()` — so
@@ -356,10 +401,7 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
   }
 
   return {
-    connectionSnapshot(): AgentConnectionSnapshot {
-      const heard = new Set(inbox.listening().flatMap((l) => l.connections))
-      return { available, url, connections: [...connections.values()].map((c) => ({ ...c, listening: heard.has(c.id) })) }
-    },
+    connectionSnapshot,
     getInfo(): McpInfoView {
       return { bind: `127.0.0.1:${port}`, url, bearer_token: auth.token }
     },
@@ -382,6 +424,8 @@ export async function startMcpHost(backend: Backend, opts: McpHostOptions = {}):
       inbox.close()
       for (const t of transports.values()) await t.close().catch(() => {})
       http.close()
+      // Before `close` resolves: the closes above only queued it.
+      push()
     },
   }
 }

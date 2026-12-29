@@ -212,6 +212,10 @@ export interface AgentConnectionSnapshot {
   url: string
   connections: AgentConnection[]
 }
+/** The IPC that answers an `AgentConnectionSnapshot`. */
+export const AGENT_CONNECTIONS_CHANNEL = 'agent_connections'
+/** Main's push of a new `AgentConnectionSnapshot` (`McpHostOptions.onConnectionsChanged`). */
+export const AGENT_CONNECTIONS_EVENT = 'agent_connections:changed'
 /** A delta against from_revision; a gap is repaired with a fresh snapshot. */
 export interface AgentActivityUpdate extends AgentActivitySnapshot {
   from_revision: number

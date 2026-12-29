@@ -1,11 +1,15 @@
 // The editor's half of `project://ui` and `show_walkthrough`
 // (`main/mcp/editorUi.ts`): it answers main's asks, and draws the walkthrough
-// an agent sent — a mark around what the step points at and a card beside it.
-// The mark takes no pointer events and the card is an `AppFloat` (ADR 0191),
-// so the user works the app under both.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+// showing — a mark around what the step points at and a card beside it, or a
+// pill in the corner while a collapsible one is folded. The mark takes no
+// pointer events and the card is an `AppFloat` (ADR 0191), so the user works
+// the app under both.
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { ChevronRightIcon, MinusIcon, Signpost } from "lucide-react";
+import { AppIcon } from "@/components/AppIcon";
+import { AppTooltip } from "@/components/AppTooltip";
 import { Button } from "@/components/ui/button";
 import {
   EDITOR_UI_ANSWER,
@@ -16,7 +20,6 @@ import {
   type EditorUiRefusal,
   type EditorUiReport,
   type WalkthroughShown,
-  type WalkthroughStep,
 } from "../../shared/editorUi";
 import type { PanelKind } from "../../shared/panelKinds";
 import { listen } from "../bridge/events";
@@ -31,8 +34,10 @@ import {
   dismissWalkthrough,
   nextWalkthroughStep,
   previousWalkthroughStep,
+  setWalkthroughCollapsed,
   showWalkthrough,
   useWalkthroughStore,
+  type AppWalkthroughStep,
   type ShownWalkthrough,
 } from "./walkthroughStore";
 
@@ -43,6 +48,8 @@ const NOT_LOADED: EditorUiRefusal = {
 
 /// Clear of the subject's own outline and focus ring.
 const MARK_PAD_PX = 4;
+/// How long a step's button says it is done before its label comes back.
+const ACTION_DONE_MS = 1500;
 
 type Answer = { result: EditorUiReport | WalkthroughShown } | { refusal: EditorUiRefusal };
 
@@ -57,7 +64,7 @@ function answerAsk(ask: EditorUiAsk, ctx: AnchorContext, view: EditorUiReport["v
 
 /// The step's anchor as it stands now, followed while the step shows: a panel
 /// opens, a clip scrolls into the mounted window, a strip overflows.
-function useResolvedAnchor(step: WalkthroughStep, ctx: AnchorContext): ResolvedAnchor {
+function useResolvedAnchor(step: AppWalkthroughStep, ctx: AnchorContext): ResolvedAnchor {
   const resolve = (): ResolvedAnchor => {
     if (step.anchor === null) return CARD_ONLY;
     const r = resolveAnchor(step.anchor, "anchor", ctx);
@@ -119,6 +126,66 @@ interface StepProps {
   onOpenPanel: ((kind: PanelKind) => void) | undefined;
 }
 
+/// A folded walkthrough: where the user is, and whose it is. A click unfolds it.
+function WalkthroughPill({ shown, pillRef }: { shown: ShownWalkthrough; pillRef: Ref<HTMLButtonElement> }) {
+  const { t } = useTranslation();
+  const at = { step: shown.index + 1, steps: shown.steps.length };
+  return createPortal(
+    <button
+      ref={pillRef}
+      type="button"
+      className="walkthrough-pill"
+      data-testid="walkthrough-pill"
+      aria-label={t("walkthrough.expand", at)}
+      onClick={() => setWalkthroughCollapsed(false)}
+    >
+      <AppIcon icon={Signpost} size="caption" aria-hidden />
+      <span className="walkthrough-pill-count">{`${at.step}/${at.steps}`}</span>
+      <span className="walkthrough-pill-from">{shown.client}</span>
+    </button>,
+    document.body,
+  );
+}
+
+function WalkthroughDetail({ detail }: { detail: NonNullable<AppWalkthroughStep["detail"]> }) {
+  return (
+    <details className="walkthrough-detail">
+      <summary className="walkthrough-detail-summary" data-float-no-drag>
+        <AppIcon icon={ChevronRightIcon} size="body" className="walkthrough-detail-chevron" aria-hidden />
+        {detail.summary}
+      </summary>
+      {/* Selectable: a press inside selects text instead of dragging the card. */}
+      <pre className="walkthrough-detail-body" data-float-no-drag>{detail.body}</pre>
+    </details>
+  );
+}
+
+function WalkthroughAction({ action }: { action: NonNullable<AppWalkthroughStep["action"]> }) {
+  // A count, not a flag: a second press while it says done starts the moment again.
+  const [presses, setPresses] = useState(0);
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (presses === 0) return;
+    const timer = setTimeout(() => setDone(false), ACTION_DONE_MS);
+    return () => clearTimeout(timer);
+  }, [presses]);
+  const onClick = () => {
+    action.run();
+    if (action.doneLabel === undefined) return;
+    setDone(true);
+    setPresses((n) => n + 1);
+  };
+  const showDone = done && action.doneLabel !== undefined;
+  return (
+    <Button variant="secondary" size="lg" onClick={onClick} data-testid="walkthrough-action" data-done={showDone || undefined}>
+      {/* Fades in on a swap only, never when the step first shows. */}
+      <span key={showDone ? "done" : "label"} className={presses > 0 ? "walkthrough-action-swap" : undefined} aria-live="polite">
+        {showDone ? action.doneLabel : action.label}
+      </span>
+    </Button>
+  );
+}
+
 function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
   const { t } = useTranslation();
   const step = shown.steps[shown.index]!;
@@ -133,7 +200,37 @@ function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
     });
   }, [command]);
 
+  // Folding and unfolding hand the keyboard across: the control that undoes
+  // the move takes the focus when nothing else holds it. A card leaving gives
+  // the focus back where it came from first (`AppFloat`), and that wins.
+  const pillRef = useRef<HTMLButtonElement | null>(null);
+  const collapseRef = useRef<HTMLButtonElement | null>(null);
+  const wasCollapsed = useRef(shown.collapsed);
+  useLayoutEffect(() => {
+    if (wasCollapsed.current === shown.collapsed) return;
+    wasCollapsed.current = shown.collapsed;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    (shown.collapsed ? pillRef : collapseRef).current?.focus({ preventScroll: true });
+  }, [shown.collapsed]);
+
+  if (shown.collapsed) return <WalkthroughPill shown={shown} pillRef={pillRef} />;
+
   const last = shown.index + 1 >= shown.steps.length;
+  const collapse = shown.collapsible && (
+    <AppTooltip label={t("walkthrough.collapse")}>
+      <button
+        ref={collapseRef}
+        type="button"
+        className="app-float-icon"
+        onClick={() => setWalkthroughCollapsed(true)}
+        aria-label={t("walkthrough.collapse")}
+        data-testid="walkthrough-collapse"
+      >
+        <AppIcon icon={MinusIcon} size="body" aria-hidden />
+      </button>
+    </AppTooltip>
+  );
   return (
     <>
       {element !== null && <WalkthroughMark subject={element} />}
@@ -142,7 +239,8 @@ function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
         anchor={element}
         placement="bottom-start"
         onClose={dismissWalkthrough}
-        className="walkthrough-card"
+        headerActions={collapse}
+        className={shown.collapsible ? "walkthrough-card walkthrough-card-collapsible" : "walkthrough-card"}
         data-testid="walkthrough-card"
       >
         {drawn.label !== undefined && (
@@ -152,6 +250,8 @@ function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
           </p>
         )}
         <p className="walkthrough-text">{step.text}</p>
+        {step.detail !== undefined && <WalkthroughDetail detail={step.detail} />}
+        {step.action !== undefined && <WalkthroughAction action={step.action} />}
         {closedPanel !== null && onOpenPanel && (
           <Button variant="secondary" size="lg" onClick={() => onOpenPanel(closedPanel)}>
             {t("walkthrough.open_panel", { panel: t(`dock_workspace.panels.${closedPanel}`) })}

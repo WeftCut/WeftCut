@@ -1057,6 +1057,8 @@ const zhCN: Resources = {
     next: "下一步",
     done: "完成",
     open_panel: "打开{{panel}}面板",
+    collapse: "收起",
+    expand: "展开第 {{step}} 步，共 {{steps}} 步",
   },
   dialogs: {
     save_title: "项目另存为",

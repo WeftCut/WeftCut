@@ -39,6 +39,7 @@ import { nodeAtomicWriteIo, renameWithRetry, writeFileAtomic } from './atomicWri
 import { VLM_ENDPOINT_KEY_TAG, type VlmDescribeSettings } from '../shared/vlm-config.js'
 import { PLAYHEAD_READ_EVENT, PLAYHEAD_REPORT } from '../shared/editorPlayhead.js'
 import { EDITOR_UI_ANSWER, EDITOR_UI_ASK_EVENT } from '../shared/editorUi.js'
+import { AGENT_CONNECTIONS_CHANNEL, AGENT_CONNECTIONS_EVENT } from '../shared/agent-activity.js'
 import { stdioEntry } from '../shared/agentHosts.js'
 import { motifProtocolHandler, registerMotifProtocol } from './motif/protocol.js'
 import { installMotifCaptureSession } from './motif/captureSession.js'
@@ -1570,6 +1571,7 @@ void app.whenReady().then(async () => {
       mount: (appExpress, deps) => mountCompanionRoutes(appExpress, hub, pageKey, deps),
       link: (mcpUrl) => `${mcpUrl.replace(/\/mcp$/, '/companion')}#k=${pageKey}`,
     },
+    onConnectionsChanged: (snapshot) => emitToRenderer(AGENT_CONNECTIONS_EVENT, snapshot),
     getTsHost: () => tsHost,
     getSpeech,
     getVlm,
@@ -2021,7 +2023,7 @@ void app.whenReady().then(async () => {
     }
     if (channel === 'motif_bake_snapshot') return motifBakes!.snapshot()
     if (channel === 'motif_capture_diagnostics') return capturer.diagnostics(args?.reset === true)
-    if (channel === 'agent_connections') return mcpHost.connectionSnapshot()
+    if (channel === AGENT_CONNECTIONS_CHANNEL) return mcpHost.connectionSnapshot()
     if (channel === COMPUTE_JOBS_SNAPSHOT_CHANNEL) return computeJobs!.snapshot()
     if (channel === COMPUTE_JOB_CANCEL_CHANNEL) return computeJobs!.cancel(String((args as { job_id?: unknown })?.job_id ?? ''))
     if (channel === 'agent_activity_snapshot' || channel === 'agent_unlock_history') {
