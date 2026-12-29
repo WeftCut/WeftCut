@@ -415,7 +415,7 @@ export const CONTENT_CATALOG: readonly ContentItem[] = [
     license: { name: "MIT; footage and music under their own licences", upstreamUrl: "https://github.com/WeftCut/example-project" },
     platforms: everyPlatform({
       url: "https://github.com/WeftCut/example-project/releases/download/agent-interact-v1/Threads.wcpk",
-      sha256: "68b86ad23f900f748afdbca79a99b45cb4d790674397db5e18f9a6b72619ee90",
+      sha256: "3bd917d03e4fbe68a0e860fcd7e5be5acafea7907d5fcc3a2cce6b3da0a2661f",
       bytes: 190998989,
       archive: "none",
       entryPath: "Threads.wcpk",
@@ -432,7 +432,7 @@ export const CONTENT_CATALOG: readonly ContentItem[] = [
     license: { name: "MIT; footage and music under their own licences", upstreamUrl: "https://github.com/WeftCut/example-project" },
     platforms: everyPlatform({
       url: "https://github.com/WeftCut/example-project/releases/download/agent-interact-v1/Threads-materials.wcpk",
-      sha256: "30ab831a4f86fa945ca8ea3320f42c75ef35550f9df86e01af558ce7394670c4",
+      sha256: "8b06d8b62c4ec42e31e542ce9c83ee02116ac593ba4f786cc57d63c339a22ea4",
       bytes: 190760159,
       archive: "none",
       entryPath: "Threads-materials.wcpk",
