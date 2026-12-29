@@ -408,13 +408,13 @@ export const CONTENT_CATALOG: readonly ContentItem[] = [
   {
     id: "threads-finished",
     kind: "example-project",
-    version: "threads-v1",
+    version: "agent-interact-v1",
     labelKey: "content_example_threads_finished",
     // The repository is MIT; footage and music keep their own licences, listed
     // in its credits.
     license: { name: "MIT; footage and music under their own licences", upstreamUrl: "https://github.com/WeftCut/example-project" },
     platforms: everyPlatform({
-      url: "https://github.com/WeftCut/example-project/releases/download/threads-v1/Threads.wcpk",
+      url: "https://github.com/WeftCut/example-project/releases/download/agent-interact-v1/Threads.wcpk",
       sha256: "68b86ad23f900f748afdbca79a99b45cb4d790674397db5e18f9a6b72619ee90",
       bytes: 190998989,
       archive: "none",
@@ -425,13 +425,13 @@ export const CONTENT_CATALOG: readonly ContentItem[] = [
   {
     id: "threads-materials",
     kind: "example-project",
-    version: "threads-v1",
+    version: "agent-interact-v1",
     labelKey: "content_example_threads_materials",
     // The repository is MIT; footage and music keep their own licences, listed
     // in its credits.
     license: { name: "MIT; footage and music under their own licences", upstreamUrl: "https://github.com/WeftCut/example-project" },
     platforms: everyPlatform({
-      url: "https://github.com/WeftCut/example-project/releases/download/threads-v1/Threads-materials.wcpk",
+      url: "https://github.com/WeftCut/example-project/releases/download/agent-interact-v1/Threads-materials.wcpk",
       sha256: "30ab831a4f86fa945ca8ea3320f42c75ef35550f9df86e01af558ce7394670c4",
       bytes: 190760159,
       archive: "none",
