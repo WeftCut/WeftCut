@@ -213,6 +213,27 @@ test.describe('export range + audio settings (Electron)', () => {
     expect(dominantTone(pcm, 1, cands)).toBe(toneHz(2)) // source 2 s -> 640 Hz
   })
 
+  test('a range starting on a frame whose time rounds down shows each of its frames once', async () => {
+    test.setTimeout(240000)
+    test.skip(!existsSync(VIDEO_SOURCE), `video source not found at ${VIDEO_SOURCE}`)
+    // At 30 fps frame 1 sits at 33333.33 µs and frame 8 at 266666.67 µs: the
+    // grid stores 33333 and 266667. The range holds frames 1 to 7.
+    const gridUs = (frame: number) => Math.round((frame * 1_000_000) / 30)
+    const output = path.join(tmpDir('weftcut-e2e-range-'), 'range-frames.mp4')
+
+    const { perf } = await bootAndExport({
+      output, source: VIDEO_SOURCE, settings: { hwAccel: 'software' },
+      range: { startUs: gridUs(1), endUs: gridUs(8) },
+    })
+
+    expect(perf).not.toBeNull()
+    expect(perf!.totalFrames).toBe(7)
+    const outputs = [0, 1, 2, 3, 4, 5, 6]
+    const report = analyze({ output, source: VIDEO_SOURCE, samples: outputs, window: 3 })
+    expect(report.samples.map((s: { best_match_index: number }) => s.best_match_index),
+      'output frame i shows source frame 1 + i').toEqual(outputs.map(i => i + 1))
+  })
+
   // ── Sub-frame audio: the slipped-sync case (ADR 0038) ──────────────────────
   // A linked A/V pair whose edges are shared frames and whose SOUND is slipped in
   // its source window by a whole number of 48 kHz samples that is half a frame:

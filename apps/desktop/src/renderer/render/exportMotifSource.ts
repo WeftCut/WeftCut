@@ -5,7 +5,7 @@ import { motifLayersToBake } from "./exportBake";
 import { motifFrameDescriptor } from "./motifs/motifFrameDescriptor";
 import { tInLayerUsForLayerLocalFrame } from "./motifs/motifFrames";
 import { acquireMotifFrame } from "./motifs/motifFrameSource";
-import { frameTimeUs } from "./worker/frameGrid";
+import type { ExportGrid } from "./worker/frameGrid";
 import type { MotifReadTask } from "./worker/motifStream";
 
 /** Uses the same composition-frame selection as the compositor, including
@@ -40,6 +40,6 @@ export function planExportMotifFrame(
   });
 }
 
-export function exportMotifPlanner(summary: ProjectSummary, startUs: number, fpsNum: number, fpsDen: number, finalizationToken?: string) {
-  return (index: number) => planExportMotifFrame(summary, frameTimeUs(startUs, index, fpsNum, fpsDen), finalizationToken);
+export function exportMotifPlanner(summary: ProjectSummary, grid: Pick<ExportGrid, "timeUs">, finalizationToken?: string) {
+  return (index: number) => planExportMotifFrame(summary, grid.timeUs(index), finalizationToken);
 }
