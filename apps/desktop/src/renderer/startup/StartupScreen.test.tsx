@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { RecentEntry } from "../ipc";
+import type { ExampleStatus, RecentEntry } from "../ipc";
 
 const RECENTS: RecentEntry[] = Array.from({ length: 6 }, (_, i) => ({
   path: `/home/u/Videos/Project ${i}`,
@@ -25,7 +25,7 @@ const ipc = vi.hoisted(() => ({
   projectPackCancel: vi.fn(async () => true),
   projectOpen: vi.fn(),
   projectUnpack: vi.fn(),
-  exampleProjectsStatus: vi.fn(async () => []),
+  exampleProjectsStatus: vi.fn(async (): Promise<ExampleStatus[]> => []),
 }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 /// What the screen hands the file-open requests hook on its latest render.
@@ -53,7 +53,6 @@ import { PackFailure } from "../../shared/projectPack";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { APP_SETTINGS_DEFAULTS } from "../../shared/app-settings";
 import { useExampleProjectsStore } from "../examples/exampleProjectsStore";
-import type { ExampleStatus } from "../ipc";
 
 /// Renders the screen and waits for the recents to load; returns the toggle.
 async function renderScreen(): Promise<HTMLElement> {
