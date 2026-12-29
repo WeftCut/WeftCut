@@ -64,16 +64,22 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Room for the progress line, its bar and the hint under it, held whether or
- * not they show; pushed down with the actions so both cards line up. */
-.example-card-status {
+/* Pushed to the bottom so both cards line up; tall enough for the progress
+ * line, its bar and the hint, which stand where the buttons were. */
+.example-card-footer {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: calc(4 * var(--ui-px));
+  gap: calc(8 * var(--ui-px));
   min-height: calc(56 * var(--ui-px));
   margin-top: auto;
   padding-top: calc(6 * var(--ui-px));
+}
+
+.example-card-status {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--ui-px));
 }
 
 .example-card-status > * {
@@ -112,7 +118,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: calc(8 * var(--ui-px));
-  min-height: calc(30 * var(--ui-px));
 }
 
 .example-card-remove {

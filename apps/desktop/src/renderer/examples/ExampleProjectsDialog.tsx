@@ -135,6 +135,7 @@ function ExampleCard({ id, status }: { id: ExampleId; status: ExampleStatus | nu
   // starts working; Cancel takes the focus so the keyboard stays in the card.
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const working = progress !== null;
+  const removable = pack === "cached" && !working;
   useLayoutEffect(() => {
     const active = document.activeElement;
     if (working && (active === null || active === document.body)) cancelRef.current?.focus({ preventScroll: true });
@@ -178,10 +179,11 @@ function ExampleCard({ id, status }: { id: ExampleId; status: ExampleStatus | nu
       <p className="example-card-meta">
         {status === null ? "\u00a0" : working ? size : t("examples.size_state", { size, state: packStateLabel(t, status) })}
       </p>
-      {/* Always laid out, so the card keeps its height whichever state it shows. */}
-      <div className="example-card-status">
+      {/* Progress and the buttons share one slot sized for the progress, so
+          the card keeps its height whichever of them it shows. */}
+      <div className="example-card-footer">
         {progress !== null ? (
-          <>
+          <div className="example-card-status">
             <div className="example-card-progress-line">
               <span id={progressId} role="status">{progressLabel}</span>
               <Button ref={cancelRef} variant="ghost" size="sm" onClick={() => cancelExample(id)}>{t("examples.cancel")}</Button>
@@ -199,17 +201,19 @@ function ExampleCard({ id, status }: { id: ExampleId; status: ExampleStatus | nu
             {opening && latest && progress.kind === "download" && (
               <p className="example-card-hint">{t("examples.opens_when_done")}</p>
             )}
-          </>
+          </div>
         ) : problemLine !== null ? (
           <p className="example-card-problem" role="alert">{problemLine}</p>
         ) : null}
-      </div>
-      <div className="example-card-actions">
-        {actions}
-        {status?.pack.state === "cached" && !working && (
-          <button type="button" className="example-card-remove" onClick={() => void removeExampleDownload(id)}>
-            {t("examples.remove_download")}
-          </button>
+        {(actions !== null || removable) && (
+          <div className="example-card-actions">
+            {actions}
+            {removable && (
+              <button type="button" className="example-card-remove" onClick={() => void removeExampleDownload(id)}>
+                {t("examples.remove_download")}
+              </button>
+            )}
+          </div>
         )}
       </div>
     </section>
