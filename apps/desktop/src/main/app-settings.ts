@@ -12,6 +12,7 @@ import { changeExportPresets, readExportPresets, exportPresetLibrary, DEFAULT_EX
 import { changePausePresets, readPausePresets } from '../shared/pause-presets'
 import { readPreviewGridSettings } from '../shared/preview-grid'
 import { readRecordingSettings } from '../shared/recording'
+import { isExampleId, readExampleRecord, readExampleRecords } from '../shared/exampleProjects'
 import { isLayoutTheme, readLayoutTheme } from '../shared/layout-theme'
 import { readResourcePolicy, patchResourcePolicy, resolveResourcePolicy, DEFAULT_RESOURCE_POLICY } from '../shared/resource-policy'
 import { patchPerformanceSettings, readPerformanceSettings } from '../shared/performance-settings'
@@ -112,6 +113,7 @@ export function createAppSettingsStore(deps: PerformanceEnvironment & { cores?: 
       dismissed_notices: readNoticeCodes(parsed.dismissed_notices),
       release_notes_seen_version: typeof parsed.release_notes_seen_version === 'string' && parsed.release_notes_seen_version !== ''
         ? parsed.release_notes_seen_version : undefined,
+      example_projects: readExampleRecords(parsed.example_projects),
       layout_theme: readLayoutTheme(parsed.layout_theme),
       resource_policy: readResourcePolicy(parsed.resource_policy),
       performance: budgets ? resolvePerformanceBudgets(budgets, calibration) : readPerformanceSettings(parsed.performance),
@@ -317,6 +319,14 @@ export function createAppSettingsStore(deps: PerformanceEnvironment & { cores?: 
       if (patch.release_notes_seen_version !== undefined) {
         if (typeof patch.release_notes_seen_version !== 'string' || patch.release_notes_seen_version === '') throw new Error('Invalid release notes version')
         current.release_notes_seen_version = patch.release_notes_seen_version
+      }
+      if (patch.example_project_change !== undefined) {
+        const { id, record } = patch.example_project_change ?? {}
+        if (!isExampleId(id)) throw new Error('Invalid example project')
+        const read = record === null ? null : readExampleRecord(record)
+        if (record !== null && !read) throw new Error('Invalid example project record')
+        const { [id]: _replaced, ...rest } = current.example_projects ?? {}
+        current.example_projects = readExampleRecords(read ? { ...rest, [id]: read } : rest)
       }
       if (patch.dismiss_notice !== undefined) {
         if (typeof patch.dismiss_notice !== 'string' || patch.dismiss_notice === '') throw new Error('Invalid notice code')

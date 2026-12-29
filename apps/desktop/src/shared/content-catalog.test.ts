@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONTENT_CATALOG } from "./content-catalog";
 import { contentPlatformKey, type ContentItem } from "./content-download";
+import { EXAMPLE_IDS } from "./exampleProjects";
 
 // The catalog is a supply-chain surface: every entry must stay pinned
 // (immutable versioned URL + exact bytes + SHA-256) so a drive-by "bump the
@@ -10,10 +11,13 @@ import { contentPlatformKey, type ContentItem } from "./content-download";
 const allArtifacts = CONTENT_CATALOG.flatMap((item) =>
   Object.entries(item.platforms).map(([platform, artifact]) => ({
     id: item.id,
+    kind: item.kind,
     platform,
     artifact,
   })),
 );
+/** Artifacts an engine config reads; an example pack fills no field. */
+const engineArtifacts = allArtifacts.filter((a) => a.kind !== "example-project");
 
 describe("content catalog pinning invariants", () => {
   it("ids are unique and every item covers at least one platform", () => {
@@ -71,8 +75,8 @@ describe("content catalog pinning invariants", () => {
     }
   });
 
-  it("every artifact names at least one field, and its entry point is one of them", () => {
-    for (const { id, platform, artifact } of allArtifacts) {
+  it("every engine artifact names at least one field, and its entry point is one of them", () => {
+    for (const { id, platform, artifact } of engineArtifacts) {
       const paths = Object.values(artifact.fields);
       expect(paths.length, `${id}: ${platform}`).toBeGreaterThan(0);
       // The entry point is what `itemStatus` probes on disk; a path it does not
@@ -89,6 +93,22 @@ describe("content catalog pinning invariants", () => {
         if (item.speech) expect(named, item.id).not.toContain("mmproj");
         if (item.vlm) expect(named, item.id).not.toContain("tokens");
       }
+    }
+  });
+
+  it("an example pack is one raw .wcpk, the same artifact on every platform, filling no field", () => {
+    const examples = CONTENT_CATALOG.filter((i) => i.kind === "example-project");
+    expect(examples.map((i) => i.id).sort()).toEqual([...EXAMPLE_IDS].sort());
+    for (const item of examples) {
+      const artifacts = Object.values(item.platforms);
+      for (const artifact of artifacts) {
+        expect(artifact, item.id).toEqual(artifacts[0]);
+        expect(artifact.archive, item.id).toBe("none");
+        expect(artifact.entryPath, item.id).toMatch(/\.wcpk$/);
+        expect(artifact.fields, item.id).toEqual({});
+      }
+      expect(item.speech, item.id).toBeUndefined();
+      expect(item.vlm, item.id).toBeUndefined();
     }
   });
 

@@ -39,7 +39,8 @@ export interface ContentArtifact {
   /// bundle ships model AND tokens — ADR 0039); per-platform rather than
   /// per-item because the layout inside an archive is the platform's own —
   /// `Release/whisper-cli.exe` against `whisper-bin-ubuntu-x64/whisper-cli`.
-  /// The item's `entryPath` is always one of these paths (catalog invariant).
+  /// The item's `entryPath` is always one of these paths (catalog invariant),
+  /// except for an `example-project` item, which fills none.
   fields: Partial<Record<ContentField, string>>;
   /// i18n key for a note about what this platform needs BEYOND the app's own
   /// requirements — e.g. the Microsoft Visual C++ v14 x64 runtime the official
@@ -82,7 +83,9 @@ export interface VlmConsumer {
 /// install, never an in-place mutation.
 export interface ContentItem {
   id: string;
-  kind: "speech-runtime" | "speech-model" | "vlm-runtime" | "vlm-model";
+  /// `example-project` items are packed projects (`.wcpk`) the example service
+  /// unpacks (ADR 0204); they fill no engine field and no model row lists them.
+  kind: "speech-runtime" | "speech-model" | "vlm-runtime" | "vlm-model" | "example-project";
   version: string;
   /// i18n key for the human label (en-US + zh-CN).
   labelKey: string;

@@ -81,11 +81,19 @@ interface Running {
   abort: AbortController
 }
 
+/** What a caller other than the start screen's unpack sets. */
+export interface UnpackOptions {
+  /** The new folder's name in `parent`; absent, the pack file's name. */
+  folder?: string
+  /** Runs on the written folder before the app opens it. */
+  beforeOpen?(dir: string): void
+}
+
 export interface ProjectPacker {
   plan(): Promise<PackPlan>
   pack(archive: string): Promise<PackOutcome<{ archive: string; files: number }>>
   inspect(archive: string): Promise<PackInspection>
-  unpack(archive: string, parent: string): Promise<PackOutcome<{ dir: string }>>
+  unpack(archive: string, parent: string, opts?: UnpackOptions): Promise<PackOutcome<{ dir: string }>>
   /** Stops the run; false when none runs. */
   cancel(): boolean
   /** A native `project_pack:progress` event. */
@@ -209,8 +217,8 @@ export function createProjectPacker(deps: ProjectPackDeps): ProjectPacker {
       return { name: seen.name, folder_name: folderName(archive), files: seen.files, bytes: seen.bytes }
     },
 
-    async unpack(archive, parent) {
-      const folder = folderName(archive)
+    async unpack(archive, parent, opts) {
+      const folder = opts?.folder === undefined ? folderName(archive) : portableFileName(opts.folder, () => false)
       const dir = deps.join(parent, folder)
       const run = begin('unpack', archive)
       try {
@@ -233,6 +241,7 @@ export function createProjectPacker(deps: ProjectPackDeps): ProjectPacker {
       }
       // A pack made before projects carried a .gitignore holds none.
       deps.ensureGitignore(dir)
+      opts?.beforeOpen?.(dir)
       await deps.open(dir)
       return { outcome: 'done', dir }
     },

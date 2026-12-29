@@ -658,7 +658,8 @@ _Avoid_: approved Motif (approval is a proposal's), safe Motif, verified Motif
 user, an agent, a sync service, an edit made while the app was closed. Trusting it trusts every
 writer of the folder. Recorded on this machine by the folder's canonical path, never in the project;
 a moved or renamed folder is another project. Only the user trusts, in the dialog that asks once per
-folder or from *File > Trust this project…*. See ADR 0182.
+folder or from *File > Trust this project…*; the one exception is a copy the app unpacks from an
+example project's pinned pack. See ADR 0182 and ADR 0204.
 _Avoid_: trusted workspace, safe project
 
 **Installed Motif**: A Motif the user saved to the library, directly or by approving a proposal, with
@@ -1090,6 +1091,14 @@ One `.wcpk` file holding a project's content (what Save As copies), made by
 File > Pack project and opened into a new folder by Open project. Machine-local
 entries stay out. See ADR 0178.
 _Avoid_: export (that renders video), archive, bundle
+
+**Example project**:
+A pack the app downloads for the user at a pinned hash and opens as a copy in a
+new project folder: the finished film, or its materials for an agent to cut.
+App settings remember the copy's folder and its walkthrough's place; the
+project itself records nothing.
+See ADR 0204.
+_Avoid_: sample, demo, template
 
 **File-open request**:
 A project file or pack the OS asks WeftCut to open: a double-click, an Open
