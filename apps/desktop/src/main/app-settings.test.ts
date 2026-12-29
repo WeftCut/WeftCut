@@ -158,6 +158,36 @@ describe('app-settings store', () => {
     })
   })
 
+  describe('example project records', () => {
+    const record = { version: 'threads-v1', folder: '/home/u/Documents/Threads', walkthrough: { step: 2, closed: false } }
+    it('keeps each example\'s record across restart, and removes one alone', () => {
+      const { fs, files } = memFs()
+      const deps = { fs, path: PATH, dir: DIR }
+      createAppSettingsStore(deps).apply({ language: 'zh-CN' })
+      expect(JSON.parse(files.get(PATH)!)).not.toHaveProperty('example_projects')
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-materials', record } })
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-finished', record: { version: 'threads-v1', folder: '/home/u/Documents/Threads 2' } } })
+      expect(createAppSettingsStore(deps).get().example_projects?.['threads-materials']).toEqual(record)
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-finished', record: null } })
+      expect(createAppSettingsStore(deps).get()).toMatchObject({ example_projects: { 'threads-materials': record }, language: 'zh-CN' })
+    })
+    it.each([
+      ['an unknown id', { id: 'other', record }],
+      ['a record without a folder', { id: 'threads-finished', record: { version: 'threads-v1', folder: '' } }],
+    ])('refuses %s without writing', (_case, change) => {
+      const { fs, files } = memFs()
+      const deps = { fs, path: PATH, dir: DIR }
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-materials', record } })
+      const before = files.get(PATH)
+      expect(() => createAppSettingsStore(deps).apply({ example_project_change: change as never })).toThrow()
+      expect(files.get(PATH)).toBe(before)
+    })
+    it('drops a hand-edited record it cannot read, alone', () => {
+      const { fs } = memFs({ [PATH]: JSON.stringify({ example_projects: { 'threads-materials': record, 'threads-finished': { folder: 3 }, other: record } }) })
+      expect(createAppSettingsStore({ fs, path: PATH, dir: DIR }).get().example_projects).toEqual({ 'threads-materials': record })
+    })
+  })
+
   describe('dismissed notices', () => {
     it('keeps no dismissal list on disk until a notice is dismissed', () => {
       const { fs, files } = memFs()

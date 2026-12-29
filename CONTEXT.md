@@ -1091,6 +1091,14 @@ File > Pack project and opened into a new folder by Open project. Machine-local
 entries stay out. See ADR 0178.
 _Avoid_: export (that renders video), archive, bundle
 
+**Example project**:
+A pack the app downloads for the user at a pinned hash and opens as a copy in a
+new project folder: the finished film, or its materials for an agent to cut.
+App settings remember the copy's folder and its walkthrough's place; the
+project itself records nothing.
+See ADR 0204.
+_Avoid_: sample, demo, template
+
 **File-open request**:
 A project file or pack the OS asks WeftCut to open: a double-click, an Open
 With, a file on the command line. It opens as the same file picked in Open

@@ -2377,6 +2377,8 @@ const zhCN: Resources = {
     content_llama_mtmd_runtime: "llama.cpp 引擎（b10103，Vulkan）",
     content_qwen3vl_model: "Qwen3-VL 4B 模型（Q4_K_M）",
     content_qwen3vl_mmproj: "Qwen3-VL 视觉投影器（F16）",
+    content_example_threads_finished: "示例项目：Threads（成片）",
+    content_example_threads_materials: "示例项目：Threads（素材）",
     content_prereq_msvc14:
       "需要 Microsoft Visual C++ 2015–2022 x64 运行库（通常已随系统安装）。",
     build_quick_proxies_on_import: "导入时生成 720p 代理",

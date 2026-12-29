@@ -2642,6 +2642,8 @@ const enUS = {
     content_llama_mtmd_runtime: "llama.cpp engine (b10103, Vulkan)",
     content_qwen3vl_model: "Qwen3-VL 4B model (Q4_K_M)",
     content_qwen3vl_mmproj: "Qwen3-VL vision projector (F16)",
+    content_example_threads_finished: "Example project: Threads (finished film)",
+    content_example_threads_materials: "Example project: Threads (materials)",
     content_prereq_msvc14:
       "Requires the Microsoft Visual C++ 2015–2022 x64 runtime (usually already installed).",
     build_quick_proxies_on_import: "Build 720p proxies on import",
