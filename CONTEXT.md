@@ -920,6 +920,8 @@ _Avoid_: widget, card, dashboard
 Step cards an agent shows in the app when the user asks how to do something:
 each points at a command's control, a panel, a clip or a track and says what
 to do there. It points and nothing else: the user acts. View state, not saved.
+The app shows its own the same way; only those can fold to a pill, carry a
+button or a folded detail, and move on when something the app watches happens.
 See ADR 0201, [mcp.md](docs/mcp.md#walkthrough).
 _Avoid_: guide (a snap guide or a safe-area guide), tour, tutorial, onboarding
 

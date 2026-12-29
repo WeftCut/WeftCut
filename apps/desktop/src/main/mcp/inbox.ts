@@ -83,6 +83,9 @@ export interface InboxDeps {
   /** The order numbers of the user's messages unseen for any of `readers`, or
    *  of every message of the user's when `readers` is null. */
   userMessages: (readers: readonly TackReader[] | null) => number[]
+  /** What `listening()` answers may have changed: a wait opened or ended, or
+   *  a waiting listener was matched to other connections. */
+  listeningChanged?: () => void
   now?: () => number
 }
 
@@ -167,8 +170,11 @@ export class Inbox {
           : match === 'process' ? `connection:${connections.map((c) => c.id).sort().join(',')}`
             : `process:${req.chain?.[1] ?? ''}`
     const l = this.listener(id)
+    const matched = connections.map((c) => c.id)
+    const rematched = l.wait !== null && (l.match !== match || l.connections.join() !== matched.join())
     l.match = match
-    l.connections = connections.map((c) => c.id)
+    l.connections = matched
+    if (rematched) this.deps.listeningChanged?.()
     const answer: InboxAnswer = { ...NOTHING, listener: id }
     if (match === 'none') return answer
     const leased = this.now() < l.leaseEnds
@@ -209,11 +215,12 @@ export class Inbox {
         },
         end: (answer) => {
           clearTimeout(timer)
-          if (l.wait === mine) l.wait = null
+          if (l.wait === mine) { l.wait = null; this.deps.listeningChanged?.() }
           resolve(answer ?? { ...NOTHING, listener: first.listener })
         },
       }
       l.wait = mine
+      this.deps.listeningChanged?.()
       void gone.then(() => mine.end(null))
     })
   }
