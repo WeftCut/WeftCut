@@ -5,7 +5,7 @@
 // opens it on an untrusted project and stops trusting a trusted one at once;
 // the agent prompt reads and runs nothing.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import "../i18n";
 import type { ProjectTrustSummary } from "../ipc";
 
@@ -21,15 +21,18 @@ vi.mock("@/bridge/events", () => ({
 import { commandRegistryVersion } from "../commands/registry";
 import {
   agentCheckPrompt,
+  closeProjectTrustDialog,
   projectTrustLabelKey,
   runProjectTrustCommand,
   useProjectTrust,
   useProjectTrustPrompt,
 } from "./projectTrust";
-import { useLaunchNotesShowing } from "../releaseNotes/launchNotesShowing";
+import { enqueuePrompt, promptsIdle, subscribePromptsIdle } from "../prompts/promptQueue";
 
 afterEach(() => {
-  useLaunchNotesShowing.setState(false, true);
+  // Unmounting the prompt gives its queue turn back; the next test starts idle.
+  cleanup();
+  expect(promptsIdle()).toBe(true);
   bridge.invoke.mockReset();
   bridge.listeners.clear();
   useProjectTrust.setState({ summary: null, open: false });
@@ -57,14 +60,59 @@ describe("the open-time prompt", () => {
     expect(bridge.invoke).toHaveBeenCalledWith("project_trust_summary", { summaries: false });
   });
 
-  it("waits for What's New to close instead of opening over it", async () => {
-    useLaunchNotesShowing.setState(true, true);
+  it("waits behind the previous-session report and What's New, in that order", async () => {
+    const log: string[] = [];
+    const report = enqueuePrompt("previous-session", () => log.push("report"));
+    const notes = enqueuePrompt("release-notes", () => log.push("notes"));
     backend(state());
     renderHook(() => useProjectTrustPrompt());
     await waitFor(() => expect(useProjectTrust.getState().summary).not.toBeNull());
     expect(useProjectTrust.getState().open).toBe(false);
-    act(() => useLaunchNotesShowing.setState(false, true));
+    act(() => report.done());
+    expect(log).toEqual(["report", "notes"]);
+    expect(useProjectTrust.getState().open).toBe(false);
+    act(() => notes.done());
     expect(useProjectTrust.getState().open).toBe(true);
+    act(() => closeProjectTrustDialog());
+  });
+
+  it("gives its turn back when the dialog closes", async () => {
+    backend(state());
+    renderHook(() => useProjectTrustPrompt());
+    await waitFor(() => expect(useProjectTrust.getState().open).toBe(true));
+    const log: string[] = [];
+    const next = enqueuePrompt("export-panel", () => log.push("export"));
+    expect(log).toEqual([]);
+    act(() => closeProjectTrustDialog());
+    expect(log).toEqual(["export"]);
+    next.done();
+  });
+
+  it("holds the queue from the open until the first read says whether to ask, so idle never reads true in between", async () => {
+    let answer!: (s: ProjectTrustSummary) => void;
+    bridge.invoke.mockImplementation((cmd: string) => {
+      if (cmd !== "project_trust_summary") throw new Error(`unexpected ${cmd}`);
+      return new Promise((resolve) => { answer = resolve; });
+    });
+    const seen: boolean[] = [];
+    const stop = subscribePromptsIdle((idle) => seen.push(idle));
+    renderHook(() => useProjectTrustPrompt());
+    await waitFor(() => expect(bridge.invoke).toHaveBeenCalled());
+    expect(promptsIdle()).toBe(false);
+    await act(async () => { answer(state()); });
+    await waitFor(() => expect(useProjectTrust.getState().open).toBe(true));
+    act(() => closeProjectTrustDialog());
+    stop();
+    expect(seen).toEqual([false, true]);
+  });
+
+  it("lets the queue go when the first read fails, asking nothing", async () => {
+    bridge.invoke.mockRejectedValue(new Error("no project"));
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    renderHook(() => useProjectTrustPrompt());
+    await waitFor(() => expect(promptsIdle()).toBe(true));
+    expect(useProjectTrust.getState().open).toBe(false);
+    warn.mockRestore();
   });
 
   it("stays closed on a dismissed or trusted project", async () => {
@@ -111,10 +159,37 @@ describe("the open-time prompt", () => {
     await waitFor(() => expect(useProjectTrust.getState().open).toBe(true));
     view.unmount();
     expect(useProjectTrust.getState()).toMatchObject({ summary: null, open: false });
+    expect(promptsIdle()).toBe(true);
+  });
+
+  it("drops its turn when the project closes before the turn comes", async () => {
+    const log: string[] = [];
+    const report = enqueuePrompt("previous-session", () => log.push("report"));
+    backend(state());
+    const view = renderHook(() => useProjectTrustPrompt());
+    await waitFor(() => expect(useProjectTrust.getState().summary).not.toBeNull());
+    view.unmount();
+    act(() => report.done());
+    expect(useProjectTrust.getState().open).toBe(false);
+    expect(log).toEqual(["report"]);
   });
 });
 
 describe("the File menu item", () => {
+  it("opens the dialog at once while the app's own dialogs hold the queue, and drops the waiting ask", async () => {
+    const report = enqueuePrompt("previous-session", () => {});
+    backend(state());
+    renderHook(() => useProjectTrustPrompt());
+    await waitFor(() => expect(useProjectTrust.getState().summary).not.toBeNull());
+    expect(useProjectTrust.getState().open).toBe(false);
+    await act(() => runProjectTrustCommand());
+    expect(useProjectTrust.getState().open).toBe(true);
+    act(() => closeProjectTrustDialog());
+    // Answered from the menu: the open-time ask does not come back after the report.
+    act(() => report.done());
+    expect(useProjectTrust.getState().open).toBe(false);
+  });
+
   it("opens the dialog on an untrusted project", async () => {
     useProjectTrust.setState({ summary: state() });
     expect(projectTrustLabelKey()).toBe("actions.project_trust");

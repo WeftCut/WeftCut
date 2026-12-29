@@ -4,6 +4,7 @@ import type { DiagnosticIncident, DiagnosticSummary } from '../../shared/diagnos
 import { AppDialog } from '../components/AppDialog'
 import { Button } from '@/components/ui/button'
 import { ISSUES_URL } from './links'
+import { usePromptTurn } from '../prompts/promptQueue'
 
 // Per reason: the notice's copy and what the prefilled issue asks the reporter.
 const NOTICE = {
@@ -91,8 +92,9 @@ export function DiagnosticReport({ onClose, initialSummary }: {
   )
 }
 
-/** Mounted once above the startup/editor route, after the splash. Merely
- * reading the notice does not acknowledge it (including React StrictMode). */
+/** Mounted once above the startup/editor route; shows first among the dialogs
+ * the app opens by itself (ADR 0205). Merely reading the notice does not
+ * acknowledge it (including React StrictMode). */
 export function PreviousSessionReport() {
   const [summary, setSummary] = useState<DiagnosticSummary | null>(null)
   useEffect(() => {
@@ -102,5 +104,6 @@ export function PreviousSessionReport() {
     }).catch(() => { /* A failed diagnostics IPC cannot block opening a project. */ })
     return () => { active = false }
   }, [])
-  return summary ? <DiagnosticReport initialSummary={summary} onClose={() => setSummary(null)} /> : null
+  const turn = usePromptTurn('previous-session', summary !== null)
+  return summary && turn ? <DiagnosticReport initialSummary={summary} onClose={() => setSummary(null)} /> : null
 }

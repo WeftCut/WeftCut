@@ -10,6 +10,7 @@ import {
   PROJECT_OPEN_OVERLAY_MIN_VISIBLE_MS,
 } from "../../shared/tuning";
 import { useProjectOpenOverlayStore } from "./projectOpenOverlayStore";
+import { usePromptHold } from "../prompts/promptQueue";
 
 interface Props {
   /** True while the launch splash covers the window, so the two never stack. */
@@ -106,6 +107,9 @@ export function ProjectOpenOverlay({ suppressed = false }: Props) {
       return () => window.clearTimeout(timer);
     }
   }, [active, suppressed, visual, reduceMotion]);
+
+  // The app's own dialogs wait for the project they ask about to be on screen.
+  usePromptHold(visual !== "hidden");
 
   if (visual === "hidden") return null;
 

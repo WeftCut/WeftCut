@@ -403,8 +403,9 @@ function Root() {
           onProjectReplaced={onProjectReplaced}
         />
       )}
-      {launchReady && !splashVisible && <PreviousSessionReport />}
-      {launchReady && !splashVisible && <LaunchReleaseNotes />}
+      {/* They wait for the splash through the prompt queue (ADR 0205). */}
+      <PreviousSessionReport />
+      <LaunchReleaseNotes />
       <ProjectOpenOverlay suppressed={splashVisible || !launchReady} />
       {(splashVisible || !launchReady) && (
         <SplashScreen
