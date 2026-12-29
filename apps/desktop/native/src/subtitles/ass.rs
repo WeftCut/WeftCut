@@ -109,7 +109,9 @@ fn parse_dialogue(
 
 /// Strip `{...}` override blocks. Map the supported overrides into `style`;
 /// any other tag sets `simplified`. Convert `\N`/`\n` to real newlines and
-/// `\h` to a no-break space.
+/// `\h` to a no-break space. The trim keeps no-break spaces: an author writes
+/// `\h` at a line's edge to pad it, and `str::trim` counts U+00A0 as
+/// whitespace.
 fn apply_overrides(raw: &str, style: &mut CueStyle, simplified: &mut bool) -> String {
     let mut out = String::new();
     let mut rest = raw;
@@ -154,7 +156,7 @@ fn apply_overrides(raw: &str, style: &mut CueStyle, simplified: &mut bool) -> St
     out.replace("\\N", "\n")
         .replace("\\n", "\n")
         .replace("\\h", "\u{a0}")
-        .trim()
+        .trim_matches(|c: char| c.is_whitespace() && c != '\u{a0}')
         .to_string()
 }
 
@@ -220,5 +222,11 @@ mod tests {
     fn hard_space_becomes_a_no_break_space() {
         let body = "[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,Hello\\hworld\\Nagain\n";
         assert_eq!(parse(body).cues[0].text, "Hello\u{a0}world\nagain");
+    }
+
+    #[test]
+    fn hard_spaces_at_the_edges_survive_the_trim() {
+        let body = "[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,{\\i1}\\h\\hpadded\\h \n";
+        assert_eq!(parse(body).cues[0].text, "\u{a0}\u{a0}padded\u{a0}");
     }
 }
