@@ -27,7 +27,7 @@ export interface ExampleFilm {
   metaKey: string;
 }
 
-const threadsFrames = Array.from({ length: 15 }, (_, i) => `./examples/threads/${String(i + 1).padStart(2, "0")}.webp`);
+const threadsFrames = Array.from({ length: 9 }, (_, i) => `./examples/threads/${String(i + 1).padStart(2, "0")}.webp`);
 
 export const EXAMPLE_FILMS: readonly ExampleFilm[] = [
   {
