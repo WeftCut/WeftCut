@@ -3326,6 +3326,8 @@ const enUS = {
     failed_open: "Couldn't open the example: {{message}}",
     failed_remove: "Couldn't remove the download: {{message}}",
     walkthrough: {
+      trust: "This project brings 3 Motifs: the starfield, the loom and the film's fonts, which the agent places on the timeline. A Motif runs code that ships with the project, so you trust the project first.",
+      trust_action: "Review and trust",
       connect: "Connect your agent to WeftCut. Once it connects, it shows in the Agent panel.",
       connect_action: "Open connection settings",
       prompt: "Paste this prompt into the agent you connected. The credits after it go into the film's end titles.",

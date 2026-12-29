@@ -1,5 +1,5 @@
-// The materials example's walkthrough (ADR 0204): from connecting an agent to
-// the cut it leaves, shown while the open project is the recorded materials
+// The materials example's walkthrough (ADR 0204): from trusting the
+// project's Motifs and connecting an agent to the cut it leaves, shown while the open project is the recorded materials
 // copy, and kept in that copy's record step by step. The one module that knows
 // both the examples (`exampleProjectsStore.ts`) and the walkthrough cards
 // (`walkthrough/walkthroughStore.ts`); neither knows the other.
@@ -8,7 +8,9 @@ import i18n from "../i18n";
 import { useAgentActivity } from "../agent/activityStore";
 import { subscribeAgentConnections, useAgentConnectionsStore } from "../agent/connectionsStore";
 import { openAgentTab } from "../agent/openAgentTab";
-import { workspaceDir, type ExampleStatus } from "../ipc";
+import { workspaceDir, type ExampleStatus, type ProjectTrustSummary } from "../ipc";
+import { openProjectTrustDialog, useProjectTrust } from "../motifs/projectTrust";
+import { promptsIdle, subscribePromptsIdle } from "../prompts/promptQueue";
 import { rendererOS, type RendererOS } from "../platform";
 import { requestSettings } from "../settings/settingsRequest";
 import {
@@ -35,8 +37,9 @@ const EXAMPLE = "threads-materials";
 export const WALKTHROUGH_CLIENT = "WeftCut";
 
 /// The steps, in order.
-const CONNECT = 0;
-const WATCH = 2;
+const TRUST = 0;
+const CONNECT = 1;
+const WATCH = 3;
 
 /// A copy reopened at this step or later had an agent cutting it before, so
 /// the agent may need telling to pick up where it was.
@@ -80,6 +83,20 @@ export function sameProjectFolder(a: string, b: string, os: RendererOS = rendere
 }
 
 // ---- What moves a step on: a change, never a state already holding ----
+
+/// Nothing left to trust: trusted already, or no Motif waits.
+const trustSettled = (summary: ProjectTrustSummary | null) => summary !== null && (summary.trusted || summary.motifs.length === 0);
+
+/// The project becoming trusted, from this walkthrough's button, the
+/// open-time prompt or File › Trust this project.
+export function onProjectTrusted(advance: () => void): () => void {
+  let before = useProjectTrust.getState().summary?.trusted ?? false;
+  return useProjectTrust.subscribe((s) => {
+    const now = s.summary?.trusted ?? false;
+    if (!before && now) advance();
+    before = now;
+  });
+}
 
 const connectionCount = (snapshot: AgentConnectionSnapshot | null) => snapshot?.connections.length ?? 0;
 
@@ -161,6 +178,12 @@ export function exampleWalkthroughSteps({ restored }: ExampleWalkthroughContext)
   return [
     {
       anchor: null,
+      text: t("examples.walkthrough.trust"),
+      action: { label: t("examples.walkthrough.trust_action"), run: openProjectTrustDialog },
+      advanceWhen: onProjectTrusted,
+    },
+    {
+      anchor: null,
       text: t("examples.walkthrough.connect"),
       action: { label: t("examples.walkthrough.connect_action"), run: () => requestSettings("agent") },
       advanceWhen: onAgentConnected,
@@ -220,6 +243,7 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
   function show(status: ExampleStatus): void {
     let start = step ?? status.walkthrough?.step ?? 0;
     restored ??= start >= RESUME_FROM;
+    if (start === TRUST && trustSettled(useProjectTrust.getState().summary)) start = CONNECT;
     if (start === CONNECT && connectionCount(useAgentConnectionsStore.getState().snapshot) > 0) start = CONNECT + 1;
     const steps = exampleWalkthroughSteps({ restored });
     shown = steps;
@@ -249,6 +273,10 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
     if (endSent) return;
     // An agent's walkthrough keeps the screen; this one returns after it.
     if (useWalkthroughStore.getState().current !== null) return;
+    // After the dialogs the app opens by itself, the trust prompt among them,
+    // so the first step knows whether the user trusted the project there
+    // (ADR 0205). The trust prompt holds the queue until its read lands.
+    if (!promptsIdle() || useProjectTrust.getState().summary === null) return;
     show(status);
   }
 
@@ -256,6 +284,10 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
   // reads is current rather than whatever the last reader left.
   const releaseConnections = subscribeAgentConnections(() => {});
   const stopStatuses = subscribeExampleStatuses(evaluate);
+  const stopPrompts = subscribePromptsIdle(evaluate);
+  const stopTrust = useProjectTrust.subscribe((s, prev) => {
+    if (prev.summary === null && s.summary !== null) evaluate();
+  });
   // LANDMINE: after the store's own update, not inside it. The store clears a
   // walkthrough before calling its `onEnd`, so evaluating here would show this
   // one again before its dismissal is recorded.
@@ -268,6 +300,8 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
     stopped = true;
     stopWalkthroughs();
     stopStatuses();
+    stopPrompts();
+    stopTrust();
     releaseConnections();
     if (mine()) dismissWalkthrough();
     shown = null;

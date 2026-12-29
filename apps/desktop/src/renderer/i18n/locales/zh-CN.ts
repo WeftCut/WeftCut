@@ -3027,6 +3027,8 @@ const zhCN: Resources = {
     failed_open: "无法打开示例项目：{{message}}",
     failed_remove: "无法删除下载：{{message}}",
     walkthrough: {
+      trust: "这个项目自带 3 个 Motif：星空、织布机和片中用到的字体，agent 会把它们放上时间线。Motif 会运行项目自带的代码，所以要先由你信任这个项目。",
+      trust_action: "查看并信任",
       connect: "把你的 agent 连接到 WeftCut。连上后，它会出现在代理面板里。",
       connect_action: "打开连接设置",
       prompt: "把这段提示词粘贴给已连接的 agent。后面的署名会放进片尾字幕。",

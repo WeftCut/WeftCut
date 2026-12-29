@@ -97,7 +97,7 @@ import {
   type ExampleId, type ExampleOpenResult, type ExampleStatus,
 } from "../../shared/exampleProjects";
 import { listen, type UnlistenFn } from "@/bridge/events";
-export type { ExampleFailure, ExampleWalkthroughState, ExampleId, ExampleOpenResult, ExamplePackState, ExampleStatus } from "../../shared/exampleProjects";
+export type { ExampleFailure, ExampleId, ExampleOpenResult, ExampleStatus } from "../../shared/exampleProjects";
 export const exampleProjectsStatus = (): Promise<ExampleStatus[]> => invoke(EXAMPLE_PROJECTS_STATUS);
 export const exampleProjectsOpen = (id: ExampleId, fresh: boolean): Promise<ExampleOpenResult> => invoke(EXAMPLE_PROJECTS_OPEN, { id, fresh });
 export const exampleProjectsCancel = (id: ExampleId): Promise<void> => invoke(EXAMPLE_PROJECTS_CANCEL, { id });
