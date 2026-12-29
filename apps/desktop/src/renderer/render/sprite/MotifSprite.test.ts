@@ -96,6 +96,31 @@ describe("MotifSprite export frames", () => {
       sprite.dispose();
     }
   });
+
+  // The export renders the frame this call binds, so the anchor must already
+  // sit at the bitmap's own centre: the first frame has no later tick.
+  it.each([
+    ["a streamed bitmap", (bitmap: ImageBitmap) => ({ frame: 0, bitmap })],
+    ["an indexed array", (bitmap: ImageBitmap) => [bitmap]],
+  ])("pivots the first frame of %s on the bitmap it binds", (_, inject) => {
+    getMotifMock.mockReset().mockReturnValue(null);
+    const view: ResolvedMotifView = {
+      motif_id: "user-animation", x: 300, y: 200, scale_x: 1, scale_y: 1,
+      rotation_deg: 0, anchor_x: 0.5, anchor_y: 0.5,
+      opacity: 1, src_in_us: 0, props: {},
+    };
+    const sprite = new MotifSprite({
+      layerId: "export-layer", motifId: view.motif_id, fpsNum: 30, fpsDen: 1,
+    });
+    try {
+      sprite.update(view, 0, 1_000_000, inject({ width: 960, height: 540 } as ImageBitmap));
+      expect(sprite.stageReady).toBe(true);
+      const { pivot, position } = sprite.sprite;
+      expect([pivot.x, pivot.y, position.x, position.y]).toEqual([480, 270, 300, 200]);
+    } finally {
+      sprite.dispose();
+    }
+  });
 });
 
 describe("motifDurationFrames", () => {
@@ -270,6 +295,24 @@ describe("MotifSprite preview", () => {
       expect(getFrameMock).not.toHaveBeenCalled();
       expect(acquireLease).not.toHaveBeenCalled();
     });
+  });
+
+  it("pivots on the Motif's logical size in the tick that binds its first cached frame", () => {
+    getMotifMock.mockReset();
+    getMotifMock.mockReturnValue(motifWith("A"));
+    getFrameMock.mockReset();
+    getFrameMock.mockReturnValueOnce({ width: 240, height: 240 } as unknown as ImageBitmap);
+    const sprite = new MotifSprite({ layerId: "L1", motifId: "d1", fpsNum: 30, fpsDen: 1 });
+    try {
+      sprite.update({ ...view, x: 300, y: 200 }, 0, 5_000_000);
+      expect(sprite.stageReady).toBe(true);
+      const { pivot, position } = sprite.sprite;
+      expect([pivot.x, pivot.y, position.x, position.y]).toEqual([240, 240, 300, 200]);
+    } finally {
+      sprite.dispose();
+      getFrameMock.mockReset();
+      getFrameMock.mockImplementation(() => null);
+    }
   });
 
   describe("frame pins", () => {
