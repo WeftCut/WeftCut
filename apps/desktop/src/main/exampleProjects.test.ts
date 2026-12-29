@@ -1,7 +1,7 @@
 // The example service over the real content queue, a scripted download, and
 // an in-memory disk: what an open downloads, checks, writes, records
 // and opens, in order.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ContentQueue } from './contentQueue'
 import { createExampleProjects } from './exampleProjects'
 import type { ContentItem } from '../shared/content-download'
@@ -107,10 +107,7 @@ function rig(opts: { records?: Partial<Record<ExampleId, ExampleRecord>>; files?
 
 /** Resolves once `cond` holds; a liveness bound, never a measurement. */
 async function until(cond: () => boolean): Promise<void> {
-  for (let turn = 0; !cond(); turn++) {
-    if (turn > 200) throw new Error('the condition never held')
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  }
+  await vi.waitFor(() => { if (!cond()) throw new Error('the condition never held') })
 }
 
 const downloads = (log: string[]) => log.filter((l) => l.startsWith('download'))
