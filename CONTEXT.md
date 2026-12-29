@@ -658,8 +658,7 @@ _Avoid_: approved Motif (approval is a proposal's), safe Motif, verified Motif
 user, an agent, a sync service, an edit made while the app was closed. Trusting it trusts every
 writer of the folder. Recorded on this machine by the folder's canonical path, never in the project;
 a moved or renamed folder is another project. Only the user trusts, in the dialog that asks once per
-folder or from *File > Trust this project…*; the one exception is a copy the app unpacks from an
-example project's pinned pack. See ADR 0182 and ADR 0204.
+folder or from *File > Trust this project…*. See ADR 0182.
 _Avoid_: trusted workspace, safe project
 
 **Installed Motif**: A Motif the user saved to the library, directly or by approving a proposal, with

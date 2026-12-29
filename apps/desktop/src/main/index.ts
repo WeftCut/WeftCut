@@ -2991,7 +2991,6 @@ void app.whenReady().then(async () => {
     },
     cancelUnpack: () => { tsHost?.packer?.cancel() },
     open: async (dir) => { await tsHost!.projects.open(dir) },
-    trustFolder: (dir) => motifTrust.trustFolder(dir),
     records: () => appSettings.get().example_projects ?? {},
     setRecord: (id, record) => {
       emitToRenderer('app_settings:changed', appSettings.apply({ example_project_change: { id, record } }))

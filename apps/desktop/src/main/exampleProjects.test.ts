@@ -1,5 +1,5 @@
 // The example service over the real content queue, a scripted download, and
-// an in-memory disk: what an open downloads, checks, writes, trusts, records
+// an in-memory disk: what an open downloads, checks, writes, records
 // and opens, in order.
 import { describe, expect, it } from 'vitest'
 import { ContentQueue } from './contentQueue'
@@ -88,7 +88,6 @@ function rig(opts: { records?: Partial<Record<ExampleId, ExampleRecord>>; files?
     },
     cancelUnpack: () => { log.push('cancel unpack'); unpackCancel() },
     open: async (dir) => { log.push(`open ${dir}`) },
-    trustFolder: (dir) => { log.push(`trust ${dir}`) },
     records: () => records,
     setRecord: (id, record) => {
       log.push(`record ${id} ${record?.folder ?? null}`)
@@ -141,7 +140,7 @@ describe('the pack', () => {
     ])
   })
 
-  it('that fails its check again after a fresh download unpacks, records and trusts nothing', async () => {
+  it('that fails its check again after a fresh download unpacks and records nothing', async () => {
     const { examples, log, cache, server, records } = rig()
     await examples.open('threads-finished', true)
     log.length = 0
@@ -225,15 +224,25 @@ describe('the folder', () => {
   })
 })
 
-describe('trust and the record', () => {
-  it('are written for the copy of a verified pack before it opens', async () => {
+describe('the record', () => {
+  it('is written for the copy of a verified pack before it opens', async () => {
     const { examples, log } = rig()
     await examples.open('threads-finished', false)
     const dir = `${DOCS}/Threads`
-    expect(log.slice(-3)).toEqual([`record threads-finished ${dir}`, `trust ${dir}`, `open ${dir}`])
+    expect(log.slice(-2)).toEqual([`record threads-finished ${dir}`, `open ${dir}`])
   })
 
-  it('are never written when the download fails', async () => {
+  it('is the only thing an open writes besides the copy: the copy is never trusted', async () => {
+    const { examples, log } = rig()
+    await examples.open('threads-materials', true)
+    const dir = `${DOCS}/Threads materials`
+    // The trust question is the user's to answer, in the copy, as in any project.
+    expect(log.filter((l) => !/^(download|hash) /.test(l))).toEqual([
+      `unpack ${packPath(CATALOG[1]!)} → ${dir}`, `record threads-materials ${dir}`, `open ${dir}`,
+    ])
+  })
+
+  it('is never written when the download fails', async () => {
     const { examples, log } = rigWithFailingDownload()
     await expect(examples.open('threads-finished', false)).resolves.toEqual({ outcome: 'failed', reason: { kind: 'download', message: 'offline' } })
     expect(log.some((l) => /^(trust|record|unpack|open)/.test(l))).toBe(false)
@@ -323,7 +332,7 @@ function rigWithFailingDownload() {
     cachedPack: () => null, hashFile: async () => PIN, removeDownload: () => {},
     unpack: async () => { log.push('unpack'); return { outcome: 'cancelled' } },
     cancelUnpack: () => {}, open: async (d) => { log.push(`open ${d}`) },
-    trustFolder: (d) => { log.push(`trust ${d}`) }, records: () => ({}),
+    records: () => ({}),
     setRecord: (id) => { log.push(`record ${id}`) }, isProject: () => false, occupied: async () => false,
     defaultParent: async () => DOCS, join: (...p) => p.join('/'), changed: () => {}, warn: () => {},
   })

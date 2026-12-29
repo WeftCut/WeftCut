@@ -185,14 +185,6 @@ describe('project folders in the record', () => {
     expect(trust.openProjectTrusted()).toBe(false)
   })
 
-  it('trusts a folder the app names before any project opens it, and refuses one it cannot read', () => {
-    const threads = folderOf('Threads')
-    trust.trustFolder(threads)
-    expect(opened(restarted(), threads).projectState()).toEqual({ trusted: true, dismissed: false })
-    expect(opened(restarted(), folderOf('Other')).openProjectTrusted()).toBe(false)
-    expect(() => trust.trustFolder(path.join(root, 'Gone'))).toThrow(/cannot be read/)
-  })
-
   it('carries a folder\'s trust and its question put off to the folder Save As makes, and nothing from one that has neither', () => {
     const [film, ad] = [folderOf('Film'), folderOf('Ad')]
     opened(trust, film).trustProject()

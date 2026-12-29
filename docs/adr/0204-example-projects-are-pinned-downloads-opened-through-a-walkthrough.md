@@ -12,9 +12,9 @@ A new user has no project to try the editor or an agent on. The example,
 "Threads", comes in two parts: the finished cut, and its footage, music and
 Motifs on an empty timeline for an agent to cut. Each is one pack (`.wcpk`,
 ADR 0178), too large to ship in the installer. The example has to open
-without a second download on every click, without a trust question for Motifs
-the app itself supplied, and without overwriting anything the user keeps
-under the same name.
+without a second download on every click and without overwriting anything
+the user keeps under the same name. Its Motifs come from outside the user's
+library, so opening it raises the project trust question (ADR 0182).
 
 ## Decision
 
@@ -28,10 +28,12 @@ under the same name.
    pack is reused, never fetched again. Before each unpack its bytes are hashed
    again (about a second for 185 MB); a cached file that no longer matches is
    deleted and downloaded once more, and a second mismatch fails the open.
-3. **The copy is trusted because its bytes are.** A folder unpacked through
-   this flow from a pack that matched its pin is recorded as a trusted project
-   (ADR 0182) before it opens, so no trust question appears. The same pack
-   downloaded by hand and opened goes through the normal trust flow.
+3. **The copy is trusted only by the user.** A copy goes through the normal
+   trust flow (ADR 0182) like any project: the pinned hash proves the bytes
+   are the published ones, not that the user has chosen to run them.
+   Trusting a project is part of working with WeftCut, and the example is
+   where a new user first meets it; the materials walkthrough explains that
+   step.
 4. **Names are never reused.** A copy goes under the default parent for new
    projects (the last parent chosen, else Documents) as `Threads` or
    `Threads materials`, or the first of `… 2`, `… 3`, … that nothing non-empty
@@ -45,7 +47,7 @@ under the same name.
    current pack version, the materials whatever version made them, since they
    hold the user's work. The project format gains nothing.
 6. **The walkthrough is the only part that knows both sides.** Main's example
-   service downloads, verifies, unpacks, trusts, records and opens, and knows
+   service downloads, verifies, unpacks, records and opens, and knows
    nothing of the UI. The materials' walkthrough is built on the walkthrough
    cards (ADR 0201) and finds its project by comparing the open folder with
    the record.

@@ -1,11 +1,12 @@
 // The example projects (ADR 0204): fetch an example's pinned pack through the
 // content queue, check it again before each use, unpack a copy under a free
-// folder name, trust and record that copy, and open it; or open the copy
-// recorded earlier. Owns the per-example status the renderer shows. Does not
-// own the download (contentQueue.ts), the unpack (state/projectPack.ts), the
-// trust record (motif/trust.ts) or the settings file (app-settings.ts): each
-// is injected, so the rules here are unit-tested without Electron. The
-// production binding is in src/main/index.ts.
+// folder name, record that copy, and open it; or open the copy recorded
+// earlier. Owns the per-example status the renderer shows. Does not own the
+// download (contentQueue.ts), the unpack (state/projectPack.ts) or the
+// settings file (app-settings.ts): each is injected, so the rules here are
+// unit-tested without Electron. Never trusts a copy: it meets the trust
+// question as any project does (ADR 0204). The production binding is in
+// src/main/index.ts.
 
 import type { ContentItem, ContentPlatformKey, ContentQueueEntry, ContentQueueSnapshot } from '../shared/content-download'
 import {
@@ -46,8 +47,6 @@ export interface ExampleProjectsDeps {
   cancelUnpack(): void
   /** Opens a project folder as Open… does. */
   open(dir: string): Promise<void>
-  /** `MotifTrust.trustFolder`. */
-  trustFolder(dir: string): void
   records(): Partial<Record<ExampleId, ExampleRecord>>
   setRecord(id: ExampleId, record: ExampleRecord | null): void
   /** Whether `dir` holds a project file. */
@@ -168,12 +167,11 @@ export function createExampleProjects(deps: ExampleProjectsDeps): ExampleProject
     }
   }
 
-  /** The written copy, before it opens: recorded, so the walkthrough finds it, and
-   *  trusted, so no trust question meets it. A failure of either leaves the
-   *  copy to open as any project does. */
+  /** The written copy, recorded before it opens, so the walkthrough finds it
+   *  as soon as the project is open. A failed write still lets the copy open,
+   *  as a project with no example record. */
   function adopt(id: ExampleId, item: ContentItem, dir: string): void {
     try { deps.setRecord(id, { version: item.version, folder: dir }) } catch (error) { deps.warn('[examples] the record could not be written', error) }
-    try { deps.trustFolder(dir) } catch (error) { deps.warn('[examples] the copy could not be trusted', error) }
     publish()
   }
 

@@ -213,16 +213,6 @@ export class MotifTrust implements MotifTrustView {
     this.flush()
   }
 
-  /** Trusts folder `dir`, open or not: the app wrote it from a pack whose
-   *  bytes matched a hash the app pins (an example project, ADR 0204).
-   *  Throws when the folder cannot be read. */
-  trustFolder(dir: string): void {
-    const key = this.canonical(dir)
-    if (key === null) throw new Error('The project folder cannot be read')
-    this.put(this.load().projects, key)
-    this.flush()
-  }
-
   /** The user stops trusting the open project's folder; its question stays
    *  put off. */
   untrustProject(): void {
