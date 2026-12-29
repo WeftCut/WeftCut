@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { LogoPulsePaths } from "./LogoPulsePaths";
 import type { StartupProgress } from "./initializeRenderer";
 import { SPLASH_EXIT_DURATION_MS, SPLASH_INTRO_DURATION_MS } from "../../shared/tuning";
+import { usePromptHold } from "../prompts/promptQueue";
 
 interface Props {
   /** Whether every launch dependency has settled and the destination is ready. */
@@ -43,6 +44,8 @@ export function SplashScreen({
     () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
   const [introComplete, setIntroComplete] = useState(false);
+  // No dialog opens under the splash: the app's own wait until it is gone.
+  usePromptHold(true);
 
   useEffect(() => {
     const timeout = window.setTimeout(

@@ -303,17 +303,22 @@
        lets a sash crossing it steal the hover and the clicks, which reads as
        a dead button, or as a backdrop that will not dismiss because the drag
        it started resized the dock instead. Ordered as they stack when open
-       together. A dialog's popup is its backdrop +1, and a dialog opened
-       from a dialog takes the next pair up. A floating card is under every
+       together. A dialog's popup is its backdrop +1, and each open dialog
+       takes the pair above the one opened before it, wherever it is mounted
+       (components/modalStack.ts, ADR 0205). A floating card is under every
        dialog: a dialog that holds the user covers the cards it interrupts.
        A walkthrough is over every dialog, since its steps point into them,
-       and under the menus the user opens while following it. */
+       and under the menus the user opens while following it. The
+       project-open overlay and the splash cover the whole window, dialogs
+       included; the app's own dialogs wait for both to go (ADR 0205). */
     --layer-log-console: 100;
     --layer-status-panel: 101;
     --layer-float: 105;
     --layer-dialog: 110;
     --layer-walkthrough: 900;
+    --layer-project-open: 950;
     --layer-menu: 1000;
+    --layer-splash: 1000;
 
     /* Motion — two speeds, shared easing, so hover/focus transitions stop
        ranging across 80/100/120/160/180ms with mixed easings. Continuous

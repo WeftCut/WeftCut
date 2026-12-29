@@ -1,19 +1,11 @@
 /* Global search palette (Mod+K). The Base UI Popup carries positioning
    only; rows/groups own the look. Top-anchored, unlike the centered
    AppDialog skins. */
-/* The palette is a dialog, so it takes --layer-dialog's pair (app.css
-   §Stacking): backdrop, then popup one above. The backdrop's Tailwind
-   `z-50` loses to this file — app.css layers Tailwind and leaves these
-   stylesheets unlayered. */
-.search-palette-backdrop {
-  z-index: var(--layer-dialog);
-}
 .search-palette {
   position: fixed;
   top: 12vh;
   left: 50%;
   transform: translateX(-50%);
-  z-index: calc(var(--layer-dialog) + 1);
   width: min(var(--dialog-width-standard), calc(100vw - calc(48 * var(--ui-px))));
   display: flex;
   flex-direction: column;

@@ -26,7 +26,8 @@ test("model setup stays inline and the add dialog blocks the settings behind it"
     await page.getByRole("menuitem", { name: "添加自定义模型…" }).click();
     const modal = page.locator(".settings-model-dialog");
     await expect(modal).toBeVisible();
-    await expect(page.locator('[data-slot="dialog-overlay"]:visible')).toHaveCount(2);
+    // One dimmer: only the top dialog draws its backdrop (ADR 0205).
+    await expect(page.locator('[data-slot="dialog-overlay"]:visible')).toHaveCount(1);
     const behind = page.locator('#settings-tab-speech');
     await expect(behind).toBeVisible();
     // The probe point has to be over the tab AND inside the viewport, so it is

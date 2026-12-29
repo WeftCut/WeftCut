@@ -932,6 +932,15 @@ may have none, and then shows as its card alone.
 Distinct from a transform anchor, a tab Anchor and an anchored marker.
 _Avoid_: selector, target, element
 
+**App prompt**:
+A dialog the app opens by itself, not because the user asked: the
+previous-session report, What's New at launch, the Motif trust ask as a
+project opens, an agent's export panel. App prompts wait in one queue and show
+one at a time, never over another dialog. The same dialog opened by the user
+shows at once. See ADR 0205.
+Distinct from an agent prompt (text the user gives an agent).
+_Avoid_: popup, notification
+
 **Page key**:
 The secret in a companion link's fragment that opens the companion page's
 data routes and nothing else. Not the MCP bearer; kept in the profile, never

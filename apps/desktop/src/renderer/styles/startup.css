@@ -79,7 +79,7 @@ html.platform-mac :is(.startup-titlebar, .agent-titlebar, .perf-titlebar) {
 .splash-screen {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--layer-splash);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -299,7 +299,7 @@ html.platform-mac :is(.startup-titlebar, .agent-titlebar, .perf-titlebar) {
 .project-open-overlay {
   position: fixed;
   inset: 0;
-  z-index: 950;
+  z-index: var(--layer-project-open);
   display: flex;
   align-items: center;
   justify-content: center;
