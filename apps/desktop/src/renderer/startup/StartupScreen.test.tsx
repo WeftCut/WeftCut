@@ -25,6 +25,7 @@ const ipc = vi.hoisted(() => ({
   projectPackCancel: vi.fn(async () => true),
   projectOpen: vi.fn(),
   projectUnpack: vi.fn(),
+  exampleProjectsStatus: vi.fn(async () => []),
 }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 /// What the screen hands the file-open requests hook on its latest render.
@@ -230,5 +231,15 @@ describe("recent project open overlay", () => {
     await renderScreen();
     await user.click(screen.getByRole("button", { name: new RegExp(RECENTS[0]!.name) }));
     expect(useProjectOpenOverlayStore.getState().phase).toBe("idle");
+  });
+});
+
+describe("example projects", () => {
+  it("opens the examples dialog from the line under New and Open", async () => {
+    const user = userEvent.setup();
+    await renderScreen();
+    await user.click(screen.getByRole("button", { name: /Example project: Threads/ }));
+    expect(screen.getByRole("dialog", { name: "Example project: Threads" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Let your agent cut it" })).toBeTruthy();
   });
 });

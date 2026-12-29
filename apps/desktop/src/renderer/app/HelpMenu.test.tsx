@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // below run against the en-US strings, so a missing help.* key fails here.
 import "../i18n";
 import { HelpMenu } from "./HelpMenu";
+import { ExampleProjectsHost } from "../examples/ExampleProjectsDialog";
 import { ReleaseNotesDialog } from "../releaseNotes/ReleaseNotesDialog";
 import { releaseHistory } from "../releaseNotes/releaseNotes";
 import {
@@ -42,6 +43,12 @@ function stubApi() {
 }
 
 afterEach(cleanup);
+
+vi.mock("../ipc", async (importActual) => ({
+  ...(await importActual<typeof import("../ipc")>()),
+  exampleProjectsStatus: vi.fn(async () => []),
+  onExampleProjectsChanged: vi.fn(async () => () => {}),
+}));
 
 describe("HelpMenu", () => {
   it("checks updates inside the app and offers the release page", async () => {
@@ -208,5 +215,17 @@ describe("HelpMenu", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Keyboard Shortcuts" });
     expect(dialog.querySelector('[data-kbd-key="q"]')?.classList.contains("is-bound")).toBe(true);
+  });
+
+  it("opens the example projects dialog", async () => {
+    stubApi();
+    // The dialog follows the pack runs; nothing runs here.
+    (window as unknown as { api: Record<string, unknown> }).api.on = vi.fn(() => () => {});
+    render(<><HelpMenu /><ExampleProjectsHost /></>);
+
+    fireEvent.click(screen.getByRole("button", { name: /Help/ }));
+    fireEvent.click(await screen.findByText("Example Project: Threads…"));
+
+    expect(await screen.findByRole("dialog", { name: "Example project: Threads" })).toBeTruthy();
   });
 });

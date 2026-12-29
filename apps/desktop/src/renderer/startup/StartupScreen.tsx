@@ -79,6 +79,8 @@ import {
   isDeadRecentError,
 } from "./openError";
 import { AppIcon } from "@/components/AppIcon";
+import { ExampleEntry } from "../examples/ExampleEntry";
+import { ExampleProjectsHost } from "../examples/ExampleProjectsDialog";
 
 interface Props {
   /// Called once the user has successfully picked or created a workspace.
@@ -303,29 +305,32 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
           </div>
         </header>
 
-        <div className="startup-actions">
-          <button
-            type="button"
-            className="startup-action primary"
-            onClick={() => setNewProjectOpen(true)}
-            disabled={busy}
-          >
-            <AppIcon icon={PlusIcon} size="display" strokeWidth={1.5} aria-hidden />
-            <span className="startup-action-label">{t("startup.new_project")}</span>
-          </button>
-          {openWork ? (
-            <UnpackCard work={openWork} />
-          ) : (
+        <div className="startup-actions-block">
+          <div className="startup-actions">
             <button
               type="button"
-              className="startup-action"
-              onClick={() => void openPicked()}
+              className="startup-action primary"
+              onClick={() => setNewProjectOpen(true)}
               disabled={busy}
             >
-              <AppIcon icon={FolderOpenIcon} size="display" strokeWidth={1.5} aria-hidden />
-              <span className="startup-action-label">{t("startup.open_project")}</span>
+              <AppIcon icon={PlusIcon} size="display" strokeWidth={1.5} aria-hidden />
+              <span className="startup-action-label">{t("startup.new_project")}</span>
             </button>
-          )}
+            {openWork ? (
+              <UnpackCard work={openWork} />
+            ) : (
+              <button
+                type="button"
+                className="startup-action"
+                onClick={() => void openPicked()}
+                disabled={busy}
+              >
+                <AppIcon icon={FolderOpenIcon} size="display" strokeWidth={1.5} aria-hidden />
+                <span className="startup-action-label">{t("startup.open_project")}</span>
+              </button>
+            )}
+          </div>
+          <ExampleEntry disabled={busy} />
         </div>
 
         {error && <p className="startup-error">{error}</p>}
@@ -422,6 +427,7 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
         />
       )}
       {reportOpen && <DiagnosticReport onClose={() => setReportOpen(false)} />}
+      <ExampleProjectsHost />
     </div>
   );
 }

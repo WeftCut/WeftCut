@@ -685,10 +685,72 @@ html.platform-mac :is(.startup-titlebar, .agent-titlebar, .perf-titlebar) {
   font-size: var(--font-size-label);
 }
 
+.startup-actions-block {
+  display: flex;
+  flex-direction: column;
+  gap: calc(10 * var(--ui-px));
+}
+
 .startup-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: calc(12 * var(--ui-px));
+}
+
+/* The example projects' line under New / Open: a footnote to the two cards,
+ * no fill, border or accent, so it reads the same with or without recents. */
+.startup-example-link {
+  align-self: flex-start;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  padding: calc(2 * var(--ui-px)) calc(4 * var(--ui-px));
+  margin-inline-start: calc(-4 * var(--ui-px));
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.startup-example-link .app-icon {
+  flex-shrink: 0;
+}
+
+.startup-example-link-title {
+  font-weight: 500;
+}
+
+.startup-example-link-sep,
+.startup-example-link-detail {
+  font-size: var(--font-size-caption);
+  color: color-mix(in srgb, var(--muted-foreground) 72%, var(--background));
+  transition: color var(--transition-fast);
+}
+
+.startup-example-link:hover:not(:disabled),
+.startup-example-link:focus-visible {
+  color: var(--foreground);
+}
+
+.startup-example-link:hover:not(:disabled) :is(.startup-example-link-sep, .startup-example-link-detail),
+.startup-example-link:focus-visible :is(.startup-example-link-sep, .startup-example-link-detail) {
+  color: var(--muted-foreground);
+}
+
+.startup-example-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.startup-example-link:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .startup-action {
