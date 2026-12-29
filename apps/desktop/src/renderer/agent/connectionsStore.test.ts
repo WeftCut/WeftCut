@@ -26,8 +26,15 @@ const snapshot = (...clients: string[]): AgentConnectionSnapshot => ({
   connections: clients.map((client) => ({ id: client, client, version: '1', connected_at: at, last_activity_at: at })),
 })
 const push = (s: AgentConnectionSnapshot) => act(() => { mocks.listeners.get(AGENT_CONNECTIONS_EVENT)?.({ payload: s }) })
-/// Lets the fetch that follows the subscribe settle.
-const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+/// The subscribe's fetch was asked; its answer is not awaited.
+const asked = () => vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalled())
+/// The subscribe's fetch has answered and the store has taken the answer:
+/// the store's own handler was attached first, so it has run by the time
+/// every answer settles here.
+const settle = () => act(async () => {
+  await asked()
+  await Promise.allSettled(mocks.invoke.mock.results.map((r) => r.value))
+})
 
 beforeEach(() => {
   mocks.invoke.mockReset().mockResolvedValue(snapshot())
@@ -51,7 +58,7 @@ describe('useAgentConnections', () => {
     let answer: (s: AgentConnectionSnapshot) => void = () => {}
     mocks.invoke.mockReturnValue(new Promise((resolve) => { answer = resolve }))
     const { result } = renderHook(() => useAgentConnections())
-    await settle()
+    await asked()
     push(snapshot('codex'))
     await act(async () => { answer(snapshot()) })
     expect(result.current?.connections.map((c) => c.client)).toEqual(['codex'])
