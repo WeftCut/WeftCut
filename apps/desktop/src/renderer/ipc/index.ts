@@ -89,6 +89,23 @@ export const modelsUse = (request: ModelUseRequest): Promise<void> => invoke("mo
 export const modelsCancel = (id: string): Promise<void> => invoke("models_cancel", { id });
 export const modelsInstallComponents = (id: string): Promise<void> => invoke("models_install_components", { id });
 export const modelsRemoveCustom = (id: string): Promise<void> => invoke("models_remove_custom", { id });
+
+// Example projects (ADR 0204); the contract is src/shared/exampleProjects.ts.
+import {
+  EXAMPLE_PROJECTS_CANCEL, EXAMPLE_PROJECTS_CHANGED_EVENT, EXAMPLE_PROJECTS_OPEN, EXAMPLE_PROJECTS_WALKTHROUGH,
+  EXAMPLE_PROJECTS_REMOVE_DOWNLOAD, EXAMPLE_PROJECTS_STATUS,
+  type ExampleId, type ExampleOpenResult, type ExampleStatus,
+} from "../../shared/exampleProjects";
+import { listen, type UnlistenFn } from "@/bridge/events";
+export type { ExampleFailure, ExampleId, ExampleOpenResult, ExampleStatus } from "../../shared/exampleProjects";
+export const exampleProjectsStatus = (): Promise<ExampleStatus[]> => invoke(EXAMPLE_PROJECTS_STATUS);
+export const exampleProjectsOpen = (id: ExampleId, fresh: boolean): Promise<ExampleOpenResult> => invoke(EXAMPLE_PROJECTS_OPEN, { id, fresh });
+export const exampleProjectsCancel = (id: ExampleId): Promise<void> => invoke(EXAMPLE_PROJECTS_CANCEL, { id });
+export const exampleProjectsRemoveDownload = (id: ExampleId): Promise<void> => invoke(EXAMPLE_PROJECTS_REMOVE_DOWNLOAD, { id });
+export const exampleProjectsWalkthrough = (id: ExampleId, step: number, closed: boolean): Promise<void> => invoke(EXAMPLE_PROJECTS_WALKTHROUGH, { id, step, closed });
+/// Every status change: a pack's download moving, or a record changing.
+export const onExampleProjectsChanged = (cb: (statuses: ExampleStatus[]) => void): Promise<UnlistenFn> =>
+  listen<ExampleStatus[]>(EXAMPLE_PROJECTS_CHANGED_EVENT, (e) => cb(e.payload));
 import type { MotifManifest } from "../render/motifs/catalog";
 import type { DecodeRoute } from "../render/decodeRoute";
 import type { RecentEntry } from "../../shared/recents";

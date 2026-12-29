@@ -858,6 +858,144 @@ html.platform-mac :is(.startup-titlebar, .agent-titlebar, .perf-titlebar) {
   color: var(--muted-foreground);
 }
 
+/* Recent and Examples as two of the heading above: the picked one in the
+ * foreground, the other dimmed; no underline, box or fill. */
+.startup-tabs {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(16 * var(--ui-px));
+}
+
+.startup-tab {
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: color-mix(in srgb, var(--muted-foreground) 55%, var(--background));
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.startup-tab:hover {
+  color: var(--muted-foreground);
+}
+
+.startup-tab[aria-selected="true"] {
+  color: var(--foreground);
+  cursor: default;
+}
+
+.startup-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The Examples tab: Recent's rows on the left, a 16:9 monitor on the right
+ * as tall as the body, so its edges meet the list's top and bottom. */
+.startup-examples {
+  display: flex;
+  gap: calc(14 * var(--ui-px));
+  height: var(--startup-recent-body);
+}
+
+.startup-examples-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8 * var(--ui-px));
+}
+
+/* As tall as its rows, up to the body. */
+.startup-examples .startup-recent-list {
+  height: auto;
+  max-height: var(--startup-recent-body);
+}
+
+.startup-examples-subtitle {
+  grid-row: 2;
+  grid-column: 1;
+  font-size: var(--font-size-caption);
+  color: color-mix(in srgb, var(--muted-foreground) 82%, var(--background));
+  line-height: var(--startup-recent-path-line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.startup-examples-detail {
+  margin: 0;
+  padding: 0 calc(12 * var(--ui-px));
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--muted-foreground);
+}
+
+.startup-examples-meta {
+  display: block;
+  margin-top: calc(2 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  color: color-mix(in srgb, var(--muted-foreground) 72%, var(--background));
+}
+
+.startup-monitor {
+  position: relative;
+  flex: none;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  background: #000;
+  cursor: pointer;
+  transition: border-color var(--transition-fast);
+}
+
+.startup-monitor:hover {
+  border-color: var(--border);
+}
+
+.startup-monitor-ambient {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(22px) brightness(0.32) saturate(1.2);
+}
+
+/* The whole picture at its own shape; the ambient fills the rest. */
+.startup-monitor-picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.startup-monitor-aspect,
+.startup-monitor-duration {
+  position: absolute;
+  right: calc(8 * var(--ui-px));
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--font-size-caption);
+  line-height: var(--startup-recent-path-line);
+  color: color-mix(in srgb, var(--foreground) 78%, transparent);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.startup-monitor-aspect {
+  top: calc(6 * var(--ui-px));
+}
+
+.startup-monitor-duration {
+  bottom: calc(6 * var(--ui-px));
+}
+
 .startup-recent-empty {
   height: var(--startup-recent-body);
   margin: 0;

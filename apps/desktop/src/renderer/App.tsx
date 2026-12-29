@@ -190,6 +190,8 @@ import {
 import type { ViewMenuWorkspaces } from "./app/ViewMenu";
 import { CheckpointPromptDialog } from "./history/CheckpointPromptDialog";
 import { openCheckpointPrompt } from "./history/checkpointPrompt";
+import { ExampleProjectsHost } from "./examples/ExampleProjectsDialog";
+import { useExampleWalkthrough } from "./examples/exampleWalkthrough";
 
 interface AppProps {
   /// Hop the root router back to the StartupScreen — wired by `main.tsx`.
@@ -257,6 +259,8 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
   const systemNotices = useAppNotices();
   // Here rather than in the status bar, which agent mode unmounts.
   useDerivativeJobEvents();
+  // The example materials' walkthrough, in either view (ADR 0204).
+  useExampleWalkthrough();
   const logReady = useLogStore((state) => state.ready);
   const loggedSystemNoticeCodes = useRef(new Set<string>());
   // The preview ref owns visual/export operations. Playback belongs to the
@@ -1124,6 +1128,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         <TackComposeCard />
         {/* The agent view has no dock: a step naming a panel shows as its card. */}
         <WalkthroughLayer view="agent" />
+        <ExampleProjectsHost />
       </ShortcutBindingsProvider>
     );
   }
@@ -1176,6 +1181,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       <MarkerRenameDialog />
       <TackComposeCard />
       <WalkthroughLayer view="editor" onOpenPanel={workspaceController ? (kind) => workspaceController.openPanel(kind) : undefined} />
+      <ExampleProjectsHost />
 
       {/* The clip-analysis dialogs, owned here for the same reason: every one
           of their commands reaches the Edit menu and the palette, which must

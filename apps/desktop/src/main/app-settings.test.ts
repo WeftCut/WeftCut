@@ -127,6 +127,15 @@ describe('app-settings store', () => {
     createAppSettingsStore(deps).apply({ auto_install_updates_on_quit: true })
     expect(createAppSettingsStore(deps).get().auto_install_updates_on_quit).toBe(true)
   })
+  it('shows the start screen Examples tab for old files and persists hiding it', () => {
+    const { fs } = memFs({ [PATH]: JSON.stringify({ language: 'zh-CN' }) })
+    const deps = { fs, path: PATH, dir: DIR }
+    expect(createAppSettingsStore(deps).get().startup_examples_tab).toBe(true)
+    createAppSettingsStore(deps).apply({ startup_examples_tab: false })
+    expect(createAppSettingsStore(deps).get()).toMatchObject({ language: 'zh-CN', startup_examples_tab: false })
+    expect(() => createAppSettingsStore(deps).apply({ startup_examples_tab: 'no' as never })).toThrow()
+    expect(createAppSettingsStore(deps).get().startup_examples_tab).toBe(false)
+  })
   it('persists a skipped update version and clears it with an empty string', () => {
     const { fs, files } = memFs()
     const deps = { fs, path: PATH, dir: DIR }
