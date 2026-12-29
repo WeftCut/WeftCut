@@ -47,6 +47,12 @@ pub(crate) fn command(bound: Bound) -> FfmpegCommand {
 
 /// Use the CPU claim of a narrower admission lane rather than the default
 /// multi-thread transcode allocation. Output encoders still need their own cap.
+///
+/// `-noautorotate`: a source's pixels come out as stored, whatever rotation
+/// its container declares. The in-app decoders and WebCodecs never apply that
+/// rotation, so a proxy, thumbnail or frame ffmpeg rotated would disagree with
+/// the original it stands for (issue #422). Like `-threads`, it binds to the
+/// first `-i`, which every caller makes the source.
 pub(crate) fn command_with_threads(threads: u32, bound: Bound) -> FfmpegCommand {
     let mut command = FfmpegCommand::ffmpeg(bound);
     let threads = threads.max(1).to_string();
@@ -59,6 +65,7 @@ pub(crate) fn command_with_threads(threads: u32, bound: Bound) -> FfmpegCommand 
         &threads,
         "-cpucount",
         &threads,
+        "-noautorotate",
     ]);
     command
 }
