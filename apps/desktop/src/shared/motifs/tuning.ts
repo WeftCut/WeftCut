@@ -209,9 +209,9 @@ export function readMotifTuningArgument(argv: readonly string[]): ResolvedMotifT
  * not overridable. The native keyed-mutex and device-idle waits are
  * `ACQUIRE_SYNC_TIMEOUT_MS` and `DEVICE_IDLE_TIMEOUT_MS` in `native/src/d3d.rs`. */
 const deadlines = {
-  /** Every CDP command to the capture host, and a rendered frame's paint. */
+  /** Ordinary CDP commands and steady frame paints. */
   captureCommandMs: 5000,
-  /** Loading the capture host shell and the Motif in its frame. */
+  /** Loading the host and Motif, and probing, rendering and painting before the first paint. */
   captureLoadMs: 10_000,
   /** A Motif's awaited setup (model loading, decoder initialization). */
   captureSetupMs: 30_000,

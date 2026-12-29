@@ -250,6 +250,7 @@ export class CaptureHost implements PooledHost {
   async render<T>(step: RenderStep, output: (frame: MotifOsrFrame) => Promise<T>): Promise<Rendered<T>> {
     const { props, meta } = step
     const firstFrame = !this.painted
+    const timeoutMs = firstFrame ? MOTIF_DEADLINES.captureLoadMs : MOTIF_DEADLINES.captureCommandMs
     let ev: any
     let phase = '__motifSetup'
     let lease: ReturnType<OffscreenFrames['expect']> | null = null
@@ -263,13 +264,13 @@ export class CaptureHost implements PooledHost {
       if (setup?.exceptionDetails) ev = setup
       else {
         phase = '__motifRender'
-        lease = this.frames.expect(step.width, step.height, { firstFrame })
+        lease = this.frames.expect(step.width, step.height, { firstFrame, timeoutMs })
         void lease.frame.then(() => { this.painted = true }, () => {})
         const expr = `window.__motifRender(${JSON.stringify(step.tSec)}, ${JSON.stringify(props)}, ${JSON.stringify({ ...meta, frameId: lease.id })})`
         ev = await this.env.timed('renderMs', () => this.send(
           'Runtime.evaluate',
           { expression: expr, awaitPromise: true, returnByValue: true },
-          MOTIF_DEADLINES.captureCommandMs,
+          timeoutMs,
           firstFrame ? 'render (first frame)' : 'render',
         ))
         if (!this.stepped && !ev?.exceptionDetails && this.firstStepAt !== null) {
@@ -368,7 +369,7 @@ export class CaptureHost implements PooledHost {
 
   /// Every CDP command is bounded by construction, including Emulation: an
   /// untimed send to a wedged renderer would hold its render step forever.
-  private send(method: string, params: object = {}, timeoutMs = MOTIF_DEADLINES.captureCommandMs, label = method): Promise<any> {
+  private send(method: string, params: object = {}, timeoutMs = MOTIF_DEADLINES.captureCommandMs, label = this.painted ? method : method + ' (first frame)'): Promise<any> {
     return withTimeout(this.win.webContents.debugger.sendCommand(method, params), timeoutMs, label)
   }
 
@@ -389,7 +390,7 @@ export class CaptureHost implements PooledHost {
       const r = await this.send(
         'Runtime.evaluate',
         { expression: probe, returnByValue: true },
-        MOTIF_DEADLINES.captureCommandMs,
+        this.painted ? MOTIF_DEADLINES.captureCommandMs : MOTIF_DEADLINES.captureLoadMs,
         this.painted ? 'ready probe' : 'ready probe (first frame)',
       )
       const state: unknown = r?.result?.value
