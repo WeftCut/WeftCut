@@ -4,10 +4,24 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EXAMPLE_FILMS, type ExampleFilm, type ExampleFilmKey } from "./exampleFilms";
-import { showExampleProjects } from "./exampleProjectsStore";
+import { showExampleProjects, useExampleStatuses } from "./exampleProjectsStore";
+import type { ExampleStatus } from "../ipc";
 
 /// How long each preview frame holds while a film plays in the monitor.
 const FRAME_MS = 420;
+
+type Progress = { kind: "step"; step: number } | { kind: "done" };
+
+/// Where the user's materials copy stands: on a step, or through to the last
+/// one. A walkthrough closed before its last step reads as none: the user
+/// said they do not want it.
+function progressOf(film: ExampleFilm, statuses: ExampleStatus[] | null): Progress | null {
+  const status = statuses?.find((s) => s.id === film.materials);
+  const walkthrough = status?.folder != null ? status.walkthrough : null;
+  if (!walkthrough) return null;
+  if (walkthrough.step >= film.walkthroughSteps - 1) return { kind: "done" };
+  return walkthrough.closed ? null : { kind: "step", step: walkthrough.step + 1 };
+}
 
 interface Props {
   /// Rows shown before the list scrolls; the header's Show all lifts it.
@@ -18,6 +32,7 @@ interface Props {
 
 export function ExampleFilmsPanel({ collapsedCount, expanded, disabled }: Props) {
   const { t } = useTranslation();
+  const statuses = useExampleStatuses();
   // The film the pointer or the keyboard is on; none at rest, so nothing
   // looks chosen before the user points at it.
   const [pointed, setPointed] = useState<ExampleFilmKey | null>(null);
@@ -36,22 +51,33 @@ export function ExampleFilmsPanel({ collapsedCount, expanded, disabled }: Props)
     <div className="startup-examples">
       <div className="startup-examples-list">
         <ul className="startup-recent-list" data-expanded={expanded || undefined}>
-          {films.map((film) => (
-            <li key={film.key} onMouseEnter={point(film.key)} onMouseLeave={point(null)}>
-              <button
-                type="button"
-                className="startup-recent-item"
-                onClick={() => showExampleProjects(film.key)}
-                onFocus={point(film.key)}
-                onBlur={point(null)}
-                disabled={disabled}
-              >
-                <span className="startup-recent-name">{film.title}</span>
-                <span className="startup-recent-meta">{film.duration}</span>
-                <span className="startup-examples-subtitle">{t(film.subtitleKey)}</span>
-              </button>
-            </li>
-          ))}
+          {films.map((film) => {
+            const progress = progressOf(film, statuses);
+            return (
+              <li key={film.key} onMouseEnter={point(film.key)} onMouseLeave={point(null)}>
+                <button
+                  type="button"
+                  className="startup-recent-item"
+                  onClick={() => showExampleProjects(film.key)}
+                  onFocus={point(film.key)}
+                  onBlur={point(null)}
+                  disabled={disabled}
+                >
+                  <span className="startup-recent-name">{film.title}</span>
+                  <span className="startup-recent-meta">
+                    {progress === null
+                      ? film.duration
+                      : progress.kind === "done"
+                        ? t("examples.row_done")
+                        : t("examples.row_step", { step: progress.step, steps: film.walkthroughSteps })}
+                  </span>
+                  <span className="startup-examples-subtitle">
+                    {progress?.kind === "step" ? t("examples.row_in_progress") : t(film.subtitleKey)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
         {lone && (
           <p className="startup-examples-detail">

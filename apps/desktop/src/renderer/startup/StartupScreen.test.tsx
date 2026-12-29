@@ -6,7 +6,7 @@
 // session opens collapsed. And Open project, which takes a pack too and whose
 // unpack this screen shows itself: it has no work pill.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { RecentEntry } from "../ipc";
@@ -52,6 +52,8 @@ import { usePackJobStore } from "../pack/packJobStore";
 import { PackFailure } from "../../shared/projectPack";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { APP_SETTINGS_DEFAULTS } from "../../shared/app-settings";
+import { useExampleProjectsStore } from "../examples/exampleProjectsStore";
+import type { ExampleStatus } from "../ipc";
 
 /// Renders the screen and waits for the recents to load; returns the toggle.
 async function renderScreen(): Promise<HTMLElement> {
@@ -78,6 +80,9 @@ afterEach(() => {
   dialog.open.mockReset();
   ipc.projectOpen.mockReset();
   useAppSettingsStore.setState({ settings: APP_SETTINGS_DEFAULTS, loaded: false });
+  useExampleProjectsStore.setState({ statuses: null });
+  ipc.exampleProjectsStatus.mockReset();
+  ipc.exampleProjectsStatus.mockResolvedValue([]);
 });
 
 describe("recents disclosure", () => {
@@ -277,6 +282,43 @@ describe("Examples tab", () => {
     await user.click(row);
     expect(screen.getByRole("dialog", { name: "Example project" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Start from the materials" })).toBeTruthy();
+  });
+
+  describe("the row says where the user's materials copy stands", () => {
+    function materialsCopy(walkthrough: ExampleStatus["walkthrough"]): void {
+      ipc.exampleProjectsStatus.mockResolvedValue([
+        { id: "threads-materials", bytes: 1, pack: { state: "cached" }, folder: "/home/u/Documents/Threads materials", walkthrough },
+      ] satisfies ExampleStatus[]);
+    }
+    /// Renders the screen and waits for main's status to reach the row.
+    async function row(): Promise<HTMLElement> {
+      settingsLoaded(true);
+      ipc.recentsList.mockResolvedValue([]);
+      render(<StartupScreen onWorkspaceReady={() => {}} />);
+      await waitFor(() => expect(useExampleProjectsStore.getState().statuses).not.toBeNull());
+      return (await screen.findByText("Threads")).closest("button")!;
+    }
+
+    it("on a step: the step of six, in progress", async () => {
+      materialsCopy({ step: 2, closed: false });
+      const shown = await row();
+      expect(shown.textContent).toContain("Step 3 of 6");
+      expect(shown.textContent).toContain("In progress");
+    });
+
+    it("through the last step: done, even once closed", async () => {
+      materialsCopy({ step: 5, closed: true });
+      expect((await row()).textContent).toContain("Done");
+    });
+
+    it("closed before the end, or never opened: the film's length", async () => {
+      materialsCopy({ step: 2, closed: true });
+      expect((await row()).textContent).toContain("1:00");
+      cleanup();
+      useExampleProjectsStore.setState({ statuses: null });
+      materialsCopy(null);
+      expect((await row()).textContent).toContain("1:00");
+    });
   });
 
   it("shows only Recent once the user hides the tab in settings", async () => {

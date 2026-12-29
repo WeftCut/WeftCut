@@ -20,6 +20,9 @@ export interface ExampleFilm {
   frames: readonly string[];
   /// The frame shown at rest.
   poster: number;
+  /// How many steps the materials copy's walkthrough has, for the row's
+  /// "Step n of N".
+  walkthroughSteps: number;
   /// i18n keys: the row's second line, then what it teaches and what it takes,
   /// shown under a lone row and in its dialog.
   subtitleKey: string;
@@ -40,6 +43,7 @@ export const EXAMPLE_FILMS: readonly ExampleFilm[] = [
     frames: threadsFrames,
     // The title card.
     poster: 2,
+    walkthroughSteps: 6,
     subtitleKey: "examples.threads_subtitle",
     detailKey: "examples.threads_detail",
     metaKey: "examples.threads_meta",

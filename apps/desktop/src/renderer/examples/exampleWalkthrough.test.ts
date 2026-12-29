@@ -36,6 +36,7 @@ import { holdPrompts } from "../prompts/promptQueue";
 import { useExampleProjectsStore } from "./exampleProjectsStore";
 import {
   examplePrompt,
+  exampleWalkthroughSteps,
   onAgentConnected,
   onAgentTack,
   onProjectTrusted,
@@ -46,6 +47,7 @@ import {
   startExampleWalkthrough,
   WALKTHROUGH_CLIENT,
 } from "./exampleWalkthrough";
+import { exampleFilm } from "./exampleFilms";
 import promptEn from "./prompts/threads.en.md?raw";
 import promptZh from "./prompts/threads.zh.md?raw";
 import credits from "./prompts/credits.md?raw";
@@ -237,6 +239,11 @@ describe("where it starts and what it keeps", () => {
 });
 
 describe("its end", () => {
+  it("has as many steps as the start screen's row counts", () => {
+    expect(exampleWalkthroughSteps({ restored: false })).toHaveLength(exampleFilm("threads").walkthroughSteps);
+    expect(exampleWalkthroughSteps({ restored: true })).toHaveLength(exampleFilm("threads").walkthroughSteps);
+  });
+
   it("stores closed when the user completes it, and does not come back", async () => {
     mainSays(statuses({ walkthrough: { step: 5, closed: false } }));
     start();
