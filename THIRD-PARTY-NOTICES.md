@@ -75,6 +75,20 @@ The built-in "lower-third" Motif bundles the Inter typeface
 **SIL Open Font License 1.1** — see
 `apps/desktop/src/shared/motifs/builtin/lower-third/assets/LICENSE`.
 
+## Example project preview frames
+
+The start screen's Threads preview (`apps/desktop/src/renderer/public/examples/threads/`)
+shows still frames of the example film, cropped, scaled and colour-graded from:
+
+- *A dusty welcome* (ESO potw2141a), Gideon Yoffe/ESO, **CC BY 4.0**
+- *Aurora Borealis over Spruce Woods, Manitoba*, HachiBoy, via Wikimedia Commons, **CC BY 4.0**
+- *Fagradalsfjall eruption 2021, drone*, Peter Peter, via Wikimedia Commons, **CC BY 3.0**
+- *Diving Vøringsfossen waterfall by drone*, Marius Arnesen, via Wikimedia Commons, **CC BY 3.0**
+- ISS and Landsat footage by NASA Johnson Space Center and the NASA Scientific
+  Visualization Studio, public domain. No endorsement by NASA or ESO is implied.
+
+Sources and links: <https://github.com/WeftCut/example-project/blob/main/agent-interact/CREDITS.md>.
+
 ## npm and Rust dependencies
 
 Bundled JavaScript/TypeScript dependencies (npm) and statically linked Rust

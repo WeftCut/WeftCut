@@ -39,6 +39,8 @@ export interface AppSettings {
   export_auto_overwrite?: boolean;
   /** Download application updates automatically and install on normal exit. Defaults on. */
   auto_install_updates_on_quit?: boolean;
+  /** The start screen shows the Examples tab beside Recent. Defaults on. */
+  startup_examples_tab?: boolean;
   /** A release the user chose to skip: no passive notice, automatic download or
    *  install-on-exit for exactly this version. Help → Check for Updates still offers it. */
   skipped_update_version?: string;
@@ -182,6 +184,7 @@ export interface AppSettingsPatch {
   default_export_preset_id?: string;
   export_auto_overwrite?: boolean;
   auto_install_updates_on_quit?: boolean;
+  startup_examples_tab?: boolean;
   /** Empty string un-skips. */
   skipped_update_version?: string;
   /** Adds one notice code to `dismissed_notices`; repeating it changes nothing. */
@@ -234,6 +237,7 @@ export const APP_SETTINGS_DEFAULTS: AppSettings = {
   default_export_preset_id: 'builtin:match',
   export_auto_overwrite: false,
   auto_install_updates_on_quit: true,
+  startup_examples_tab: true,
   layout_theme: DEFAULT_LAYOUT_THEME,
   resource_policy: { ...DEFAULT_RESOURCE_POLICY },
   resource_allocation: resolveResourcePolicy(DEFAULT_RESOURCE_POLICY),

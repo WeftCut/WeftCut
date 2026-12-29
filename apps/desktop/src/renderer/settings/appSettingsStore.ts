@@ -70,6 +70,9 @@ export const useLayoutTheme = () =>
   useAppSettingsStore((s) => readLayoutTheme(s.settings.layout_theme));
 export const useAutoInstallUpdatesOnQuit = () =>
   useAppSettingsStore((s) => s.settings.auto_install_updates_on_quit !== false);
+/// Null until settings load, so the start screen draws no tab it may take away.
+export const useStartupExamplesTab = (): boolean | null =>
+  useAppSettingsStore((s) => (s.loaded ? s.settings.startup_examples_tab !== false : null));
 export const useSkippedUpdateVersion = () =>
   useAppSettingsStore((s) => s.settings.skipped_update_version);
 // One shared empty list: a fresh `[]` per call is a new reference every render,

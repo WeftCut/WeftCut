@@ -226,6 +226,6 @@ describe("HelpMenu", () => {
     fireEvent.click(screen.getByRole("button", { name: /Help/ }));
     fireEvent.click(await screen.findByText("Example Project: Threads…"));
 
-    expect(await screen.findByRole("dialog", { name: "Example project: Threads" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Example project" })).toBeTruthy();
   });
 });

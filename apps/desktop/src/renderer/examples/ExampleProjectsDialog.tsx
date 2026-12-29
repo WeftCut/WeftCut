@@ -1,5 +1,6 @@
-// The example projects dialog (ADR 0204): the finished film and its materials,
-// each with its size, where its download stands, and the one action that fits.
+// One example film's dialog (ADR 0204): the finished project and the
+// materials, each with its size, where its download stands, and the one
+// action that fits.
 // Closing it stops nothing: a download goes on and opens its project by itself.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,17 +22,18 @@ import {
   useExampleStatuses,
   type ExampleProblem,
 } from "./exampleProjectsStore";
+import { exampleFilm, type ExampleFilm, type ExampleFilmKey } from "./exampleFilms";
 
 /// Mounted once per surface (start screen, editor); renders the dialog while
 /// it is asked for, and closes it once an example it opened is open.
 export function ExampleProjectsHost() {
-  const [open, setOpen] = useState(false);
-  useEffect(() => onExampleProjectsRequested(() => setOpen(true)), []);
-  useEffect(() => onExampleOpened(() => setOpen(false)), []);
-  return open ? <ExampleProjectsDialog onClose={() => setOpen(false)} /> : null;
+  const [film, setFilm] = useState<ExampleFilmKey | null>(null);
+  useEffect(() => onExampleProjectsRequested(setFilm), []);
+  useEffect(() => onExampleOpened(() => setFilm(null)), []);
+  return film !== null ? <ExampleProjectsDialog film={exampleFilm(film)} onClose={() => setFilm(null)} /> : null;
 }
 
-export function ExampleProjectsDialog({ onClose }: { onClose: () => void }) {
+export function ExampleProjectsDialog({ film, onClose }: { film: ExampleFilm; onClose: () => void }) {
   const { t } = useTranslation();
   const statuses = useExampleStatuses();
   useEffect(() => holdExampleDialogShown(), []);
@@ -41,10 +43,16 @@ export function ExampleProjectsDialog({ onClose }: { onClose: () => void }) {
     <AppDialog title={t("examples.title")} onClose={onClose} panelClassName="settings-panel example-projects-panel">
       <div className="settings-body">
         <div className="settings-card">
-          <p className="settings-blurb">{t("examples.intro")}</p>
+          <div className="example-film-hero">
+            <img className="example-film-poster" src={film.frames[film.poster]} alt="" draggable={false} />
+            <div className="example-film-text">
+              <h3 className="example-film-title">{film.title}</h3>
+              <p className="settings-blurb">{t(film.detailKey)}</p>
+            </div>
+          </div>
           <div className="example-cards">
-            <ExampleCard id="threads-finished" status={statusOf("threads-finished")} />
-            <ExampleCard id="threads-materials" status={statusOf("threads-materials")} />
+            <ExampleCard id={film.finished} status={statusOf(film.finished)} />
+            <ExampleCard id={film.materials} status={statusOf(film.materials)} />
           </div>
         </div>
       </div>

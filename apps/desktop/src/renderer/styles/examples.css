@@ -8,6 +8,39 @@
   width: min(var(--dialog-width-text), calc(100vw - calc(32 * var(--ui-px))));
 }
 
+/* The film above its two cards: the title card, its name, what it teaches. */
+.example-film-hero {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--ui-px));
+  margin-bottom: calc(12 * var(--ui-px));
+}
+
+.example-film-poster {
+  flex: none;
+  width: calc(168 * var(--ui-px));
+  height: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  background: #000;
+}
+
+.example-film-text {
+  min-width: 0;
+}
+
+/* Beats `.settings-panel h3`, whose margins are for section headings. */
+.example-film-hero .example-film-title {
+  margin: 0 0 calc(4 * var(--ui-px));
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.example-film-text .settings-blurb {
+  margin: 0;
+}
+
 .example-cards {
   display: grid;
   grid-template-columns: 1fr 1fr;

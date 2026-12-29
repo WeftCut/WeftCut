@@ -50,6 +50,8 @@ import { StartupScreen } from "./StartupScreen";
 import { resetProjectOpenOverlay, useProjectOpenOverlayStore } from "./projectOpenOverlayStore";
 import { usePackJobStore } from "../pack/packJobStore";
 import { PackFailure } from "../../shared/projectPack";
+import { useAppSettingsStore } from "../settings/appSettingsStore";
+import { APP_SETTINGS_DEFAULTS } from "../../shared/app-settings";
 
 /// Renders the screen and waits for the recents to load; returns the toggle.
 async function renderScreen(): Promise<HTMLElement> {
@@ -75,6 +77,7 @@ afterEach(() => {
   usePackJobStore.setState({ job: null });
   dialog.open.mockReset();
   ipc.projectOpen.mockReset();
+  useAppSettingsStore.setState({ settings: APP_SETTINGS_DEFAULTS, loaded: false });
 });
 
 describe("recents disclosure", () => {
@@ -234,12 +237,55 @@ describe("recent project open overlay", () => {
   });
 });
 
-describe("example projects", () => {
-  it("opens the examples dialog from the line under New and Open", async () => {
+describe("Examples tab", () => {
+  function settingsLoaded(examplesTab: boolean): void {
+    useAppSettingsStore.setState({ settings: { ...APP_SETTINGS_DEFAULTS, startup_examples_tab: examplesTab }, loaded: true });
+  }
+  const selectedTab = () => screen.getByRole("tab", { selected: true }).textContent;
+
+  it("lands a user with no recent project on Examples, nothing focused", async () => {
+    settingsLoaded(true);
+    ipc.recentsList.mockResolvedValue([]);
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    await screen.findByText("Threads");
+    expect(selectedTab()).toBe("Examples");
+    expect(screen.getByRole("tabpanel").contains(document.activeElement)).toBe(false);
+  });
+
+  it("lands a returning user on Recent, and keeps a picked tab across a remount", async () => {
+    settingsLoaded(true);
     const user = userEvent.setup();
     await renderScreen();
-    await user.click(screen.getByRole("button", { name: /Example project: Threads/ }));
-    expect(screen.getByRole("dialog", { name: "Example project: Threads" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Let your agent cut it" })).toBeTruthy();
+    expect(selectedTab()).toBe("Recent");
+    await user.click(screen.getByRole("tab", { name: "Examples" }));
+    expect(screen.getByText("Threads")).toBeTruthy();
+
+    cleanup();
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    expect(await screen.findByText("Threads")).toBeTruthy();
+    expect(selectedTab()).toBe("Examples");
+  });
+
+  it("opens the film's dialog only on a click, not on a hover", async () => {
+    settingsLoaded(true);
+    ipc.recentsList.mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    const row = (await screen.findByText("Threads")).closest("button")!;
+    await user.hover(row);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(row);
+    expect(screen.getByRole("dialog", { name: "Example project" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Start from the materials" })).toBeTruthy();
+  });
+
+  it("shows only Recent once the user hides the tab in settings", async () => {
+    settingsLoaded(false);
+    ipc.recentsList.mockResolvedValue([]);
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    await screen.findByText("No recent projects yet.");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Recent" })).toBeTruthy();
+    expect(screen.queryByText("Threads")).toBeNull();
   });
 });

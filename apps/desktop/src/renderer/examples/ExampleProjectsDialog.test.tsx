@@ -20,6 +20,7 @@ vi.mock("@/bridge/events", () => ({ listen: vi.fn(async () => () => {}) }));
 
 import "../i18n";
 import { ExampleProjectsDialog } from "./ExampleProjectsDialog";
+import { exampleFilm } from "./exampleFilms";
 import { useExampleProjectsStore } from "./exampleProjectsStore";
 import { useProjectOpenOverlayStore, resetProjectOpenOverlay } from "../startup/projectOpenOverlayStore";
 import { CONTENT_CATALOG } from "../../shared/content-catalog";
@@ -36,12 +37,12 @@ let push: (statuses: ExampleStatus[]) => void = () => {};
 
 function renderDialog(statuses: ExampleStatus[]) {
   ipc.exampleProjectsStatus.mockResolvedValue(statuses);
-  render(<ExampleProjectsDialog onClose={() => {}} />);
+  render(<ExampleProjectsDialog film={exampleFilm("threads")} onClose={() => {}} />);
 }
 
 const card = (title: string) => screen.getByRole("region", { name: title });
-const finished = () => card("Watch the finished film");
-const materials = () => card("Let your agent cut it");
+const finished = () => card("Full project");
+const materials = () => card("Start from the materials");
 const downloadLabel = `Download and open · ${Math.round(PACK_SIZE_BYTES / 1e6)} MB`;
 
 beforeEach(() => {

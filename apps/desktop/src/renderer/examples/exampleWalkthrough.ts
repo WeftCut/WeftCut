@@ -164,7 +164,7 @@ function copy(text: string): void {
 function openFinishedFilm(): void {
   const finished = exampleStatusOf("threads-finished");
   void openExample("threads-finished");
-  if (finished === null || (finished.folder === null && finished.pack.state !== "cached")) showExampleProjects();
+  if (finished === null || (finished.folder === null && finished.pack.state !== "cached")) showExampleProjects("threads");
 }
 
 export interface ExampleWalkthroughContext {

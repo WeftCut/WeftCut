@@ -46,7 +46,7 @@ export function HelpMenu() {
         />
         <MenuItem
           label={t("help.example_projects")}
-          onSelect={showExampleProjects}
+          onSelect={() => showExampleProjects("threads")}
         />
         <MenuSeparator />
         <MenuItem

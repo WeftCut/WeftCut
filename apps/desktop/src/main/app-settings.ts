@@ -108,6 +108,7 @@ export function createAppSettingsStore(deps: PerformanceEnvironment & { cores?: 
         .some(p => p.id === parsed.default_export_preset_id) ? String(parsed.default_export_preset_id) : DEFAULT_EXPORT_PRESET_ID,
       auto_install_updates_on_quit: typeof parsed.auto_install_updates_on_quit === 'boolean'
         ? parsed.auto_install_updates_on_quit : true,
+      startup_examples_tab: typeof parsed.startup_examples_tab === 'boolean' ? parsed.startup_examples_tab : true,
       skipped_update_version: typeof parsed.skipped_update_version === 'string' && parsed.skipped_update_version !== ''
         ? parsed.skipped_update_version : undefined,
       dismissed_notices: readNoticeCodes(parsed.dismissed_notices),
@@ -311,6 +312,10 @@ export function createAppSettingsStore(deps: PerformanceEnvironment & { cores?: 
       if (patch.auto_install_updates_on_quit !== undefined) {
         if (typeof patch.auto_install_updates_on_quit !== 'boolean') throw new Error('Invalid update preference')
         current.auto_install_updates_on_quit = patch.auto_install_updates_on_quit
+      }
+      if (patch.startup_examples_tab !== undefined) {
+        if (typeof patch.startup_examples_tab !== 'boolean') throw new Error('Invalid start screen preference')
+        current.startup_examples_tab = patch.startup_examples_tab
       }
       if (patch.skipped_update_version !== undefined) {
         if (typeof patch.skipped_update_version !== 'string') throw new Error('Invalid skipped update version')

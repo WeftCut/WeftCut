@@ -19,6 +19,7 @@ import {
   type ExampleStatus,
 } from "../ipc";
 import { beginProjectOpen, cancelProjectOpen, projectNameFromPath } from "../startup/projectOpenOverlayStore";
+import { EXAMPLE_FILMS, type ExampleFilmKey } from "./exampleFilms";
 
 /// What went wrong with one example in this window: an open that did not
 /// open, or a removal main refused.
@@ -99,16 +100,16 @@ export function useExampleStatuses(): ExampleStatus[] | null {
 
 // ---- The dialog: one host per surface, opened from anywhere ----
 
-const requestListeners = new Set<() => void>();
+const requestListeners = new Set<(film: ExampleFilmKey) => void>();
 const openedListeners = new Set<() => void>();
 let dialogsShown = 0;
 
-/// Brings the examples dialog up on the surface showing now.
-export function showExampleProjects(): void {
-  for (const listener of requestListeners) listener();
+/// Brings `film`'s dialog up on the surface showing now.
+export function showExampleProjects(film: ExampleFilmKey): void {
+  for (const listener of requestListeners) listener(film);
 }
 
-export function onExampleProjectsRequested(listener: () => void): () => void {
+export function onExampleProjectsRequested(listener: (film: ExampleFilmKey) => void): () => void {
   requestListeners.add(listener);
   return () => { requestListeners.delete(listener); };
 }
@@ -187,7 +188,8 @@ export async function openExample(id: ExampleId, opts: OpenExampleOptions = {}):
   if (useExampleProjectsStore.getState().latest === id) useExampleProjectsStore.setState({ latest: null });
   if (result.outcome === "failed") {
     setProblem(id, result.reason);
-    if (dialogsShown === 0) showExampleProjects();
+    const film = EXAMPLE_FILMS.find((f) => f.finished === id || f.materials === id);
+    if (dialogsShown === 0 && film) showExampleProjects(film.key);
   } else if (result.outcome === "opened") {
     for (const listener of openedListeners) listener();
   }
