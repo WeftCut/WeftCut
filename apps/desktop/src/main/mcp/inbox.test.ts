@@ -4,7 +4,7 @@ import type { TackReader } from '../agent/tacks'
 
 /** An inbox over connections and messages the test owns. A message is its
  *  order number and the connections it is for (null = every one). */
-function setup() {
+function setup(listeningChanged?: () => void) {
   const connections: InboxConnection[] = []
   const messages: { n: number; to: string[] | null }[] = []
   let clock = 1_000_000
@@ -14,6 +14,7 @@ function setup() {
       .filter((m) => readers === null || m.to === null || readers.some((r) => m.to!.includes(r.connection_id)))
       .map((m) => m.n),
     now: () => clock,
+    ...(listeningChanged ? { listeningChanged } : {}),
   })
   const connect = (id: string, hostProcess: string | null, sessions: string[] = []) => {
     const c = { id, client: `client-${id}`, hostProcess, sessions: new Set(sessions) }
@@ -202,6 +203,21 @@ describe('waiting', () => {
     leave()
     expect((await wait).new).toBe(0)
     expect(s.inbox.listening()).toEqual([])
+  })
+
+  it('says who listens may have changed whenever a wait opens, ends or matches other connections', async () => {
+    const said: string[][] = []
+    const s = setup(() => said.push(s.inbox.listening().flatMap((l) => l.connections)))
+    s.connect('a', 'claude:1')
+    const ask = { op: 'wait' as const, session: 'sa', chain: under('claude:1') }
+    const first = s.inbox.wait(ask, never)
+    expect(said.at(-1)).toEqual(['a'])
+    s.connect('b', 'claude:1')
+    s.inbox.changed()
+    expect(said.at(-1)).toEqual(['a', 'b'])
+    s.write()
+    await first
+    expect(said.at(-1)).toEqual([])
   })
 
   it('ends a wait at its limit with nothing new', async () => {

@@ -1191,6 +1191,8 @@ const enUS = {
     next: "Next",
     done: "Done",
     open_panel: "Open the {{panel}} panel",
+    collapse: "Collapse",
+    expand: "Show step {{step}} of {{steps}}",
   },
   dialogs: {
     save_title: "Save project as",

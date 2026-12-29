@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useTranslation } from 'react-i18next'
 import { ArrowDown, Check, AlertCircle, Loader2, ChevronDown, ChevronRight, Lock, Settings, SquareArrowOutUpRight, Highlighter, X, Hourglass, Unplug, Ban } from 'lucide-react'
 import { invoke } from '@/bridge/ipc'
-import type { AgentActivity, AgentConnectionSnapshot } from '../../shared/agent-activity'
+import type { AgentActivity } from '../../shared/agent-activity'
 import { agentSessionEnd, projectRestoreCheckpoint, type HistoryEntityRef } from '../ipc'
 import { tryMutate } from '../errors/tryMutate'
 import { useProjectStore } from '../state/projectStore'
@@ -11,6 +11,7 @@ import { formatClock } from '../history/historyRows'
 import { AppDialog } from '../components/AppDialog'
 import { AgentSection } from '../settings/AgentSection'
 import { AGENT_PANEL_TABS, useAgentActivity, useAgentPanelShown, type AgentPanelTab } from './activityStore'
+import { useAgentConnections } from './connectionsStore'
 import { escapeFocus, useReviewFocus } from './reviewFocus'
 import { RangeBar } from './RangeBar'
 import { TacksTab } from './TacksTab'
@@ -56,28 +57,14 @@ export function AgentPanel({ editor = false, onScreen = true }: { editor?: boole
   // Live clip-compute jobs: fresher than a row's own copy of its job.
   const computeJobs = useComputeJobsStore(s => s.jobs)
   const list = useRef<HTMLDivElement>(null)
-  const [connections, setConnections] = useState<AgentConnectionSnapshot | null>(null)
+  const connections = useAgentConnections()
   const [settings, setSettings] = useState(false)
   const actionPending = useRef(false)
   const [busy, setBusy] = useState<string | null>(null)
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    let disposed = false, pending = false
-    const refresh = async () => {
-      setNow(Date.now())
-      if (pending) return
-      pending = true
-      try { const value = await invoke<AgentConnectionSnapshot>('agent_connections'); if (!disposed) setConnections(value) }
-      catch { if (!disposed) setConnections(null) }
-      finally { pending = false }
-    }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 2000)
-    return () => { disposed = true; clearInterval(timer) }
-  }, [])
   const sections = useMemo(() => buildActivitySections((snapshot?.activities ?? []).filter(a => filter === 'all' || a.state === 'error')), [snapshot?.activities, filter])
   const session = snapshot?.session
   const running = snapshot?.activities.filter(a => a.state === 'running').length ?? 0
+  const now = useRunningClock(running > 0)
   const locked = snapshot?.lock_reason != null
   useLayoutEffect(() => {
     const el = list.current, state = useAgentActivity.getState()
@@ -271,6 +258,22 @@ function ServicePopover({ label, title, dot, live, facts, onSettings }: {
  *  there, else the row's own last copy. Null for every other row, and once the
  *  row has ended (an ended row reads as any other). The row's own disconnect
  *  counts as well as the job's: it is this caller that went away. */
+/** How often a running row's elapsed time moves on. */
+const RUNNING_TICK_MS = 1000
+
+/** The time a running row's elapsed is counted to: it moves only while a row runs. */
+function useRunningClock(ticking: boolean): number {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!ticking) return
+    const tick = () => setNow(Date.now())
+    tick()
+    const timer = setInterval(tick, RUNNING_TICK_MS)
+    return () => clearInterval(timer)
+  }, [ticking])
+  return now
+}
+
 function computeSubject(a: AgentActivity, jobs: Record<string, ComputeJob>): ComputeJobSubject | null {
   if (a.state !== 'running' || !a.compute || !COMPUTE_TOOLS.has(a.tool)) return null
   const live = jobs[a.compute.job_id]

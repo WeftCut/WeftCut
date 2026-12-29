@@ -12,7 +12,8 @@ vi.mock('./auth.js', () => ({
   rotateToken: (a: { token: string; port: number }) => ({ ...a, token: 'next-token' }),
 }))
 
-import { startMcpHost, type McpHost } from './index'
+import { CONNECTION_ACTIVITY_PUSH_MS, startMcpHost, type McpHost, type McpHostOptions } from './index'
+import type { AgentConnectionSnapshot } from '../../shared/agent-activity'
 import type { McpLogDeps, McpLogEntryInput } from './withLog'
 
 type Backend = import('@weftcut/core').Backend
@@ -304,9 +305,9 @@ describe('the inbox beside /mcp (ADR 0193)', () => {
   const AUTH = { authorization: 'Bearer test-token' }
 
   /** A host whose tacks hold the user's messages `written`, each for every agent. */
-  async function startWithTacks(written: number[]): Promise<{ host: McpHost; port: number }> {
+  async function startWithTacks(written: number[], more: McpHostOptions = {}): Promise<{ host: McpHost; port: number }> {
     const tsHost = { agent: { tacks: { userMessages: () => written }, end: () => {} }, actor: { subscribe: () => () => {} } }
-    const host = await startMcpHost({} as Backend, { log: collector().deps, getTsHost: () => tsHost as never })
+    const host = await startMcpHost({} as Backend, { log: collector().deps, getTsHost: () => tsHost as never, ...more })
     hosts.push(host)
     const bind = host.getInfo().bind
     return { host, port: Number(bind.slice(bind.lastIndexOf(':') + 1)) }
@@ -390,6 +391,46 @@ describe('the inbox beside /mcp (ADR 0193)', () => {
     expect((await ask(port, hook)).body).toMatchObject({ new: 0 })
     await post(port, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_project', arguments: {}, _meta: { sessionId: 'thread-1' } } }, session)
     expect((await ask(port, hook)).body).toMatchObject({ new: 1, listener: 'session:thread-1' })
+  })
+
+  it('pushes the connections as a client connects, listens, stops listening and leaves', async () => {
+    const pushed: AgentConnectionSnapshot[] = []
+    const written: number[] = []
+    const { host, port } = await startWithTacks(written, { onConnectionsChanged: (s) => pushed.push(s) })
+    const last = () => pushed.at(-1)
+    await connect(port, 'host:1')
+    await until(() => last()?.connections.length === 1)
+    expect(last()!.connections[0]).toMatchObject({ client: 'vitest-client', listening: false })
+
+    const wait = ask(port, { op: 'wait', session: 's', chain: ['hook:1', 'host:1'] })
+    await until(() => last()?.connections[0]?.listening === true)
+    written.push(1)
+    host.tacksChanged()
+    await wait
+    await until(() => last()?.connections[0]?.listening === false)
+
+    await host.close()
+    expect(last()).toMatchObject({ available: false, connections: [] })
+    // Each push says something the one before it did not.
+    for (let i = 1; i < pushed.length; i++) expect(pushed[i]).not.toEqual(pushed[i - 1])
+  })
+
+  it('pushes a busy client\'s activity at most once a window, the latest time included', async () => {
+    const pushed: Array<{ at: number; snapshot: AgentConnectionSnapshot }> = []
+    const { port } = await startWithTacks([], { onConnectionsChanged: (snapshot) => pushed.push({ at: Date.now(), snapshot }) })
+    const init = await post(port, INITIALIZE, AUTH)
+    const session = { ...AUTH, 'mcp-session-id': init.sessionId! }
+    await post(port, { jsonrpc: '2.0', method: 'notifications/initialized' }, session)
+    await until(() => pushed.at(-1)?.snapshot.connections.length === 1)
+    const connected = pushed.length
+    let lastSentAt = 0
+    for (let i = 0; i < 5; i++) {
+      lastSentAt = Date.now()
+      await post(port, { jsonrpc: '2.0', id: 10 + i, method: 'ping' }, session)
+    }
+    await until(() => pushed.length > connected && Date.parse(pushed.at(-1)!.snapshot.connections[0]!.last_activity_at) >= lastSentAt)
+    // Timers never fire early; the clock reads whole milliseconds.
+    for (let i = connected; i < pushed.length; i++) expect(pushed[i]!.at - pushed[i - 1]!.at).toBeGreaterThanOrEqual(CONNECTION_ACTIVITY_PUSH_MS - 1)
   })
 
   it('says a connection is open until it closes', async () => {
