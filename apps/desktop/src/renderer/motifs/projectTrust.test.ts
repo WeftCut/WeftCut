@@ -107,7 +107,10 @@ describe("the open-time prompt", () => {
   });
 
   it("lets the queue go when the first read fails, asking nothing", async () => {
-    bridge.invoke.mockRejectedValue(new Error("no project"));
+    // Only the read fails: the failure's own log line still goes out.
+    bridge.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "project_trust_summary") throw new Error("no project");
+    });
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     renderHook(() => useProjectTrustPrompt());
     await waitFor(() => expect(promptsIdle()).toBe(true));
