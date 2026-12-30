@@ -1,7 +1,7 @@
 use super::{Cue, CueStyle};
 
 /// Parse a WebVTT body to cues — text + timing only. Cue settings (line/
-/// position/align/region) are dropped — VTT renders at SRT level.
+/// position/align/region) and tags are dropped — VTT renders at SRT level.
 pub fn parse(body: &str) -> Vec<Cue> {
     let mut cues = Vec::new();
     let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
@@ -20,7 +20,8 @@ pub fn parse(body: &str) -> Vec<Cue> {
             Some(t) => t,
             None => continue,
         };
-        let text = decode_references(&lines[time_idx + 1..].join("\n"));
+        // Tags go first: a decoded `&lt;` would read as the start of one.
+        let text = decode_references(&strip_tags(&lines[time_idx + 1..].join("\n")));
         if text.is_empty() {
             continue;
         }
@@ -32,6 +33,32 @@ pub fn parse(body: &str) -> Vec<Cue> {
         });
     }
     cues
+}
+
+/// Drops tags (`<v Name>`, `<i.class>`, `</i>`, `<00:00:01.000>`) and keeps the
+/// text they enclose, except ruby text. As in the WebVTT tokenizer, every `<`
+/// opens a tag that runs to the next `>`, or to the end of the cue.
+fn strip_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_ruby_text = false;
+    let mut rest = text;
+    while let Some((before, tail)) = rest.split_once('<') {
+        if !in_ruby_text {
+            out.push_str(before);
+        }
+        let (tag, after) = tail.split_once('>').unwrap_or((tail, ""));
+        match tag.split(['.', ' ', '\t', '\n']).next() {
+            Some("rt") => in_ruby_text = true,
+            // `</rt>` may be left out before `</ruby>`.
+            Some("/rt" | "/ruby") => in_ruby_text = false,
+            _ => {}
+        }
+        rest = after;
+    }
+    if !in_ruby_text {
+        out.push_str(rest);
+    }
+    out
 }
 
 /// The character references WebVTT names; `formatVtt` writes the first three.
@@ -139,6 +166,49 @@ mod tests {
     fn decodes_vtt_spacing_and_direction_references() {
         let body = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\na&nbsp;b&lrm;c&rlm;d\n";
         assert_eq!(parse(body)[0].text, "a\u{a0}b\u{200e}c\u{200f}d");
+    }
+
+    /// The text of the one cue `payload` makes.
+    fn text_of(payload: &str) -> String {
+        let cues = parse(&format!(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:05.000\n{payload}\n"
+        ));
+        assert_eq!(cues.len(), 1);
+        cues[0].text.clone()
+    }
+
+    #[test]
+    fn drops_vtt_tags_and_keeps_their_text() {
+        assert_eq!(
+            text_of("<v Ada Moss>The boat\nleaves <i.loud>at <b>noon</b></i>"),
+            "The boat\nleaves at noon"
+        );
+        assert_eq!(
+            text_of("The<00:00:02.000><c> boat</c><00:00:03.000><c.late> leaves</c>"),
+            "The boat leaves"
+        );
+    }
+
+    #[test]
+    fn keeps_vtt_angle_brackets_that_are_text() {
+        assert_eq!(text_of("the &lt;b&gt; key"), "the <b> key");
+        assert_eq!(text_of("1 < 2 and 3 > 2"), "1  2");
+        assert_eq!(text_of("<i>wait</i> <no end"), "wait ");
+    }
+
+    #[test]
+    fn drops_vtt_ruby_text() {
+        assert_eq!(
+            text_of("<ruby>漢<rt>かん</rt>字<rt.small>じ</rt></ruby>を読む"),
+            "漢字を読む"
+        );
+        assert_eq!(text_of("<ruby>漢字<rt>かんじ</ruby>を読む"), "漢字を読む");
+    }
+
+    #[test]
+    fn skips_vtt_cues_of_tags_only() {
+        let body = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Ada Moss></v>\n";
+        assert!(parse(body).is_empty());
     }
 
     #[test]

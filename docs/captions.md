@@ -59,8 +59,8 @@ box load as Auto width unchanged.
 
 ASS: V4+ styles plus `\an \pos \c/\1c \b \i \fs \fn \fad`; karaoke, drawings,
 clips, `\t`/`\move`, rotations and blur are stripped with the text kept, and
-`simplified: true` is reported. VTT is read at SRT level (region and cue
-settings ignored).
+`simplified: true` is reported. VTT is read at SRT level (region, cue
+settings and tags ignored).
 
 ## Fonts
 
