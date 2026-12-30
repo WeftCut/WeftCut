@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronRightIcon, MinusIcon, Signpost } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, MinusIcon, Signpost } from "lucide-react";
 import { AppIcon } from "@/components/AppIcon";
 import { AppTooltip } from "@/components/AppTooltip";
 import { Button } from "@/components/ui/button";
@@ -250,8 +250,17 @@ function WalkthroughStepView({ shown, ctx, onOpenPanel }: StepProps) {
           </p>
         )}
         <p className="walkthrough-text">{step.text}</p>
-        {step.detail !== undefined && <WalkthroughDetail detail={step.detail} />}
-        {step.action !== undefined && <WalkthroughAction action={step.action} />}
+        {shown.settled && step.doneText !== undefined ? (
+          <p className="walkthrough-settled" data-testid="walkthrough-settled" aria-live="polite">
+            <AppIcon icon={CheckIcon} size="body" aria-hidden />
+            <span>{step.doneText}</span>
+          </p>
+        ) : (
+          <>
+            {step.detail !== undefined && <WalkthroughDetail detail={step.detail} />}
+            {step.action !== undefined && <WalkthroughAction action={step.action} />}
+          </>
+        )}
         {closedPanel !== null && onOpenPanel && (
           <Button variant="secondary" size="lg" onClick={() => onOpenPanel(closedPanel)}>
             {t("walkthrough.open_panel", { panel: t(`dock_workspace.panels.${closedPanel}`) })}

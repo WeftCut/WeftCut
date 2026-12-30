@@ -6,6 +6,7 @@ import {
   nextWalkthroughStep,
   previousWalkthroughStep,
   setWalkthroughCollapsed,
+  SETTLED_MS,
   showWalkthrough,
   useWalkthroughStore,
   walkthroughStatus,
@@ -31,6 +32,7 @@ function trigger() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   dismissWalkthrough();
   useWalkthroughStore.setState({ current: null, ended: null });
 });
@@ -129,6 +131,42 @@ describe("a step that moves on by itself", () => {
     showWalkthrough("WeftCut", [step("one", { advanceWhen: already }), step("two")]);
     expect(walkthroughStatus()).toMatchObject({ step: 2 });
     expect(unsubscribed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a step that says it is done", () => {
+  it("says so for a moment when its condition fires, no longer watched, then moves on", () => {
+    vi.useFakeTimers();
+    const t = trigger();
+    showWalkthrough("WeftCut", [step("one", { advanceWhen: t.advanceWhen, doneText: "Done" }), step("two")]);
+    t.fire();
+    expect(useWalkthroughStore.getState().current).toMatchObject({ index: 0, settled: true });
+    expect(t.unsubscribed).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(useWalkthroughStore.getState().current).toMatchObject({ index: 1, settled: false });
+  });
+
+  it("gives way to the user: Next moves on once, Back and a close stop the moment", () => {
+    vi.useFakeTimers();
+    const t = trigger();
+    const three = [step("one"), step("two", { advanceWhen: t.advanceWhen, doneText: "Done" }), step("three"), step("four")];
+    showWalkthrough("WeftCut", three, { startAt: 1 });
+    t.fire();
+    nextWalkthroughStep();
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(walkthroughStatus()).toMatchObject({ step: 3 });
+
+    showWalkthrough("WeftCut", three, { startAt: 1 });
+    t.fire();
+    previousWalkthroughStep();
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(useWalkthroughStore.getState().current).toMatchObject({ index: 0, settled: false });
+
+    showWalkthrough("WeftCut", three, { startAt: 1 });
+    t.fire();
+    dismissWalkthrough();
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(walkthroughStatus()).toMatchObject({ state: "dismissed", step: 2 });
   });
 });
 

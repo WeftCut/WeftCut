@@ -280,6 +280,19 @@ describe("a walkthrough the app shows", () => {
     expect(screen.getByTestId("walkthrough-pill").textContent).toContain("2/2");
   });
 
+  it("says a step is done in place of its button while the moment lasts", async () => {
+    let advance = () => {};
+    const advanceWhen = (next: () => void) => { advance = next; return () => {}; };
+    await showOwn([
+      { anchor: null, text: "Trust it.", action: { label: "Trust", run: () => {} }, advanceWhen, doneText: "Trusted" },
+      { anchor: null, text: "Connect an agent." },
+    ]);
+    expect(screen.queryByTestId("walkthrough-settled")).toBeNull();
+    act(() => { advance(); });
+    expect(screen.getByTestId("walkthrough-settled").textContent).toBe("Trusted");
+    expect(screen.queryByTestId("walkthrough-action")).toBeNull();
+  });
+
   it("moves on by itself when a step's condition fires, folded or not", async () => {
     let advance = () => {};
     const advanceWhen = (next: () => void) => { advance = next; return () => {}; };
