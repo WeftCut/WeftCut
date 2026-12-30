@@ -366,9 +366,9 @@ an `OffscreenCanvas`, an `ExportProjectSnapshot`, `[startUs, endUs)`, the
 encoder config or native sink `pixFmt`, bit depth, the native-decode media
 set, `allowHwExportDecode` and the font bytes. It mounts a `Compositor` in
 export mode on the **root** composition, installs the fonts, awaits
-`preloadImages()`, and walks the output grid with the exact rational fps
-(`worker/frameGrid.ts`) so trims and 29.97-style rates neither drift nor
-over-count. Motif frames arrive as bounded
+`preloadImages()`, and walks the export grid (`worker/frameGrid.ts`): each
+output frame draws a composition frame chosen by index, so ranges and
+29.97-style rates neither repeat, drop nor over-count frames. Motif frames arrive as bounded
 `motif:frame` packets from the renderer and are credited back after use.
 A native sink's frames leave on its frame port
 ([`export-ipc-transport.md`](export-ipc-transport.md)); the WebCodecs path's

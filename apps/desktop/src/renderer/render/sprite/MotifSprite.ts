@@ -212,9 +212,22 @@ export class MotifSprite implements StageableSprite {
     playing = false,
   ): void {
     if (this.disposed) return;
+    if (injectedFrames) this.bindInjected(injectedFrames, tInLayerUs, durationUs);
+    else {
+      this.demand(view, tInLayerUs, durationUs, playing);
+      this.present();
+    }
+    this.place(view);
+  }
 
-    // Transforms first, every tick, BEFORE the frame no-op below: a
-    // transform-only change with an unchanged frame must still take.
+  /// The layer's transform, applied every tick whether or not the frame
+  /// changed: a transform-only change must still take.
+  ///
+  /// LANDMINE: runs after the tick's bind. The pivot is a fraction of the
+  /// texture's local size, and a bind can change that size (the first frame
+  /// after EMPTY or a placeholder). Placed before the bind, that frame draws
+  /// displaced by the anchor's share of the difference, and an export keeps it.
+  private place(view: ResolvedMotifView): void {
     this.sprite.scale.set(view.scale_x, view.scale_y);
     // Position is the anchor in composition pixels (anchorPivot.ts).
     // The texture's local size (`orig`) is the local space: the logical size
@@ -230,49 +243,45 @@ export class MotifSprite implements StageableSprite {
     this.sprite.position.set(pivot.posX, pivot.posY);
     this.sprite.angle = view.rotation_deg;
     this.sprite.alpha = view.opacity;
+  }
 
-    // Injected-frames path (export). Bind synchronously by layer-local
-    // comp-frame index into the pre-baked array. The bake (`exportBake.ts`) is
-    // responsible for content-window alignment: it renders each layer-local
-    // frame at its CONTENT time (src_in offset + content duration), so this
-    // branch only needs the layer-local index — it must NOT re-apply src_in or
-    // the content cap (the preview path below does that for live rendering).
-    // No canonicalize, no harness, no cache: the bitmaps are already baked.
-    if (injectedFrames) {
-      if ("bitmap" in injectedFrames) {
-        // Each streamed bitmap has its own lifetime, even when output fps
-        // repeats the same composition frame. Never reuse a closed binding.
-        if (this.bound?.bitmap !== injectedFrames.bitmap) this.bindRaster(unpinned(injectedFrames.bitmap));
-        this.injectedFrame = injectedFrames.frame;
-        return;
-      }
-      const durationFrames = motifDurationFrames(
-        durationUs,
-        this.fpsNum,
-        this.fpsDen,
-      );
-      const frame = Math.min(
-        durationFrames - 1,
-        frameIndexInLayer(tInLayerUs, this.fpsNum, this.fpsDen),
-      );
-      // Clamp into the baked array — a mid-layer export start leaves head
-      // holes, and the array's length is `lastFrame + 1`, so an in-range
-      // request always lands on a real bitmap. Guard against a hole / OOB
-      // defensively (would otherwise bind `undefined`).
-      const idx = Math.max(0, Math.min(injectedFrames.length - 1, frame));
-      // Same index already bound → skip the rebind (avoids per-tick GPU
-      // texture churn when output fps < comp fps or the frame is held).
-      if (idx === this.injectedFrame) return;
-      const bitmap = injectedFrames[idx];
-      if (bitmap) {
-        this.bindRaster(unpinned(bitmap));
-        this.injectedFrame = idx;
-      }
+  /// Export: binds synchronously by layer-local comp-frame index into the
+  /// pre-baked frames. The bake (`exportBake.ts`) is responsible for
+  /// content-window alignment: it renders each layer-local frame at its
+  /// CONTENT time (src_in offset + content duration), so this needs only the
+  /// layer-local index and must NOT re-apply src_in or the content cap (the
+  /// preview path does that for live rendering). No canonicalize, no harness,
+  /// no cache: the bitmaps are already baked.
+  private bindInjected(injectedFrames: InjectedMotifFrames, tInLayerUs: number, durationUs: number): void {
+    if ("bitmap" in injectedFrames) {
+      // Each streamed bitmap has its own lifetime, even when output fps
+      // repeats the same composition frame. Never reuse a closed binding.
+      if (this.bound?.bitmap !== injectedFrames.bitmap) this.bindRaster(unpinned(injectedFrames.bitmap));
+      this.injectedFrame = injectedFrames.frame;
       return;
     }
-
-    this.demand(view, tInLayerUs, durationUs, playing);
-    this.present();
+    const durationFrames = motifDurationFrames(
+      durationUs,
+      this.fpsNum,
+      this.fpsDen,
+    );
+    const frame = Math.min(
+      durationFrames - 1,
+      frameIndexInLayer(tInLayerUs, this.fpsNum, this.fpsDen),
+    );
+    // Clamp into the baked array — a mid-layer export start leaves head
+    // holes, and the array's length is `lastFrame + 1`, so an in-range
+    // request always lands on a real bitmap. Guard against a hole / OOB
+    // defensively (would otherwise bind `undefined`).
+    const idx = Math.max(0, Math.min(injectedFrames.length - 1, frame));
+    // Same index already bound → skip the rebind (avoids per-tick GPU
+    // texture churn when output fps < comp fps or the frame is held).
+    if (idx === this.injectedFrame) return;
+    const bitmap = injectedFrames[idx];
+    if (bitmap) {
+      this.bindRaster(unpinned(bitmap));
+      this.injectedFrame = idx;
+    }
   }
 
   /// The preview half of `update` without the transforms or the texture:
