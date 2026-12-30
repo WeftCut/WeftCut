@@ -444,6 +444,19 @@ reports belong to a source; applying (split, mark) belongs to a layer. UI word:
 Shot / 镜头.
 _Avoid_: scene, segment, clip
 
+**Composition shot**:
+A stretch of a composition where one picture plays: one shot of one source on
+the topmost picture layer, a still, a Group, or a gap. It ends at a cut between
+layers or at a shot boundary inside the clip on top. Timeline time; answered by
+`analyze_composition_shots`. UI word: 成片镜头.
+_Avoid_: shot (unqualified, which is a source's), scene, beat
+
+**Shot sheet**:
+One labelled image of shots' frames, the shot and its start and length above
+each (`analyze_clips { sheet }`, `analyze_composition_shots { sheet }`), so a reader
+sees every shot at once.
+_Avoid_: contact sheet for `render_frames`' composited stills, storyboard
+
 **Candidate cut**:
 One `cut_scores` entry: a source time whose frame-change score exceeded the
 floor. A threshold decides which become **shot cuts** / 镜头切点.
@@ -452,7 +465,7 @@ _Avoid_: cut (an edit), scene change, keyframe (`src_keyframe_us` is a cover fra
 **Floor scan**:
 The one cached detection pass per source at `FLOOR_SENSITIVITY` (0.05); every
 higher threshold derives from it. Warmed by *Analyze shots* / 分析镜头. See ADR 0057.
-_Avoid_: analysis (`analyze_clip` is a different report), rescan
+_Avoid_: analysis (`analyze_clips` is a different report), rescan
 
 **Reduce**:
 The pure Rust re-derivation of a shot list from a floor scan at a threshold and

@@ -52,8 +52,10 @@ describe('routeMcpTool', () => {
 describe('single-writer invariant through the dispatcher', () => {
   it('every TS-def tool but a TS-owned hybrid is served by the TS actor and never reaches the Rust backend', async () => {
     // TS-owned hybrids compute in Rust by design; the companion link and the
-    // walkthrough are the host's own answers, given before any actor.
-    const owned = [...MCP_TOOLS].filter((t) => !HYBRID_TOOLS.has(t) && t !== OPEN_COMPANION && t !== SHOW_WALKTHROUGH)
+    // walkthrough are the host's own answers, given before any actor; the
+    // composition's shots read the sources' shot reports and frames from Rust
+    // and write nothing.
+    const owned = [...MCP_TOOLS].filter((t) => !HYBRID_TOOLS.has(t) && t !== OPEN_COMPANION && t !== SHOW_WALKTHROUGH && t !== 'analyze_composition_shots')
     const touched: string[] = []
     const backend = new Proxy({}, { get: (_, key) => { touched.push(String(key)); return async () => { throw new Error('the Rust backend was reached') } } })
     const served: string[] = []

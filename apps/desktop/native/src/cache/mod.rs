@@ -424,7 +424,7 @@ impl CacheLayout {
     /// `key` is `jobs::shot::cache_key` (source content hash + the source tier
     /// the detector ran on + the detection params that change the report); the
     /// value is a WHOLE-source `ShotReport`
-    /// JSON with source-absolute times, which `analyze_clip` and
+    /// JSON with source-absolute times, which `analyze_clips` and
     /// `media://{id}/analysis` clip to a layer window at read time — so one entry
     /// serves every layer on that source. Because the source content hash IS part
     /// of the key, a source content-hash change (relink-by-content) auto-

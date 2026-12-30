@@ -1,13 +1,13 @@
 //! Deterministic shot layer: split a source video into shots (the spans between
 //! cuts) and attach cheap per-shot pixel stats. Tier-1 of the scene-analysis
-//! design — always on, zero new deps. Surfaced as the `analyze_clip` MCP tool
+//! design — always on, zero new deps. Surfaced as the `analyze_clips` MCP tool
 //! (docs/mcp.md).
 //!
 //! Owns: cut detection behind the [`ShotDetector`] seam (ffmpeg today; a learned
 //! detector like TransNetV2 can swap in behind the same trait), shot assembly,
 //! brightness / motion / sharpness + black / freeze / fade flags, and the VSHOT
 //! write-through cache
-//! ([`cached_source_report`]) shared by the `analyze_clip` tool and the
+//! ([`cached_source_report`]) shared by the `analyze_clips` tool and the
 //! `media://{id}/analysis` resource. The cache stores ONE whole-source report
 //! per (source, params) — keyed by the tier it was scanned on, found on any
 //! tier ([`find_cached_report`]); callers clip it to a layer window with
@@ -74,7 +74,7 @@ const SPAN_SOFT_MIN_US: i64 = 1_000_000; // a soft run must last at least this
 /// Downscaled width of the span scan's frames: smaller than the per-shot
 /// stat frames, because the scan decodes a frame every step of the source.
 const SPAN_FRAME_WIDTH: u32 = 160;
-/// The `analyze_clip` spans pass's default sampling step.
+/// The `analyze_clips` spans pass's default sampling step.
 pub const DEFAULT_SPAN_STEP_US: i64 = 500_000;
 /// The sampling steps the spans pass accepts, inclusive.
 pub const SPAN_STEP_RANGE_US: std::ops::RangeInclusive<i64> = 100_000..=10_000_000;
@@ -388,11 +388,11 @@ pub(crate) fn report_source(
 pub const FLOOR_SENSITIVITY: f32 = 0.05;
 
 /// The detection defaults every caller that leaves the parameters out gets —
-/// the `analyze_clip` tool, the pool's warm-up count and the zero-argument
+/// the `analyze_clips` tool, the pool's warm-up count and the zero-argument
 /// clip-menu verbs alike. TS reads them through `Backend::shot_default_opts`
 /// rather than mirroring them: a second copy of two numbers is exactly the
 /// drift that would make a default-parameter apply land where no
-/// `analyze_clip` report says a cut is.
+/// `analyze_clips` report says a cut is.
 pub const DEFAULT_SENSITIVITY: f32 = 0.4;
 pub const DEFAULT_MIN_SHOT_US: i64 = 500_000;
 
@@ -421,7 +421,7 @@ pub fn floor_opts() -> ShotOpts {
 
 /// The WHOLE-source shot report for `media` under `opts`, from the VSHOT cache —
 /// computed and written through on a miss. This is the single compute-on-miss
-/// path shared by the `analyze_clip` tool and the `media://{id}/analysis`
+/// path shared by the `analyze_clips` tool and the `media://{id}/analysis`
 /// resource: the report spans the entire source `[0, duration_us]`
 /// (source-absolute), so both callers clip it to their window with
 /// [`clip_report`] and any second call on the same source + params skips ffmpeg.
@@ -630,7 +630,7 @@ pub(crate) async fn write_json_atomic<T: Serialize>(
 ///
 /// The measurement itself is [`stats::measure_span`], shared with the on-demand
 /// pass the review surface presses: the numbers a Panel row shows and the ones
-/// `analyze_clip` reports are then the same computation over the same three
+/// `analyze_clips` reports are then the same computation over the same three
 /// frames, not two implementations that agree today. This function is only the
 /// projection of that result onto `opts` — a pass left off simply drops its half.
 async fn attach_stats(shot: &mut Shot, video: &Path, dir: &Path, opts: &ShotOpts) -> Result<()> {
@@ -1221,7 +1221,7 @@ mod tests {
     fn floor_opts_scans_low_enough_to_reduce_to_the_default_and_measures_nothing() {
         let o = floor_opts();
         // `reduce` reaches only thresholds at or above the scanned one, so the
-        // analyze_clip default must be answerable from the floor report.
+        // analyze_clips default must be answerable from the floor report.
         assert!(
             o.sensitivity <= DEFAULT_SENSITIVITY,
             "floor {} sits above the default {DEFAULT_SENSITIVITY}",
@@ -1374,7 +1374,7 @@ mod tests {
         let seeded = file_count(tmp.path());
         assert!(is_report_cached(&cache, &media, &floor_opts()));
 
-        // The probe is keyed, so the analyze_clip default entry is a separate
+        // The probe is keyed, so the analyze_clips default entry is a separate
         // question — the floor scan neither answers for it nor disturbs it.
         assert!(!is_report_cached(
             &cache,

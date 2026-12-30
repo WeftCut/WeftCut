@@ -21,7 +21,7 @@ import type { LayerSummary } from '../ipc'
 import { selectTack, useReviewFocus } from './reviewFocus'
 
 function activity(patch: Partial<AgentActivity> = {}): AgentActivity {
-  return { id: 'a', session_id: null, connection_id: 'c', client: 'Test client', tool: 'analyze_clip', kind: 'read',
+  return { id: 'a', session_id: null, connection_id: 'c', client: 'Test client', tool: 'analyze_clips', kind: 'read',
     started_at: '2026-09-10T00:00:00Z', ended_at: '2026-09-10T00:00:01Z', state: 'done', duration_ms: 1000,
     message: 'Analyze clip', affected: [{ kind: 'Layer', id: 'gone' }], entity_labels: [{ text: 'Interview A' }],
     history_ids: [], effect: null, args: { layer_id: 'gone' }, error: null, ...patch }
@@ -81,7 +81,7 @@ describe('AgentPanel', () => {
     first.unmount()
     render(<AgentPanel editor />)
     expect(screen.getByRole('button', { name: 'Object no longer exists' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByText('analyze_clip')).toBeTruthy()
+    expect(screen.getByText('analyze_clips')).toBeTruthy()
   })
 
   it('never offers a stale or locked checkpoint restore', () => {

@@ -29,7 +29,7 @@ import { AppIcon } from "@/components/AppIcon";
 /// Not an audit log. The log ring already has three surfaces (StatusBar,
 /// LogConsole, the dock's Agent panel); this reads the edit stack, a different
 /// source answering a different question. The two entry sets barely overlap:
-/// an agent's `analyze_clip` makes a log row and no history entry, a gizmo drag
+/// an agent's `analyze_clips` makes a log row and no history entry, a gizmo drag
 /// makes a history entry and no log row (spec decision 1).
 ///
 /// The Panel owns its own data: it wires `historyStore` on mount and tears it

@@ -156,7 +156,7 @@ async function applySubtitles(args: Record<string, unknown>, deps: HybridDeps): 
 
 /** The detection defaults as Rust states them (`Backend::shot_default_opts`):
  *  what `reduce` gets for a parameter every human surface may leave out, and
- *  the threshold `analyze_clip` reports at. Read from the addon rather than
+ *  the threshold `analyze_clips` reports at. Read from the addon rather than
  *  mirrored as TS literals, so a default-parameter apply cannot drift from
  *  where the tool says the cuts are. */
 export interface ShotDefaultOpts { sensitivity: number; min_shot_us: number }
@@ -817,7 +817,7 @@ export async function runHybrid(tool: string, args: Record<string, unknown>, dep
       return JSON.stringify({ layer_id: layerR.value as string, media_id: mediaId, track_id: lane, t_start_us: placed.t_start_us, t_end_us: placed.t_end_us, cached })
     }
     case 'auto_split_by_shot': {
-      // Convenience composite (reproducible with analyze_clip + split_layer):
+      // Convenience composite (reproducible with analyze_clips + split_layer):
       // the detector's boundaries for this layer, split in ONE commit
       // (split_layer_multi → single undo). Returns a JSON STRING
       // `{ layer_ids, siblings }` — the new segment ids in timeline order, and

@@ -636,7 +636,7 @@ path nodes keep their stored `id` (`get_param_track` answers them as
 | `media://{id}/thumbnail` | middle thumbnail JPG |
 | `media://{id}/frame/{src_us}` | frame at a source time, lazy-cached |
 | `media://{id}/waveform` | peaks file |
-| `media://{id}/analysis` | deterministic shot report at default params (`analyze_clip`'s `src_*` shape, no `mapping`), computed on a miss, shared with `analyze_clip` |
+| `media://{id}/analysis` | deterministic shot report at default params (one `analyze_clips` report's `src_*` shape, no `mapping`), computed on a miss, shared with `analyze_clips` |
 | `media://{id}/description` | cached clip descriptions for the app's preferred engine and settings; `404` until `describe_clip` (purpose `clip`) ran; never runs inference |
 | `media://{id}/shot-description` | the same for purpose `shot` |
 | `effects://catalog` | every effect kind with param defaults, ranges and the keyframe path |
@@ -800,8 +800,13 @@ One line per tool with a near neighbour: why both exist (convention 6).
   verbatim script across every cue vs one Text layer's content.
 - `restyle_to_taste` vs `update_layer_params`: back to the style's tokens vs a
   hand-set value.
-- `analyze_clip` vs `describe_clip`: deterministic shot boundaries and stats vs
+- `analyze_clips` vs `describe_clip`: deterministic shot boundaries and stats vs
   a model's description of what is in the shots.
+- `analyze_clips` vs `analyze_composition_shots`: the shots of up to 12
+  sources in source time vs what a composition shows, cut by cut, in timeline time.
+- `analyze_clips { sheet }` / `analyze_composition_shots { sheet }` vs
+  `media://{id}/frame/{src_us}`: every shot's frame on one labelled image vs one
+  frame per read.
 - `compare_frames` vs `render_frames`: two source frames compared by numbers vs
   the composed output as JPEGs.
 - `render_frames` vs `preview_motif`: the timeline as export renders it vs one
@@ -877,13 +882,23 @@ One line per tool with a near neighbour: why both exist (convention 6).
   pad. For review first, use `detect_pauses` + one `create_tacks` batch, then
   `remove_pauses { pauses }` with the ranges the user kept. The project's
   `pause_review` setting speaks `threshold_db` too (stored as amplitude).
-- `analyze_clip`, `describe_clip`, `compare_frames` read a video's SOURCE and
-  are addressed like it: `media_id` (a pooled item, placed or not — B-roll is
+- `analyze_clips`, `describe_clip`, `compare_frames` read a video's SOURCE and
+  are addressed like it (each item of `analyze_clips`' `clips`, each side of
+  `compare_frames`): `media_id` (a pooled item, placed or not — B-roll is
   scanned and described without scratch layers) or `layer_id` (a VideoClip:
   the answer is clipped to the source it plays and carries its `mapping`).
   Either way the answer is `src_*`.
-- `analyze_clip` — deterministic shot boundaries (`src_start_us`,
-  `src_end_us`, `src_keyframe_us`), `cut_scores` (`src_us`) and per-shot
+- `analyze_clips { clips: [{ media_id | layer_id }], … }` — 1 to 12 videos,
+  scanned in turn and answered in call order as `clips`, each a report or,
+  for a video that cannot be read, `{ media_id | layer_id, error }` in its
+  place; the call is refused only when none can be read (one video: its own
+  refusal). More than 12 is refused: a cold scan decodes each whole source,
+  and a longer list could outlast a client's tool timeout. A report holds
+  deterministic shot boundaries (`src_start_us`,
+  `src_end_us`, `src_keyframe_us`, `duration_us`), `durations` (`count`,
+  `total_us`, `min_us`, `median_us`, `mean_us`, `p90_us`, `max_us`,
+  nearest-rank over the shots answered, so a layer's are clipped to its
+  window; the top-level `durations` spans every clip), `cut_scores` (`src_us`) and per-shot
   stats from three frames (near each end and the midpoint): `brightness`
   (midpoint mean luma 0..1), `motion` (1 − SSIM of the end frames),
   `sharpness` (variance of the Laplacian of 0..1 luma, about 0.001–0.05;
@@ -904,7 +919,46 @@ One line per tool with a near neighbour: why both exist (convention 6).
   counts only as dark, and a span reaching the last sample ends at the source
   duration. A layer's spans are clipped to its window. Cached per (source,
   tier, `step_us`) beside the shot report; `compare_frames` stays the tool for
-  one targeted pair.
+  one targeted pair. `sheet: true` adds one JPEG before the JSON, in cells 320
+  px wide, at most four columns, each under a label strip
+  (`jobs/frame_sheet.rs`). A shot up to 4 s long shows its cover frame
+  (`src_keyframe_us`); a longer one a frame per started 4 s, at most six, at
+  the middles of equal parts, so a dissolve the cut scan misses or a move
+  inside the shot shows. A shot's first cell reads `clip#index start
+  +duration`, the rest `clip#index time` (`clip` the position in `clips`,
+  source seconds). The cells run through every clip's shots in call order,
+  so one sheet can show a dozen short sources. A sheet holds whole shots, up
+  to 24 cells. The answer's `sheet` is `{ shown ([clip, index] per shot),
+  next_from?, width, height, columns }`; `next_from` counts every answered
+  shot in call order, `sheet_from: next_from` draws the next page, and
+  `sheet_from` without `sheet` or past the last shot is refused.
+  Cells come from the `media://{id}/frame/{src_us}` cache, so a later read of
+  one of those frames costs no extract.
+- `analyze_composition_shots { composition_id?, t_start_us?, t_end_us?,
+  sheet?, sheet_from? }` — what a composition (root by default) shows, shot by
+  shot, in timeline µs (`main/mcp/compositionShots.ts`). The picture at a time
+  is the topmost picture layer on an enabled track: a VideoClip, an untagged
+  ImageOverlay or a Group (`CompositionRef`, one shot, not looked into); Text,
+  Motifs, Color mattes and tagged graphics are overlays. Placement is not
+  read, so a picture-in-picture clip above the base counts as what is shown.
+  A shot ends where that layer changes (at a cut the incoming layer owns the
+  frame) or where the clip on top crosses a shot boundary of its source, read
+  from `media://{id}/analysis` (computed on a miss) and projected through the
+  clip's rate. Two pieces of one source that play on across a split stay one
+  shot. Each shot: `index`, `t_start_us`, `t_end_us`, `duration_us`, `kind`
+  (`video`, `image`, `group`, or `gap` where nothing plays), `layer_id`,
+  `media_id`, and for video `src_start_us` / `src_end_us` and `source_shot`
+  (the shot's `index` in `analyze_clips { clips: [{ media_id }] }`). `description` is the cached
+  video-understanding text best overlapping a video shot's source window, the
+  `shot` purpose first, then `clip`; no model runs. `durations` has
+  `analyze_clips`' shape over the shots answered, gaps excluded. A source
+  whose scan fails is listed in `unscanned` and its clips cut only at layer
+  edges. `t_start_us` / `t_end_us` keep the shots overlapping the range.
+  `sheet: true` draws the same sheet from the source frames each shot shows
+  (`analyze_clips`' cell rule over the window a video shot plays; a still's
+  picture), labelled in timeline seconds; Groups and gaps have no frame and
+  are listed in `sheet.skipped`.
+  `sheet.shown` lists the shots drawn, in cell order.
 - `compare_frames` — pHash Hamming distance + MSSIM of two source frames
   (`{ media_id | layer_id, src_us }` each);
   `similar` = `phash_hamming <= 10 && ssim >= 0.5`. Cross-aspect pairs lean on
@@ -984,7 +1038,7 @@ item the layer already plays; a refusal about a partner names its `link_id`
 and the `update_link { remove_layer_ids }` that repoints the layer alone,
 ADR 0192), `trim_layer`, `restack_layer` (anchored
 z-reorder, [features.md](features.md#track-placement)), `split_layer` (an array of cuts, one atomic edit),
-`auto_split_by_shot` (the cached shot scan at `analyze_clip`'s defaults) — both
+`auto_split_by_shot` (the cached shot scan at `analyze_clips`' defaults) — both
 split link partners in lockstep and answer `siblings: [{ layer_id, segments }]`
 for them — and `move_layers_to_composition`.
 

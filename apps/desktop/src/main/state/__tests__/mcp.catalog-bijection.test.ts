@@ -8,7 +8,7 @@ import { EXPORT_TOOL_DEFS } from "../../mcp/exportTools";
 // bucket that actually serves it, and every required scalar is enforced by its parser.
 //
 // The Rust snapshot is the LIVE rust-native surface ONLY: ping, the clip compute
-// tools (detect_pauses, transcribe_clip, analyze_clip, compare_frames,
+// tools (detect_pauses, transcribe_clip, analyze_clips, compare_frames,
 // describe_clip), and the hybrid-import tools (import_media, synthesize_speech). The mutation defs (MCP_TOOL_DEFS) and the motif defs are
 // TS-owned — TS is their source of truth, so there is nothing for them to "be
 // faithful to". Because the snapshot == what the addon advertises,

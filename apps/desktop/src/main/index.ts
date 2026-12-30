@@ -2066,7 +2066,7 @@ void app.whenReady().then(async () => {
     // so opening the review surface on this clip afterwards is a cache hit
     // rather than a second decode. The count it reports comes from a reduce at
     // the detection defaults over the whole source — the threshold
-    // `analyze_clip` reports at — so the number stays comparable with the
+    // `analyze_clips` reports at — so the number stays comparable with the
     // agent's. Handled here rather than via SINGLE_MEDIA_CHANNELS because it
     // calls direct napi methods rather than a Rust `invoke` arm; the TS actor
     // (sole state owner) resolves the MediaItem.

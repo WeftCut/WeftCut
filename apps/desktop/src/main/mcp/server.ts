@@ -1,5 +1,6 @@
 import { EXPORT_TOOL_DEFS, EXPORT_TOOLS, EXPORT_PRESET_TOOLS, EXPORT_STATUS_MAX_WAIT_S, exportRefusal, unknownExportArguments } from "./exportTools";
 import { beatSamples } from "./frameSamples";
+import { bestSegmentText, compositionShots, SHEET_MAX_CELLS, sheetCells, shotDurations, type CompositionShot, type SourceShotSpan } from "./compositionShots";
 import { runExportPresetTool } from './exportPresetTools';
 import { ExportJobError } from "../exportJobs";
 import { ExportValidationError } from "../../shared/exportValidation";
@@ -32,7 +33,7 @@ import { agentMotifRow, shapeMotifMcpResult } from './motifResult.js'
 import { composeMotifSheet } from './motifSheet.js'
 import { untrustedRefusal } from '../motif/motifTools.js'
 import { runHybrid } from '../state/hybrids.js'
-import { CLIP_SLICE_TOOLS, HEARD_SLICE_TOOLS, resolveClipSliceArgs, resolveHeardSliceArgs, resolvePauseComputeArgs, TWO_SLICE_TOOLS, resolveTwoSliceArgs } from '../state/clip-slice-forward.js'
+import { CLIP_SLICE_TOOLS, HEARD_SLICE_TOOLS, resolveClipSliceArgs, resolveClipsArgs, resolveHeardSliceArgs, resolvePauseComputeArgs, TWO_SLICE_TOOLS, resolveTwoSliceArgs } from '../state/clip-slice-forward.js'
 import { resolvePauseSubject } from '../state/pauseSubject.js'
 import { sourceSignature } from '../state/mutations/textCorrection.js'
 import { serveProjectResource, buildResourceInjection, RESOURCE_NOT_FOUND } from '../state/resource-views.js'
@@ -391,11 +392,31 @@ function readOnlyTools(backend: Backend): Promise<Set<string>> {
 export async function refuseUnheldSources(tsHost: Pick<TsActorHost, 'poolFiles'>, name: string, sources: unknown[]): Promise<ServerResult | null> {
   for (const media of sources as (MediaItem | null | undefined)[]) {
     if (!media) continue
-    const state = await tsHost.poolFiles.settle(media)
-    if (state === 'missing') return toolErrorResult({ code: 'invalid_request', message: `${name}: the source file ${media.path_abs} is missing — import the original file again to restore it`, data: { error: 'SourceMissing', media_id: media.id } })
-    if (state === 'changed') return toolErrorResult({ code: 'invalid_request', message: `${name}: ${media.path_abs} was changed outside WeftCut and no longer holds this media — import the original file again to restore it, or import the new file as new media`, data: { error: 'SourceChanged', media_id: media.id } })
+    const unheld = await unheldSource(tsHost, name, media)
+    if (unheld) return toolErrorResult({ code: 'invalid_request', message: unheld.message, data: { error: unheld.error, media_id: media.id } })
   }
   return null
+}
+
+/** Why a source file can no longer be read as its media, or `null` when it can. */
+async function unheldSource(tsHost: Pick<TsActorHost, 'poolFiles'>, name: string, media: MediaItem): Promise<{ error: 'SourceMissing' | 'SourceChanged'; message: string } | null> {
+  const state = await tsHost.poolFiles.settle(media)
+  if (state === 'missing') return { error: 'SourceMissing', message: `${name}: the source file ${media.path_abs} is missing — import the original file again to restore it` }
+  if (state === 'changed') return { error: 'SourceChanged', message: `${name}: ${media.path_abs} was changed outside WeftCut and no longer holds this media — import the original file again to restore it, or import the new file as new media` }
+  return null
+}
+
+/** `analyze_clips`: every item gets its slice, and an item whose source file
+ *  is missing or changed carries that refusal for Rust to answer in its place,
+ *  so one unreadable source does not refuse the rest. */
+async function analyzeClips(backend: Backend, tsHost: TsActorHost, args: Record<string, unknown>): Promise<ServerResult> {
+  const merged = resolveClipsArgs(args, tsHost.actor.snapshot())
+  for (const clip of merged.clips) {
+    const media = clip.media as MediaItem | null
+    const unheld = media ? await unheldSource(tsHost, 'analyze_clips', media) : null
+    if (unheld) clip.unheld = unheld.message
+  }
+  return unwrapToolEnvelope(await backend.mcpCallTool('analyze_clips', JSON.stringify(merged)), 'analyze_clips')
 }
 
 /** CallTool routing (tsHost present): mutations → TS actor.mcpCall, hybrid →
@@ -581,6 +602,14 @@ async function dispatchTool(
       throw e
     }
   }
+  if (tsHost && name === 'analyze_composition_shots') {
+    try {
+      return await analyzeCompositionShots(backend, getTsHost, tsHost, args, getVlm)
+    } catch (e) {
+      if (e instanceof McpArgError) return toolErrorResult(e.toJson())
+      throw e
+    }
+  }
   if (name === 'read_project' && args.view === 'skill') {
     const p = mcpDef('read_project').parseDedicated!(args)
     return readSkillView(p.path as string) as unknown as ServerResult
@@ -725,6 +754,11 @@ async function dispatchTool(
       const unheld = await refuseUnheldSources(tsHost, name, [(merged.a as { media?: unknown }).media, (merged.b as { media?: unknown }).media])
       if (unheld) return unheld
       return unwrapToolEnvelope(await backend.mcpCallTool(name, JSON.stringify(merged)), name)
+    }
+    if (name === 'analyze_clips') {
+      const refused = await refuseBadArgs(backend, name, args)
+      if (refused) return refused
+      return analyzeClips(backend, tsHost, args)
     }
     if (name === 'transcribe_clip') {
       const refused = await refuseBadArgs(backend, name, args)
@@ -1045,6 +1079,72 @@ async function renderFrames(backend: Backend, getTsHost: () => TsActorHost | nul
   const omitted = without ? [...new Set(r.frames.flatMap((f) => f.omitted ?? []))] : undefined
   const record = { frames, ...(omitted ? { omitted } : {}), ...(r.sheet ? { sheet: { width: r.sheet.width, height: r.sheet.height, columns: Math.min(4, frames.length) } } : {}) }
   return { content: [...images, { type: 'text', text: JSON.stringify(record) }] } as unknown as ServerResult
+}
+
+/** `analyze_composition_shots`: the composition's shots (`compositionShots.ts`)
+ *  over each source's cached shot list, with cached description text and, on
+ *  request, one sheet of source frames. Reads only: a source with no shot
+ *  report yet is scanned through `media://{id}/analysis`, the default-params
+ *  report `analyze_clips` and `render_frames` share. */
+async function analyzeCompositionShots(backend: Backend, getTsHost: () => TsActorHost | null, tsHost: TsActorHost, args: Record<string, unknown>, getVlm: VlmProvider): Promise<ServerResult> {
+  const p = mcpDef('analyze_composition_shots').parseDedicated!(args)
+  const snap = tsHost.actor.snapshot()
+  const compositionId = (p.composition_id as string | null) ?? snap.root_id
+  const comp = snap.compositions[compositionId]
+  if (!comp) return toolErrorResult({ code: 'invalid_params', message: `no composition ${compositionId} — project://compositions lists them` })
+  const videos = new Set<string>()
+  for (const t of comp.tracks) if (t.enabled) for (const l of t.layers) if (l.enabled && l.params.kind === 'VideoClip') videos.add(l.params.media)
+  const shotLists = new Map<string, SourceShotSpan[] | null>()
+  const unscanned: Array<{ media_id: string; reason: string }> = []
+  for (const m of videos) {
+    try {
+      const res = await handleReadResource(backend, getTsHost, `media://${m}/analysis`)
+      const text = (res as { contents?: Array<{ text?: string }> }).contents?.[0]?.text
+      shotLists.set(m, text ? (JSON.parse(text) as { shots: SourceShotSpan[] }).shots : null)
+    } catch (e) {
+      shotLists.set(m, null)
+      unscanned.push({ media_id: m, reason: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  let shots: Array<CompositionShot & { description?: string }> = compositionShots(snap, compositionId, (m) => shotLists.get(m) ?? null)
+  const range = p.range as [number, number] | null
+  if (range) shots = shots.filter((s) => s.t_end_us > range[0] && s.t_start_us < range[1])
+  // Cached text only: a shot description where one covers the window, else
+  // the clip description's best segment.
+  const described = new Map<string, Array<{ src_start_us: number; src_end_us: number; text: string }>[]>()
+  for (const m of new Set(shots.filter((s) => s.kind === 'video').map((s) => s.media_id!))) {
+    const views: Array<{ src_start_us: number; src_end_us: number; text: string }>[] = []
+    for (const purpose of ['shot', 'clip'] as const) {
+      const view = await readMediaDescription(backend, getTsHost, m, getVlm, purpose).catch(() => null) as { segments?: Array<{ src_start_us: number; src_end_us: number; text: string }> } | null
+      views.push(view?.segments ?? [])
+    }
+    described.set(m, views)
+  }
+  for (const s of shots) {
+    if (s.kind !== 'video') continue
+    const text = (described.get(s.media_id!) ?? []).map((segs) => bestSegmentText(segs, s.src_start_us!, s.src_end_us!)).find((t) => t !== null)
+    if (text) s.description = text
+  }
+  const record: Record<string, unknown> = { composition_id: compositionId, shots, durations: shotDurations(shots.filter((s) => s.kind !== 'gap').map((s) => s.duration_us)) }
+  if (unscanned.length) record.unscanned = unscanned
+  if (!p.sheet) return toolRecord(record) as ServerResult
+  const from = p.sheet_from as number
+  if (!shots.some((s) => s.index >= from)) return toolErrorResult({ code: 'invalid_params', message: `sheet_from ${from} is past the last shot answered (${shots.length ? shots[shots.length - 1]!.index : 'none'})`, data: { error: 'InvalidArgument', field: 'sheet_from' } })
+  // Whole shots up to the sheet's cells, as `analyze_clips` pages.
+  const page: CompositionShot[] = [], skipped: number[] = [], cells: Array<{ media: unknown; src_us: number; label: string }> = []
+  let next: number | null = null
+  for (const s of shots) {
+    if (s.index < from) continue
+    const mine = sheetCells(s).filter((c) => snap.media_pool[c.media_id])
+    if (!mine.length) { if (next === null) skipped.push(s.index); continue }
+    if (page.length && cells.length + mine.length > SHEET_MAX_CELLS) { next = s.index; break }
+    page.push(s)
+    for (const c of mine) cells.push({ media: snap.media_pool[c.media_id], src_us: c.src_us, label: c.label })
+  }
+  if (!page.length) return toolRecord({ ...record, sheet: { shown: [], skipped } }) as ServerResult
+  const sheet = JSON.parse(await backend.composeFrameSheet(JSON.stringify(cells))) as { jpeg: string; width: number; height: number; columns: number }
+  record.sheet = { shown: page.map((s) => s.index), ...(skipped.length ? { skipped } : {}), ...(next !== null ? { next_from: next } : {}), width: sheet.width, height: sheet.height, columns: sheet.columns }
+  return { content: [{ type: 'image', data: sheet.jpeg, mimeType: 'image/jpeg' }, { type: 'text', text: JSON.stringify(record) }] } as unknown as ServerResult
 }
 
 export async function readMediaFrameDataUrl(

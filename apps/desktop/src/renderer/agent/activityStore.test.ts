@@ -58,7 +58,7 @@ describe('agent view and snapshot state', () => {
 
   it('merges completion and eviction deltas without losing concurrent running work', async () => {
     const activity = (id: string): AgentActivity => ({ id, session_id: null, connection_id: 'c', client: 'Client',
-      tool: 'analyze_clip', kind: 'read', started_at: '', ended_at: null, state: 'running', duration_ms: null,
+      tool: 'analyze_clips', kind: 'read', started_at: '', ended_at: null, state: 'running', duration_ms: null,
       message: '', affected: [], entity_labels: [], history_ids: [], effect: null, args: {}, error: null })
     const a = activity('a'), b = activity('b')
     mocks.invoke.mockResolvedValueOnce({ ...snapshot(1), activities: [a, b] })

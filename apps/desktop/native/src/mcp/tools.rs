@@ -90,10 +90,64 @@ pub(super) struct SourceShot<'a> {
     pub src_start_us: i64,
     pub src_end_us: i64,
     pub src_keyframe_us: i64,
+    pub duration_us: i64,
     pub brightness: Option<f64>,
     pub motion: Option<f64>,
     pub sharpness: Option<f64>,
     pub flags: &'a [jobs::shot::ShotFlag],
+}
+
+/// How the answer's shot lengths spread. Percentiles are nearest-rank over the
+/// shots as answered (a layer's are clipped to its window).
+#[cfg(feature = "jobs")]
+#[derive(Debug, Serialize, PartialEq)]
+pub(super) struct ShotDurations {
+    pub count: usize,
+    pub total_us: i64,
+    pub min_us: i64,
+    pub median_us: i64,
+    pub mean_us: i64,
+    pub p90_us: i64,
+    pub max_us: i64,
+}
+
+#[cfg(feature = "jobs")]
+impl ShotDurations {
+    pub fn of(durations: impl IntoIterator<Item = i64>) -> Option<Self> {
+        let mut d: Vec<i64> = durations.into_iter().collect();
+        if d.is_empty() {
+            return None;
+        }
+        d.sort_unstable();
+        let n = d.len();
+        let total_us: i64 = d.iter().sum();
+        let rank = |p: usize| d[(n * p).div_ceil(100).max(1) - 1];
+        Some(Self {
+            count: n,
+            total_us,
+            min_us: d[0],
+            median_us: (d[(n - 1) / 2] + d[n / 2]) / 2,
+            mean_us: total_us / n as i64,
+            p90_us: rank(90),
+            max_us: d[n - 1],
+        })
+    }
+}
+
+/// Which shots an `analyze_clips` sheet shows, and where the next page starts.
+#[cfg(feature = "jobs")]
+#[derive(Debug, Serialize)]
+pub(super) struct SheetPage {
+    /// `[clip, shot]` per shot shown, in cell order: the position in `clips`
+    /// and the shot's `index` there.
+    pub shown: Vec<[usize; 2]>,
+    /// The position, counting every answered shot in call order, the next
+    /// sheet starts at.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_from: Option<usize>,
+    pub width: u32,
+    pub height: u32,
+    pub columns: u32,
 }
 
 /// One raw cut candidate, source-absolute.
@@ -115,7 +169,7 @@ pub(super) struct SourceSpan {
     pub value: f64,
 }
 
-/// `analyze_clip` and `media://{id}/analysis`: the shot report in source time,
+/// `analyze_clips` and `media://{id}/analysis`: one shot report in source time,
 /// with the media it describes and, for a layer, that layer's mapping. The
 /// cached `ShotReport` keeps its own field names; this is its wire view.
 /// `spans` is present only when the spans pass ran.
@@ -126,6 +180,8 @@ pub(super) struct SourceShotReport<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mapping: Option<LayerMapping>,
     pub shots: Vec<SourceShot<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub durations: Option<ShotDurations>,
     pub cut_scores: Vec<SourceCut>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spans: Option<Vec<SourceSpan>>,
@@ -149,12 +205,14 @@ impl<'a> SourceShotReport<'a> {
                     src_start_us: s.t_start_us,
                     src_end_us: s.t_end_us,
                     src_keyframe_us: s.keyframe_t_us,
+                    duration_us: s.t_end_us - s.t_start_us,
                     brightness: s.brightness,
                     motion: s.motion,
                     sharpness: s.sharpness,
                     flags: &s.flags,
                 })
                 .collect(),
+            durations: ShotDurations::of(report.shots.iter().map(|s| s.t_end_us - s.t_start_us)),
             cut_scores: report
                 .cut_scores
                 .iter()
@@ -513,7 +571,7 @@ pub(super) fn resolve_video_target<'a>(
     })
 }
 
-/// Which `analyze_clip` passes run.
+/// Which `analyze_clips` passes run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum ShotPass {
@@ -523,13 +581,38 @@ pub(super) enum ShotPass {
     Spans,
 }
 
+/// Most clips one `analyze_clips` call takes. A cold scan decodes each whole
+/// source in turn, so a longer list could outlast a client's tool timeout.
+pub(super) const ANALYZE_CLIPS_MAX: usize = 12;
+
+// One video of an `analyze_clips` call. `#[schemars(skip)]` on the injected
+// fields keeps the advertised item exactly `{ media_id?, layer_id? }`, and the
+// tool description says what each names.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct AnalyzeClipArgs {
-    /// A pooled video, scanned whole (placed or not).
+pub(super) struct ClipRef {
+    /// A pooled video.
     pub media_id: Option<String>,
-    /// A VideoClip: the answer is clipped to the source it plays and carries
-    /// its `mapping`.
+    /// Or a VideoClip.
     pub layer_id: Option<String>,
+    /// Injected by the TS MCP host (sole state owner) — see DetectPausesArgs.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub layer: Option<crate::state::Layer>,
+    #[serde(default)]
+    #[schemars(skip)]
+    pub media: Option<crate::state::MediaItem>,
+    /// Injected by the host when the source file is missing or was changed
+    /// outside WeftCut: the refusal this clip answers with.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub unheld: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(super) struct AnalyzeClipsArgs {
+    /// The videos, answered in this order.
+    #[schemars(length(min = 1, max = ANALYZE_CLIPS_MAX))]
+    pub clips: Vec<ClipRef>,
     /// Cut sensitivity in [0.0, 1.0]: a frame whose shot-change score exceeds
     /// this starts a new shot. Lower = more (finer) cuts. Default 0.4.
     pub sensitivity: Option<f32>,
@@ -538,34 +621,119 @@ pub(super) struct AnalyzeClipArgs {
     pub min_shot_us: Option<i64>,
     /// Which passes to run. Default shots, stats, events; `["shots"]` is
     /// timing only (no frame sampling). `"spans"` is opt-in: one sampled
-    /// decode of the source for dark / soft / frozen spans.
+    /// decode of each source for dark / soft / frozen spans.
     pub passes: Option<Vec<ShotPass>>,
     /// The spans pass's sampling step (microseconds), 100000..=10000000.
     /// Default 500000. Needs `"spans"` in `passes`.
     pub step_us: Option<i64>,
-    /// Injected by the TS MCP host (sole state owner) — see DetectPausesArgs.
-    #[serde(default)]
-    #[schemars(skip)]
-    pub layer: Option<crate::state::Layer>,
-    #[serde(default)]
-    #[schemars(skip)]
-    pub media: Option<crate::state::MediaItem>,
+    /// Add one labelled image of the clips' shots, up to 24 frames. Default false.
+    pub sheet: Option<bool>,
+    /// The last answer's `sheet.next_from`, for the next page.
+    pub sheet_from: Option<usize>,
+}
+
+/// A clip that could not be analyzed, in its place in `clips`, so the
+/// answer's positions stay the call's.
+#[cfg(feature = "jobs")]
+#[derive(Debug, Serialize)]
+pub(super) struct ClipFailure<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer_id: Option<&'a str>,
+    pub error: String,
 }
 
 #[cfg(feature = "jobs")]
-pub(super) async fn analyze_clip(
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum ClipAnswer<'a> {
+    Report(SourceShotReport<'a>),
+    Failed(ClipFailure<'a>),
+}
+
+#[cfg(feature = "jobs")]
+#[derive(Debug, Serialize)]
+pub(super) struct AnalyzeClipsAnswer<'a> {
+    pub clips: Vec<ClipAnswer<'a>>,
+    /// Every answered shot's length, all clips together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub durations: Option<ShotDurations>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<SheetPage>,
+}
+
+/// One clip's analysis, before it is borrowed into the answer.
+#[cfg(feature = "jobs")]
+struct ClipScan<'a> {
+    target: VideoTarget<'a>,
+    report: jobs::shot::ShotReport,
+    spans: Option<Vec<jobs::shot::spans::DefectSpan>>,
+}
+
+/// Scan one clip's whole source (cached by source hash and params) and clip
+/// it to a layer's window. A second call on any layer of the same source with
+/// the same params hits the sidecar and skips the ffmpeg scan; the cache
+/// shares no namespace with the video-understanding `description` sidecar.
+#[cfg(feature = "jobs")]
+async fn scan_clip<'a>(
     b: &Backend,
-    args: AnalyzeClipArgs,
-) -> Result<ToolResult, McpToolError> {
+    clip: &'a ClipRef,
+    opts: &jobs::shot::ShotOpts,
+    spans_step_us: Option<i64>,
+) -> Result<ClipScan<'a>, McpToolError> {
+    if let Some(refusal) = &clip.unheld {
+        return Err(McpToolError::invalid_request(refusal.clone(), None));
+    }
     let target = resolve_video_target(
-        args.media_id.as_deref(),
-        args.layer_id.as_deref(),
-        args.layer.as_ref(),
-        args.media.as_ref(),
-        "analyze_clip",
+        clip.media_id.as_deref(),
+        clip.layer_id.as_deref(),
+        clip.layer.as_ref(),
+        clip.media.as_ref(),
+        "analyze_clips",
         "",
     )?;
+    let source_report = jobs::shot::cached_source_report(&b.cache, target.media, opts)
+        .await
+        .map_err(|e| McpToolError::internal_error(format!("shot analysis: {e:#}"), None))?;
+    let source_spans = match spans_step_us {
+        Some(step_us) => Some(
+            jobs::shot::spans::cached_source_spans(&b.cache, target.media, step_us)
+                .await
+                .map_err(|e| McpToolError::internal_error(format!("span scan: {e:#}"), None))?
+                .spans,
+        ),
+        None => None,
+    };
+    let window = match target.span() {
+        (from, Some(to)) if target.layer.is_some() => Some((from, to)),
+        _ => None,
+    };
+    let report = match window {
+        Some((from, to)) => jobs::shot::clip_report(&source_report, from, to),
+        None => source_report,
+    };
+    let spans = match (source_spans, window) {
+        (Some(spans), Some((from, to))) => Some(jobs::shot::spans::clip_spans(&spans, from, to)),
+        (spans, _) => spans,
+    };
+    Ok(ClipScan { target, report, spans })
+}
 
+#[cfg(feature = "jobs")]
+pub(super) async fn analyze_clips(
+    b: &Backend,
+    args: AnalyzeClipsArgs,
+) -> Result<ToolResult, McpToolError> {
+    if args.clips.is_empty() || args.clips.len() > ANALYZE_CLIPS_MAX {
+        return Err(McpToolError::invalid_params(
+            format!(
+                "clips holds {} videos; one call takes 1 to {ANALYZE_CLIPS_MAX} — split a longer list across calls",
+                args.clips.len()
+            ),
+            None,
+        ));
+    }
     let sensitivity = args.sensitivity.unwrap_or(0.4);
     if !(0.0..=1.0).contains(&sensitivity) {
         return Err(McpToolError::invalid_params(
@@ -614,48 +782,128 @@ pub(super) async fn analyze_clip(
         ));
     }
 
+    let want_sheet = args.sheet.unwrap_or(false);
+    if let (Some(from), false) = (args.sheet_from, want_sheet) {
+        return Err(McpToolError::invalid_params(
+            format!("sheet_from {from} pages the contact sheet, which this call does not draw — add sheet: true, or drop sheet_from"),
+            None,
+        ));
+    }
+
     let opts = jobs::shot::ShotOpts {
         sensitivity,
         min_shot_us,
         stats: want_stats,
         events: want_events,
     };
-    // Content-addressed write-through: compute the WHOLE-source report once
-    // (keyed by source hash + params, `jobs::shot::cache_key`), cache it, then
-    // clip to a layer's window. A second call on any layer of the same source
-    // with the same params hits the sidecar and skips the ffmpeg scan; the cache
-    // shares no namespace with the video-understanding `description` sidecar.
-    let source_report = jobs::shot::cached_source_report(&b.cache, target.media, &opts)
-        .await
-        .map_err(|e| McpToolError::internal_error(format!("shot analysis: {e:#}"), None))?;
-    // The spans pass: its own whole-source sidecar, clipped the same way.
-    let source_spans = if want_spans {
-        Some(
-            jobs::shot::spans::cached_source_spans(&b.cache, target.media, step_us)
-                .await
-                .map_err(|e| McpToolError::internal_error(format!("span scan: {e:#}"), None))?
-                .spans,
-        )
-    } else {
-        None
-    };
-    let window = match target.span() {
-        (from, Some(to)) if target.layer.is_some() => Some((from, to)),
-        _ => None,
-    };
-    let report = match window {
-        Some((from, to)) => jobs::shot::clip_report(&source_report, from, to),
-        None => source_report,
-    };
-    let spans = match (source_spans, window) {
-        (Some(spans), Some((from, to))) => Some(jobs::shot::spans::clip_spans(&spans, from, to)),
-        (spans, _) => spans,
-    };
+    // In turn, not at once: each scan already runs ffmpeg's own threads, and
+    // the answer keeps the call's order either way.
+    let mut scans = Vec::with_capacity(args.clips.len());
+    for clip in &args.clips {
+        scans.push(scan_clip(b, clip, &opts, want_spans.then_some(step_us)).await);
+    }
+    // One video that fails answers as the error it is; in a longer list it
+    // takes its place, so one bad id does not throw away the others.
+    if scans.iter().all(Result::is_err) {
+        let mut errors = scans.into_iter().filter_map(Result::err);
+        let first = errors.next().expect("clips is not empty");
+        if args.clips.len() == 1 {
+            return Err(first);
+        }
+        let mut message = format!("clips[0]: {}", first.message);
+        for (i, e) in errors.enumerate() {
+            message.push_str(&format!("; clips[{}]: {}", i + 1, e.message));
+        }
+        return Err(McpToolError { message, ..first });
+    }
 
-    let answer = SourceShotReport::new(target.media.id, target.mapping(), &report);
-    ToolResult::json(&match &spans {
-        Some(spans) => answer.with_spans(spans),
-        None => answer,
+    let clips: Vec<ClipAnswer> = args
+        .clips
+        .iter()
+        .zip(&scans)
+        .map(|(clip, scan)| match scan {
+            Ok(scan) => {
+                let answer = SourceShotReport::new(scan.target.media.id, scan.target.mapping(), &scan.report);
+                ClipAnswer::Report(match &scan.spans {
+                    Some(spans) => answer.with_spans(spans),
+                    None => answer,
+                })
+            }
+            Err(e) => ClipAnswer::Failed(ClipFailure {
+                media_id: clip.media_id.as_deref(),
+                layer_id: clip.layer_id.as_deref(),
+                error: e.message.clone(),
+            }),
+        })
+        .collect();
+    // Every answered shot in call order: the sheet's cells and its cursor.
+    let shots: Vec<(usize, &VideoTarget, &jobs::shot::Shot)> = scans
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.as_ref().ok().map(|s| (i, s)))
+        .flat_map(|(i, s)| s.report.shots.iter().map(move |shot| (i, &s.target, shot)))
+        .collect();
+    let mut answer = AnalyzeClipsAnswer {
+        clips,
+        durations: ShotDurations::of(shots.iter().map(|(_, _, s)| s.t_end_us - s.t_start_us)),
+        sheet: None,
+    };
+    if !want_sheet {
+        return ToolResult::json(&answer);
+    }
+    let from = args.sheet_from.unwrap_or(0);
+    if from >= shots.len() {
+        return Err(McpToolError::invalid_params(
+            format!(
+                "sheet_from {from} is past the last shot: this answer has {} shots, counted from 0 across its clips",
+                shots.len()
+            ),
+            None,
+        ));
+    }
+    let times: Vec<Vec<i64>> = shots[from..]
+        .iter()
+        .map(|(_, _, s)| jobs::frame_sheet::shot_cell_times(s.t_start_us, s.t_end_us, s.keyframe_t_us))
+        .collect();
+    let page = &shots[from..from + jobs::frame_sheet::page_len(times.iter().map(Vec::len))];
+    let cells: Vec<jobs::frame_sheet::Cell> = page
+        .iter()
+        .zip(&times)
+        .flat_map(|(&(clip, target, s), ts)| {
+            ts.iter().enumerate().map(move |(i, &src_us)| jobs::frame_sheet::Cell {
+                media: target.media,
+                src_us,
+                label: if i == 0 {
+                    jobs::frame_sheet::shot_label(clip, s.index, s.t_start_us, s.t_end_us - s.t_start_us)
+                } else {
+                    jobs::frame_sheet::inner_label(clip, s.index, src_us)
+                },
+            })
+        })
+        .collect();
+    let sheet = jobs::frame_sheet::compose(&b.cache, &cells)
+        .await
+        .map_err(|e| McpToolError::internal_error(format!("shot sheet: {e:#}"), None))?;
+    let next = from + page.len();
+    answer.sheet = Some(SheetPage {
+        shown: page.iter().map(|&(clip, _, s)| [clip, s.index]).collect(),
+        next_from: (next < shots.len()).then_some(next),
+        width: sheet.width,
+        height: sheet.height,
+        columns: sheet.columns,
+    });
+    use base64::Engine;
+    let text = serde_json::to_string(&answer)
+        .map_err(|e| McpToolError::internal_error(format!("serialize result: {e}"), None))?;
+    Ok(ToolResult {
+        content: vec![
+            super::wire::ContentBlock::Image {
+                data: base64::engine::general_purpose::STANDARD.encode(&sheet.jpeg),
+                mime_type: "image/jpeg".into(),
+            },
+            super::wire::ContentBlock::Text { text },
+        ],
+        is_error: false,
     })
 }
 
@@ -669,7 +917,7 @@ pub(super) struct FrameRef {
     /// Or a VideoClip, read for its source.
     pub layer_id: Option<String>,
     /// Source-absolute microseconds of the frame to sample (the space
-    /// `analyze_clip`'s `src_keyframe_us` uses).
+    /// `analyze_clips`' `src_keyframe_us` uses).
     pub src_us: i64,
     /// Injected by the TS MCP host (sole state owner) — see DetectPausesArgs.
     #[serde(default)]
@@ -689,7 +937,7 @@ pub(super) struct CompareFramesArgs {
 }
 
 /// Resolve one `FrameRef` to `(source_path, src_us)` through the same target
-/// rule as `analyze_clip`. `side` ("a" / "b") is folded into every error so
+/// rule as `analyze_clips`. `side` ("a" / "b") is folded into every error so
 /// the agent knows which frame is at fault.
 #[cfg(feature = "jobs")]
 fn resolve_frame_ref(r: &FrameRef, side: &str) -> Result<(std::path::PathBuf, i64), McpToolError> {
@@ -1527,7 +1775,7 @@ mod tests {
     /// is no `spans` key; `step_us` without the pass or out of range refuses.
     #[cfg(feature = "jobs")]
     #[tokio::test]
-    async fn analyze_clip_spans_pass_answers_window_clipped_spans() {
+    async fn analyze_clips_spans_pass_answers_window_clipped_spans() {
         use crate::jobs::shot::spans::{self, DefectSpan, SpanKind, SpanReport};
         use crate::jobs::shot::{self, Shot, ShotOpts, ShotReport};
         use crate::state::{new_id, Layer, LayerParams, MediaKind, Transform, VideoClipParams};
@@ -1616,15 +1864,21 @@ mod tests {
             .await
             .unwrap();
 
-        let args = |passes: Option<Vec<ShotPass>>, step_us| AnalyzeClipArgs {
+        let clip = || ClipRef {
             media_id: None,
             layer_id: Some(layer.id.to_string()),
+            layer: Some(layer.clone()),
+            media: Some(media.clone()),
+            unheld: None,
+        };
+        let args = |passes: Option<Vec<ShotPass>>, step_us| AnalyzeClipsArgs {
+            clips: vec![clip()],
             sensitivity: None,
             min_shot_us: None,
             passes,
             step_us,
-            layer: Some(layer.clone()),
-            media: Some(media.clone()),
+            sheet: None,
+            sheet_from: None,
         };
         let body = |r: ToolResult| -> serde_json::Value {
             match &r.content[0] {
@@ -1637,29 +1891,68 @@ mod tests {
         };
 
         let got = body(
-            analyze_clip(&b, args(Some(vec![ShotPass::Spans]), None))
+            analyze_clips(&b, args(Some(vec![ShotPass::Spans]), None))
                 .await
                 .unwrap(),
         );
+        let first = &got["clips"][0];
         assert_eq!(
-            got["spans"],
+            first["spans"],
             serde_json::json!([
                 { "kind": "dark", "src_start_us": 4_000_000, "src_end_us": 5_000_000, "value": 0.02 },
                 { "kind": "frozen", "src_start_us": 6_000_000, "src_end_us": 7_000_000, "value": 0.99 },
                 { "kind": "soft", "src_start_us": 10_000_000, "src_end_us": 12_000_000, "value": 0.2 },
             ])
         );
-        assert_eq!(got["mapping"]["src_in_us"], 4_000_000);
-        assert_eq!(got["mapping"]["t_start_us"], 30_000_000);
-        assert_eq!(got["shots"][0]["src_start_us"], 4_000_000);
-        assert!(got["shots"][0]["brightness"].is_null(), "no per-shot stats");
+        assert_eq!(first["mapping"]["src_in_us"], 4_000_000);
+        assert_eq!(first["mapping"]["t_start_us"], 30_000_000);
+        assert_eq!(first["shots"][0]["src_start_us"], 4_000_000);
+        assert!(first["shots"][0]["brightness"].is_null(), "no per-shot stats");
 
         // The default passes sample the shots and leave spans out of the answer.
-        let got = body(analyze_clip(&b, args(None, None)).await.unwrap());
-        assert!(got.get("spans").is_none(), "{got}");
-        assert_eq!(got["shots"][0]["brightness"], 0.5);
+        let got = body(analyze_clips(&b, args(None, None)).await.unwrap());
+        assert!(got["clips"][0].get("spans").is_none(), "{got}");
+        assert_eq!(got["clips"][0]["shots"][0]["brightness"], 0.5);
 
-        let err = analyze_clip(&b, args(None, Some(250_000)))
+        // A clip that cannot be read keeps its place, so the others' positions
+        // stay the call's; the totals count the answered shots only.
+        let mut batch = args(None, None);
+        let mut gone = clip();
+        gone.unheld = Some("the source file is missing".into());
+        batch.clips = vec![gone, clip()];
+        let got = body(analyze_clips(&b, batch).await.unwrap());
+        assert_eq!(
+            got["clips"][0],
+            serde_json::json!({ "layer_id": layer.id.to_string(), "error": "the source file is missing" })
+        );
+        assert_eq!(got["clips"][1]["shots"][0]["src_start_us"], 4_000_000);
+        assert_eq!(got["durations"]["count"], 1);
+
+        // Every clip failing is an error naming each; one clip's is its own.
+        let mut none_read = args(None, None);
+        let mut stray = clip();
+        stray.layer = None;
+        none_read.clips = vec![stray, clip()];
+        none_read.clips[1].unheld = Some("changed outside WeftCut".into());
+        let err = analyze_clips(&b, none_read).await.expect_err("no clip read");
+        assert!(
+            err.message.starts_with("clips[0]: ") && err.message.contains("; clips[1]: changed outside WeftCut"),
+            "{}",
+            err.message
+        );
+        let mut alone = args(None, None);
+        alone.clips[0].unheld = Some("changed outside WeftCut".into());
+        let err = analyze_clips(&b, alone).await.expect_err("the one clip unread");
+        assert_eq!(err.message, "changed outside WeftCut");
+
+        for n in [0, ANALYZE_CLIPS_MAX + 1] {
+            let mut sized = args(None, None);
+            sized.clips = (0..n).map(|_| clip()).collect();
+            let err = analyze_clips(&b, sized).await.expect_err("list size");
+            assert!(err.message.contains("split a longer list"), "{}", err.message);
+        }
+
+        let err = analyze_clips(&b, args(None, Some(250_000)))
             .await
             .expect_err("step_us without the spans pass");
         assert!(
@@ -1667,13 +1960,134 @@ mod tests {
             "{}",
             err.message
         );
+        let mut paged = args(None, None);
+        paged.sheet_from = Some(1);
+        let err = analyze_clips(&b, paged)
+            .await
+            .expect_err("sheet_from without a sheet");
+        assert!(err.message.contains("sheet: true"), "{}", err.message);
+        let mut past = args(None, None);
+        (past.sheet, past.sheet_from) = (Some(true), Some(1));
+        let err = analyze_clips(&b, past)
+            .await
+            .expect_err("a page past the last shot");
+        assert!(err.message.contains("1 shots"), "{}", err.message);
         let range = &shot::SPAN_STEP_RANGE_US;
         for step in [range.start() - 1, range.end() + 1] {
-            let err = analyze_clip(&b, args(Some(vec![ShotPass::Spans]), Some(step)))
+            let err = analyze_clips(&b, args(Some(vec![ShotPass::Spans]), Some(step)))
                 .await
                 .expect_err("step_us out of range");
             assert!(err.message.contains("must be in"), "{}", err.message);
         }
+    }
+
+    /// One sheet runs on from one clip's shots into the next: cells and
+    /// labels name `clip#shot`, and the cursor counts every shot in call order.
+    #[cfg(feature = "jobs")]
+    #[tokio::test]
+    async fn analyze_clips_sheet_runs_across_clips_in_call_order() {
+        use crate::jobs::shot::{self, Shot, ShotOpts, ShotReport};
+        use crate::state::MediaKind;
+        if !crate::ffmpeg::ffmpeg_is_installed() {
+            eprintln!("ffmpeg not installed — skipping cross-clip sheet");
+            return;
+        }
+        let tmp = tempfile::TempDir::new().unwrap();
+        let b = Backend::new_for_test(std::sync::Arc::new(crate::events::VecEventSink::new()));
+        b.init().await.unwrap();
+        let opts = ShotOpts {
+            sensitivity: shot::DEFAULT_SENSITIVITY,
+            min_shot_us: shot::DEFAULT_MIN_SHOT_US,
+            stats: true,
+            events: true,
+        };
+        // Two 2 s sources; the first is seeded with two shots, the second
+        // with one, so the scan never runs and only the frames are decoded.
+        let mut pool = Vec::new();
+        for (name, cuts) in [("a", vec![0, 1_000_000, 2_000_000]), ("b", vec![0, 2_000_000])] {
+            let path = tmp.path().join(format!("{name}.mp4"));
+            let status = std::process::Command::new("ffmpeg")
+                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x180:rate=30", "-pix_fmt", "yuv420p"])
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let mut media = audio_media(&format!("sheet-{name}"));
+            media.kind = MediaKind::Video;
+            media.path_abs = path;
+            media.metadata.duration_us = Some(2_000_000);
+            let report = ShotReport {
+                shots: cuts
+                    .windows(2)
+                    .enumerate()
+                    .map(|(index, w)| Shot {
+                        index,
+                        t_start_us: w[0],
+                        t_end_us: w[1],
+                        keyframe_t_us: (w[0] + w[1]) / 2,
+                        brightness: Some(0.5),
+                        motion: Some(0.0),
+                        sharpness: Some(1.0),
+                        flags: Vec::new(),
+                    })
+                    .collect(),
+                cut_scores: Vec::new(),
+            };
+            let key = shot::cache_key(&media.file_hash_blake3, "orig", &opts);
+            shot::write_json_atomic(&b.cache.shot(&key), &report, "shot report")
+                .await
+                .unwrap();
+            pool.push(media);
+        }
+        let args = |sheet_from| AnalyzeClipsArgs {
+            clips: pool
+                .iter()
+                .map(|m| ClipRef {
+                    media_id: Some(m.id.to_string()),
+                    layer_id: None,
+                    layer: None,
+                    media: Some(m.clone()),
+                    unheld: None,
+                })
+                .collect(),
+            sensitivity: None,
+            min_shot_us: None,
+            passes: None,
+            step_us: None,
+            sheet: Some(true),
+            sheet_from,
+        };
+        let got = analyze_clips(&b, args(None)).await.unwrap();
+        assert!(matches!(got.content[0], crate::mcp::wire::ContentBlock::Image { .. }));
+        let crate::mcp::wire::ContentBlock::Text { text } = &got.content[1] else {
+            panic!("the answer follows the image")
+        };
+        let body: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["sheet"]["shown"], serde_json::json!([[0, 0], [0, 1], [1, 0]]));
+        assert!(body["sheet"].get("next_from").is_none());
+        assert_eq!(body["durations"]["count"], 3);
+
+        // A later page starts at its place in that order: the second clip's shot.
+        let got = analyze_clips(&b, args(Some(2))).await.unwrap();
+        let crate::mcp::wire::ContentBlock::Text { text } = &got.content[1] else {
+            panic!("the answer follows the image")
+        };
+        let body: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["sheet"]["shown"], serde_json::json!([[1, 0]]));
+    }
+
+    #[test]
+    fn shot_durations_spread_by_nearest_rank() {
+        let s = |v: &[i64]| ShotDurations::of(v.iter().copied());
+        assert_eq!(s(&[]), None);
+        assert_eq!(
+            s(&[4, 1, 3, 2]),
+            Some(ShotDurations { count: 4, total_us: 10, min_us: 1, median_us: 2, mean_us: 2, p90_us: 4, max_us: 4 })
+        );
+        let ten: Vec<i64> = (1..=10).collect();
+        let got = s(&ten).unwrap();
+        assert_eq!((got.median_us, got.p90_us), (5, 9), "{got:?}");
+        assert_eq!(s(&[7]).unwrap().p90_us, 7);
     }
 
     #[cfg(feature = "speech")]
@@ -1799,7 +2213,7 @@ mod tests {
         assert!(err.message.contains("media_id"), "{}", err.message);
         let other = crate::state::new_id().to_string();
         let err =
-            resolve_video_target(Some(&other), None, None, Some(&media), "analyze_clip", "a.")
+            resolve_video_target(Some(&other), None, None, Some(&media), "analyze_clips", "a.")
                 .err()
                 .expect("a media id the host did not inject is not in the pool");
         assert!(err.message.starts_with("a.media"), "{}", err.message);
@@ -1835,7 +2249,7 @@ mod tests {
             Some(&layer_id),
             Some(&layer),
             Some(&media),
-            "analyze_clip",
+            "analyze_clips",
             "a.",
         )
         .err()
@@ -2640,7 +3054,7 @@ pub(super) struct DescribeClipArgs {
     #[serde(default)]
     pub layer_id: Option<String>,
     /// Optional window start, source-absolute microseconds (the space the
-    /// answer's segments and `analyze_clip`'s shots use). Defaults to the start
+    /// answer's segments and `analyze_clips`'s shots use). Defaults to the start
     /// of the source the layer plays. Must lie within it.
     #[serde(default)]
     pub src_start_us: Option<i64>,
@@ -2752,7 +3166,7 @@ fn resolve_clip_video_source(
             }
         }
     };
-    // An explicit window is checked against the same span `analyze_clip`
+    // An explicit window is checked against the same span `analyze_clips`
     // clips its shots to, so any shot it returned is a valid window.
     let source_in = src_start_arg.unwrap_or(default_in);
     let source_out = src_end_arg.unwrap_or(default_out);
@@ -2863,11 +3277,13 @@ async fn describe_clip_job(
                 .map_err(|e| McpToolError::invalid_request(e.to_string(), None))?,
         ),
         // The shared message names the Settings remedy a person acts on; an agent
-        // can look at the frames itself, so the tool names that path too.
+        // can look at the frames itself, so the tool names that path too: the
+        // shot sheet first: named alone, the single-frame read sends agents
+        // through a source one frame per call.
         None => vlm::resolve_scene_describer(preferred, cfg).ok_or_else(|| {
             McpToolError::invalid_request(
                 format!(
-                    "{}; or read `media://{{id}}/frame/{{src_us}}` (`read_project {{ view: \"media_frame\" }}`) and look at the frames yourself",
+                    "{}; or look at the frames yourself: `analyze_clips {{ clips: [{{ media_id }}], sheet: true }}` shows every shot of up to 12 sources on one image, `media://{{id}}/frame/{{src_us}}` (`read_project {{ view: \"media_frame\" }}`) one moment",
                     vlm::NO_DESCRIBER_CONFIGURED
                 ),
                 None,
