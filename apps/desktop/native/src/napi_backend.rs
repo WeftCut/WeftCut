@@ -90,8 +90,8 @@ fn build_backend(events: Arc<dyn EventSink>, config_dir: String, cache_dir: Stri
 }
 
 /// Wire args for the `analyze_shots` compute — the auto_split_by_shot subset of
-/// `AnalyzeClipArgs` (no injected layer/media; those are the caller's). All
-/// optional so `{}` is valid (every field falls back to the analyze_clip
+/// `AnalyzeClipsArgs` (no clips; the caller names the source). All
+/// optional so `{}` is valid (every field falls back to the analyze_clips
 /// default, which is what keeps the two on the same VSHOT cache key).
 #[cfg(feature = "jobs")]
 #[derive(serde::Deserialize)]
@@ -112,7 +112,7 @@ struct ShotDefaultOpts {
 }
 
 /// Parse + validate the `analyze_shots` opts JSON into a `ShotOpts`, applying
-/// the EXACT defaults the `analyze_clip` tool uses (`jobs::shot`'s
+/// the EXACT defaults the `analyze_clips` tool uses (`jobs::shot`'s
 /// `DEFAULT_SENSITIVITY` / `DEFAULT_MIN_SHOT_US`, all passes on) so the two
 /// share one VSHOT entry per (source, params). Pure + total (no I/O), so it is unit-tested directly.
 /// Errors are plain strings (the napi method maps them to `Error::from_reason`).
@@ -134,7 +134,7 @@ fn parse_shot_opts(opts_json: &str) -> std::result::Result<crate::jobs::shot::Sh
     }
     // Passes: default all. "shots" is the always-on base; "stats"/"events" gate
     // per-shot frame sampling. Unknown tags reject so a typo never silently
-    // drops a pass. Mirrors analyze_clip (tools.rs) verbatim.
+    // drops a pass. Mirrors analyze_clips (tools.rs) verbatim.
     let (mut stats, mut events) = (true, true);
     if let Some(passes) = &raw.passes {
         stats = passes.iter().any(|p| p == "stats");
@@ -456,8 +456,8 @@ impl Backend {
     /// SOURCE-ABSOLUTE time; the TS host clips it to the layer's
     /// `[src_in_us, src_out_us]` window and maps the interior shot boundaries to
     /// timeline time before it splits (and drops markers). This is the SAME
-    /// content-addressed cache + params the `analyze_clip` tool uses (`opts_json`
-    /// defaults per `parse_shot_opts`) — an agent's prior `analyze_clip` at the
+    /// content-addressed cache + params the `analyze_clips` tool uses (`opts_json`
+    /// defaults per `parse_shot_opts`) — an agent's prior `analyze_clips` at the
     /// same params is a cache HIT here, and vice-versa. NO actor write: the
     /// split / marker writes are the TS actor's.
     #[napi]
@@ -474,6 +474,43 @@ impl Backend {
             .await
             .map_err(|e| Error::from_reason(format!("shot analysis: {e:#}")))?;
         serde_json::to_string(&report).map_err(|e| Error::from_reason(e.to_string()))
+    }
+
+    /// One labelled contact sheet of source frames, for the MCP host's
+    /// `analyze_composition_shots { sheet: true }`: `cells_json` is
+    /// `[{ media: MediaItem, src_us, label }]` (1..=24), answered as
+    /// `{ jpeg (base64), width, height, columns }`. The same composer and frame
+    /// cache as `analyze_clips { sheet: true }`.
+    #[napi]
+    #[cfg(feature = "jobs")]
+    pub async fn compose_frame_sheet(&self, cells_json: String) -> napi::Result<String> {
+        #[derive(serde::Deserialize)]
+        struct CellArg {
+            media: crate::state::MediaItem,
+            src_us: i64,
+            label: String,
+        }
+        let args: Vec<CellArg> = serde_json::from_str(&cells_json)
+            .map_err(|e| Error::from_reason(format!("parse cells: {e}")))?;
+        let cells: Vec<crate::jobs::frame_sheet::Cell> = args
+            .iter()
+            .map(|c| crate::jobs::frame_sheet::Cell {
+                media: &c.media,
+                src_us: c.src_us,
+                label: c.label.clone(),
+            })
+            .collect();
+        let sheet = crate::jobs::frame_sheet::compose(&self.cache.snapshot(), &cells)
+            .await
+            .map_err(|e| Error::from_reason(format!("frame sheet: {e:#}")))?;
+        use base64::Engine;
+        Ok(serde_json::json!({
+            "jpeg": base64::engine::general_purpose::STANDARD.encode(&sheet.jpeg),
+            "width": sheet.width,
+            "height": sheet.height,
+            "columns": sheet.columns,
+        })
+        .to_string())
     }
 
     /// The threshold the floor scan runs at (`jobs::shot::FLOOR_SENSITIVITY`).
@@ -1214,9 +1251,9 @@ mod tests {
         sink.names().iter().any(|n| n == name)
     }
 
-    /// `parse_shot_opts` applies the analyze_clip defaults and validates ranges.
+    /// `parse_shot_opts` applies the analyze_clips defaults and validates ranges.
     /// `{}` → sensitivity 0.4 / min_shot_us 500000 / stats+events on (the exact
-    /// key analyze_clip's default computes, so the two share one VSHOT entry);
+    /// key analyze_clips' default computes, so the two share one VSHOT entry);
     /// `passes` selects the per-shot passes; bad ranges / unknown tags reject.
     #[cfg(feature = "jobs")]
     #[tokio::test]

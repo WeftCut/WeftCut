@@ -1083,7 +1083,7 @@ show no stats. Clicking a row seeks to the shot's start. A second checkbox,
 
 **Measure shots** fills the stat cells (the floor scan is timing-only): three
 sampled frames per unmeasured row for brightness, motion and a focus proxy, plus
-black / freeze / fade flags — the same measurement `analyze_clip` reports. It
+black / freeze / fade flags — the same measurement `analyze_clips` reports. It
 spawns an ffmpeg pass per shot, writes nothing to the project, and caches per
 source span, so a re-press costs only reshaped spans. Merged rows are
 measurable. It greys with a reason when nothing is left, while it runs, and

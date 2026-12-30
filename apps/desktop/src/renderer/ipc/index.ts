@@ -2255,7 +2255,7 @@ export async function generateQuickProxy(mediaId: string): Promise<void> {
 }
 
 /// Drive-by "Analyze shots" for a media-pool item: warm the deterministic shot
-/// report (VSHOT cache, shared with the agent's `analyze_clip` /
+/// report (VSHOT cache, shared with the agent's `analyze_clips` /
 /// `auto_split_by_shot`) and return the detected shot count. The main-side
 /// `analyze_shots` handler resolves the MediaItem and runs the whole-source
 /// analysis through the shot napi. Best-effort — errors are logged and return
@@ -2337,7 +2337,7 @@ export async function shotFloorSensitivity(): Promise<number> {
 /// The detection defaults every omitted parameter resolves to, as Rust states
 /// them. A review surface seeds its threshold from here rather than from a
 /// literal of its own: a literal would be free to drift from the value the
-/// zero-argument apply and the agent's `analyze_clip` both use, and the rows
+/// zero-argument apply and the agent's `analyze_clips` both use, and the rows
 /// the user reviewed would then name different cuts from the ones an apply
 /// makes.
 ///

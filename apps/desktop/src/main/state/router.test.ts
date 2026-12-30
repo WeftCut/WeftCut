@@ -309,11 +309,11 @@ describe('routeChannel', () => {
     for (const ch of ['detect_pauses', 'transcribe_clip', 'describe_clip'])
       expect(PRODUCTION_OPS.has(ch), ch).toBe(false)
   })
-  // `analyze_clip` shares the MCP slice-injection path but has no renderer
+  // `analyze_clips` takes its slices from the MCP host but has no renderer
   // channel: the pool's shot surfaces read the whole-source report through
   // `analyze_shots` instead.
-  it('leaves analyze_clip unclassified as a renderer channel', () => {
-    expect(routeChannel('analyze_clip').kind).toBe('reject')
+  it('leaves analyze_clips unclassified as a renderer channel', () => {
+    expect(routeChannel('analyze_clips').kind).toBe('reject')
   })
   // The baker's three channels are answered in main from its derived map, so
   // they must reach neither the command route (no undo entry, no dirty flag)

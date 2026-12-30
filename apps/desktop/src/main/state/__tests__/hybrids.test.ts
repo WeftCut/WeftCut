@@ -514,7 +514,7 @@ describe('runHybrid: auto_split_by_shot', () => {
     // The scan is threshold-independent, so the tool's spacing argument reaches
     // the reduce rather than the scan's opts — and the threshold it is reduced
     // at is the detection default, which is what keeps this tool landing where
-    // analyze_clip reports cuts.
+    // analyze_clips reports cuts.
     expect(reduceShotReport.mock.calls[0].slice(1)).toEqual([
       RUST_SHOT_DEFAULTS.sensitivity, 1_000_000, 0, 6_000_000,
     ])

@@ -9,7 +9,7 @@
 // `project://media` rows, `import_media` and every `DerivativeNotReady`
 // refusal read it (docs/mcp.md, constraint 4).
 //
-// Shot detection is not a job: `analyze_clip` and `auto_split_by_shot` run it
+// Shot detection is not a job: `analyze_clips` and `auto_split_by_shot` run it
 // inside the call that needs it, so nothing waits on it and it has no state.
 import type { MediaItem } from './model'
 

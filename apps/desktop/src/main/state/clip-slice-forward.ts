@@ -7,13 +7,14 @@ import { missingDerivativeState } from './derivative-jobs'
  *  (the `resolve_clip_audio_source` / `resolve_clip_video_source` inputs) as an
  *  injected slice; the TS actor (the sole state owner) resolves and forwards it.
  *  `detect_pauses` / `transcribe_clip` / `extract_clip_audio` read the layer's
- *  audio; `describe_clip` and `analyze_clip` read its video frames.
+ *  audio; `describe_clip` reads its video frames. `analyze_clips` names a list
+ *  of videos and takes one slice per item from `resolveClipsArgs`.
  *
  *  `detect_pauses` takes its slice from `resolvePauseComputeArgs` below rather
  *  than from `resolveClipSliceArgs`: it is the one tool whose slice is not the
  *  named layer (spec Decision 1). */
 export const CLIP_SLICE_TOOLS: ReadonlySet<string> = new Set([
-  'detect_pauses', 'transcribe_clip', 'describe_clip', 'analyze_clip', 'extract_clip_audio',
+  'detect_pauses', 'transcribe_clip', 'describe_clip', 'extract_clip_audio',
 ])
 
 /** The clip tools that read the audio that PLAYS (docs/mcp.md, the audio
@@ -72,6 +73,16 @@ export function resolveClipSliceArgs(
   snapshot: Pick<Project, 'compositions' | 'media_pool'>,
 ): Record<string, unknown> {
   return { ...args, ...resolveTargetSlice(args, snapshot) }
+}
+
+/** `analyze_clips`: each item of `clips` gets the slice its own `layer_id` or
+ *  `media_id` names, as a single-clip tool's top level does. */
+export function resolveClipsArgs(
+  args: Record<string, unknown>,
+  snapshot: Pick<Project, 'compositions' | 'media_pool'>,
+): Record<string, unknown> & { clips: Record<string, unknown>[] } {
+  const clips = Array.isArray(args.clips) ? (args.clips as Record<string, unknown>[]) : []
+  return { ...args, clips: clips.map((c) => ({ ...c, ...resolveTargetSlice(c, snapshot) })) }
 }
 
 /** The slice for a tool addressed by `layer_id` or by `media_id` (the source

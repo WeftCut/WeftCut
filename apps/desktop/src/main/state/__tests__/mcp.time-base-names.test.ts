@@ -37,6 +37,9 @@ const DURATIONS: ReadonlySet<string> = new Set([
   'duration_us', 'delta_us', 'pad_us', 'min_pause_us', 'min_shot_us',
   'fade_in_us', 'fade_out_us', 'extended_us', 'available_us', 'removed_us',
   'wait_s', 'retry_after_s', 'step_us', 'period_us',
+  // The spread of shot lengths (`durations` of analyze_clips and
+  // analyze_composition_shots).
+  'total_us', 'min_us', 'median_us', 'mean_us', 'p90_us', 'max_us',
 ])
 
 /** Names stored in project files or export presets that this rule would
@@ -118,7 +121,7 @@ describe('every time-valued name on the MCP surface says its time base', () => {
 
   it('a source-time answer for a layer documents the mapping that places it', () => {
     const description = (name: string) => CATALOG.find((t) => t.name === name)!.description ?? ''
-    for (const name of ['analyze_clip', 'describe_clip']) {
+    for (const name of ['analyze_clips', 'describe_clip']) {
       expect(description(name), name).toContain('mapping')
       expect(description(name), name).toContain('media_id')
     }

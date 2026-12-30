@@ -127,7 +127,11 @@ Which tool for a job — the descriptions carry the rest:
   the caption tokens, then `restyle_to_taste`.
 - Your own speech model: `extract_clip_audio`, then `apply_transcripts`.
 - Voiceover: `list_voices` for the selected provider's voices and limits, then `synthesize_speech` (the `/voiceover` prompt); pace is `retime_layers` on the placed layer, which keeps pitch.
-- Rough cut: `analyze_clip` or `auto_split_by_shot`, then trim and
+- Seeing footage: `analyze_clips { clips: [...], sheet: true }` shows the shots
+  of up to 12 sources, timed, on one image: name every source in one call; `analyze_composition_shots { sheet: true }` does the same for
+  the edit, with each shot's length and their spread. Page with `sheet_from`.
+  Read single frames only for a moment the sheet leaves open.
+- Rough cut: `analyze_clips` or `auto_split_by_shot`, then trim and
   `delete_layers` with `ripple: true` where the gap should close.
 - Placing clips, titles, music, stills: one `add_layers` call for the batch.
 - Music alignment: `analyze_audio` onsets, then slip the clip. Onsets are not

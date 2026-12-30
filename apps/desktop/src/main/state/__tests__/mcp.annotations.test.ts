@@ -73,9 +73,10 @@ describe('the read set', () => {
       check_composition: {},
     }
     // Answered by the MCP host from what it holds, never by the actor: the
-    // companion link (`mcp/companionTool.ts`) and the editor's own interface
-    // (`mcp/editorUi.ts`).
-    const hostServed = new Set(['open_side_preview', 'show_walkthrough'])
+    // companion link (`mcp/companionTool.ts`), the editor's own interface
+    // (`mcp/editorUi.ts`) and the sources' shot reports
+    // (`mcp/compositionShots.ts`).
+    const hostServed = new Set(['open_side_preview', 'show_walkthrough', 'analyze_composition_shots'])
     const reads = MCP_TOOL_DEFS.filter((d) => d.annotations.readOnlyHint === true && !hostServed.has(d.name)).map((d) => d.name)
     expect(reads.sort()).toEqual(Object.keys(argsFor).sort()) // a new TS read tool needs its probe here
     for (const name of reads) {
