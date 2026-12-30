@@ -3300,7 +3300,7 @@ const enUS = {
   examples: {
     title: "Example project",
     threads_subtitle: "Tutorial: edit a short film with an agent",
-    threads_detail: "Learn to hand an edit to an agent: say what you want, answer its questions in Tacks, then review its changes.",
+    threads_detail: "Learn to hand an edit to an agent: say what you want, review its changes, then answer its questions in Tacks.",
     threads_meta: "In 4 prompts · verified with Claude Opus 5.5",
     row_step: "Step {{step}} of {{steps}}",
     row_in_progress: "In progress",

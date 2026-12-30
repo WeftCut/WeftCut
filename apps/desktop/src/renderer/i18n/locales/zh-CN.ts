@@ -3001,7 +3001,7 @@ const zhCN: Resources = {
   examples: {
     title: "示例项目",
     threads_subtitle: "教程：和代理协作剪一部短片",
-    threads_detail: "学习把剪辑交给代理：说清你要什么，在批注里回答它的提问，再审阅它做的变更。",
+    threads_detail: "学习把剪辑交给代理：说清你要什么，审阅它做的变更，再在批注里回答它的提问。",
     threads_meta: "分 4 段提示词 · Claude Opus 5.5 已验证",
     row_step: "第 {{step}}/{{steps}} 步",
     row_in_progress: "进行中",
