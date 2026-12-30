@@ -29,7 +29,7 @@ import { gopFrames } from "../exportSettings";
 import { Compositor } from "../Compositor";
 import { ExportDecoderPool, exportHandleKey } from "../decoder/ExportDecoderPool";
 import { EncoderSink } from "./encoder";
-import { exportFrameCount, frameTimeUs as gridFrameTimeUs } from "./frameGrid";
+import { exportGrid, frameTimeUs as streamFrameTimeUs } from "./frameGrid";
 import type { ExportEvent, ExportRequest } from "./protocol";
 import { PackYuv420p10 } from "../tenbit/PackYuv420p10";
 import { PackYuvPlanar } from "../yuv/PackYuvPlanar";
@@ -348,20 +348,17 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
         : new PackYuvPlanar(app.renderer as WebGLRenderer, outWidth, outHeight, sinkFmt!, req.nativeSink!.readbackFrames);
   }
 
-  // 5. Frame grid — driven by OUTPUT fps. The grid is time-based, so a lower
-  // output fps naturally samples fewer composition frames (drops); a higher
-  // one duplicates. No frame-resampling machinery needed.
-  //
-  // Frame TIMES + COUNT come from the exact rational grid — see frameGrid.ts
-  // for why a floored per-frame duration must not be used.
+  // 5. Frame grid. Every time below is a composition grid time: a lower output
+  // rate skips composition frames, a higher one repeats them (frameGrid.ts).
   const startUs = Math.max(0, req.startUs);
   const endUs = Math.min(req.project.durationUs, req.endUs);
-  const frameTimeUs = (i: number): number =>
-    gridFrameTimeUs(startUs, i, outFpsNum, outFpsDen);
+  const grid = exportGrid(startUs, endUs, { num: outFpsNum, den: outFpsDen },
+    { num: req.project.fpsNum, den: req.project.fpsDen });
+  const frameTimeUs = grid.timeUs;
   // Per-frame duration for the captured VideoFrame / encoder cadence only — the
   // nominal value is fine here; it never feeds the source-time grid above.
   const frameDurUs = approxFrameDurUs(outFpsNum, outFpsDen);
-  const totalFrames = exportFrameCount(startUs, endUs, outFpsNum, outFpsDen);
+  const totalFrames = grid.count;
   post({ type: "progress", framesEncoded: 0, totalFrames });
   // Forced-keyframe cadence at the OUTPUT fps, from the caller's keyframe
   // interval (seconds); defaults to 1 second. Shared formula with the ffmpeg
@@ -422,7 +419,7 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
       for (const clip of stagedClips) {
         for (const boundary of [clip.tStartUs, clip.tEndUs]) {
           if (boundary > chunkStartUs) {
-            chunkEnd = Math.min(chunkEnd, exportFrameCount(startUs, boundary, outFpsNum, outFpsDen));
+            chunkEnd = Math.min(chunkEnd, grid.countBefore(boundary));
           }
         }
       }
@@ -609,7 +606,7 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
               source = scaleCanvas as unknown as CanvasImageSource;
             }
             const captured = new VideoFrame(source, {
-              timestamp: tUs - startUs,
+              timestamp: streamFrameTimeUs(0, i, outFpsNum, outFpsDen),
               duration: frameDurUs,
             });
             captureMs += performance.now() - capT0;

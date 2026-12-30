@@ -71,7 +71,7 @@ export const HOST_RESOURCE_TEMPLATES = [
   { uriTemplate: 'media://{id}/waveform', name: 'Media waveform', mimeType: 'application/octet-stream',
     description: 'The audio peaks file of a media item (binary, base64). 404 with a hint until generated.' },
   { uriTemplate: 'media://{id}/analysis', name: 'Media shot analysis', mimeType: APP_JSON,
-    description: 'The deterministic shot report of a media item — { media_id, shots, cut_scores } in analyze_clip\'s `src_*` shape, whole source — computed on a miss, shared with analyze_clip.' },
+    description: 'The deterministic shot report of a media item — { media_id, shots, cut_scores } in analyze_clips\' `src_*` shape, whole source — computed on a miss, shared with analyze_clips.' },
   { uriTemplate: 'media://{id}/description', name: 'Media scene descriptions', mimeType: APP_JSON,
     description: 'Cached scene descriptions of a media item under the app\'s current view — { covered_ranges, segments: [{ src_start_us, src_end_us, text, tags }], summaries }, source µs; 404 until describe_clip has run.' },
   { uriTemplate: 'media://{id}/shot-description', name: 'Media shot descriptions', mimeType: APP_JSON,

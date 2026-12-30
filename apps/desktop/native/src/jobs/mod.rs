@@ -21,6 +21,7 @@ pub mod conform;
 pub(crate) mod diagnostics;
 pub mod filmstrip;
 mod frame;
+pub mod frame_sheet;
 pub mod hwaccel;
 pub mod import;
 mod jpeg;

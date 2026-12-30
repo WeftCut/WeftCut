@@ -15,6 +15,7 @@ import { SLOW_OP_MS } from "../../shared/tuning";
 import { describeRefusal } from "../errors/tryMutate";
 import { usePickSessionStore } from "../colorpick/pickColor";
 import { activeRegion } from "../focus/focusRegionStore";
+import { modalOpen } from "../components/modalStack";
 import type { PanelKind } from "../workspace/panelRegistry";
 
 /// What a synchronous command can say it did, in place of its generic
@@ -89,8 +90,8 @@ interface UseShortcutsOptions {
 
 const EMPTY_OVERRIDES: OverrideMap = {};
 
-/// AppDialog stays mounted exactly while open. Focus can fall back to the
-/// document between controls, even while the modal still owns the keyboard.
+/// Read from the modal stack, not from focus: focus can fall back to the
+/// document between controls, even while a modal still owns the keyboard.
 ///
 /// Shared with the macOS native menu (`menu/nativeMenu.ts`) because the two
 /// entry points fail differently: the dispatcher below stands down by returning
@@ -99,10 +100,9 @@ const EMPTY_OVERRIDES: OverrideMap = {};
 /// suspending the dispatcher would hand the action to the menu instead of
 /// dropping it.
 export function appActionsSuspended(): boolean {
-  return usePickSessionStore.getState().session !== null ||
+  return usePickSessionStore.getState().session !== null || modalOpen() ||
     (typeof document !== "undefined" &&
-      (document.getElementsByClassName("app-dialog").length > 0 ||
-       isInTransientWidget(document.activeElement) ||
+      (isInTransientWidget(document.activeElement) ||
        document.activeElement?.closest("[data-inline-text-editor],.kbd-capture") != null));
 }
 

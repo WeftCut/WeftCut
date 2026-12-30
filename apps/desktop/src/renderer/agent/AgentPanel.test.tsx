@@ -3,8 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import i18n from '../i18n'
 import type { AgentActivity, AgentActivitySnapshot, TackView } from '../../shared/agent-activity'
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), jump: vi.fn(), reveal: vi.fn(() => true), seekLocal: vi.fn() }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), jump: vi.fn(), reveal: vi.fn(() => true), seekLocal: vi.fn(),
+  listeners: new Map<string, (e: { payload: unknown }) => void>() }))
 vi.mock('@/bridge/ipc', () => ({ invoke: mocks.invoke }))
+vi.mock('@/bridge/events', () => ({
+  listen: vi.fn(async (name: string, fn: (e: { payload: unknown }) => void) => {
+    mocks.listeners.set(name, fn)
+    return () => { if (mocks.listeners.get(name) === fn) mocks.listeners.delete(name) }
+  }),
+}))
 vi.mock('../state/navigation', async (importActual) => ({
   ...await importActual<typeof import('../state/navigation')>(), jumpToTimeUs: mocks.jump, revealLayerWithoutSeek: mocks.reveal,
 }))
@@ -14,6 +21,8 @@ vi.mock('../state/playheadProjection', async (importActual) => ({
 vi.mock('../settings/AgentSection', () => ({ AgentSection: () => <div>Connection configuration</div> }))
 import { AgentPanel } from './AgentPanel'
 import { useAgentActivity } from './activityStore'
+import { useAgentConnectionsStore } from './connectionsStore'
+import { AGENT_CONNECTIONS_CHANNEL, AGENT_CONNECTIONS_EVENT } from '../../shared/agent-activity'
 import { resetReviewForTests, useReview } from './reviewStore'
 import { useProjectStore } from '../state/projectStore'
 import { ROOT_ID, summaryFixture } from '../testing/summaryFixture'
@@ -21,7 +30,7 @@ import type { LayerSummary } from '../ipc'
 import { selectTack, useReviewFocus } from './reviewFocus'
 
 function activity(patch: Partial<AgentActivity> = {}): AgentActivity {
-  return { id: 'a', session_id: null, connection_id: 'c', client: 'Test client', tool: 'analyze_clip', kind: 'read',
+  return { id: 'a', session_id: null, connection_id: 'c', client: 'Test client', tool: 'analyze_clips', kind: 'read',
     started_at: '2026-09-10T00:00:00Z', ended_at: '2026-09-10T00:00:01Z', state: 'done', duration_ms: 1000,
     message: 'Analyze clip', affected: [{ kind: 'Layer', id: 'gone' }], entity_labels: [{ text: 'Interview A' }],
     history_ids: [], effect: null, args: { layer_id: 'gone' }, error: null, ...patch }
@@ -33,6 +42,7 @@ beforeEach(async () => {
   await i18n.changeLanguage('en-US')
   mocks.invoke.mockReset().mockResolvedValue({ available: true, url: 'http://127.0.0.1:1234/mcp', connections: [] })
   mocks.jump.mockReset(); mocks.reveal.mockReset().mockReturnValue(true); mocks.seekLocal.mockReset()
+  useAgentConnectionsStore.setState({ snapshot: null })
   useAgentActivity.setState({ snapshot: null, ready: false, mode: 'editor', seenSession: null, expanded: {}, tackDrafts: {}, filter: 'all', anchor: null, following: true, tab: 'activity' })
  
 useReviewFocus.setState({ focus: null, hover: null })
@@ -65,6 +75,25 @@ describe('AgentPanel', () => {
     expect(row('silent')).not.toContain('hears new tacks')
   })
 
+  it('follows the connections main pushes, and never asks again on a timer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
+    try {
+      render(<AgentPanel />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      fireEvent.click(screen.getByRole('button', { name: 'MCP service ready' }))
+      expect(screen.getByText(i18n.t('agent_panel.no_connections'))).toBeTruthy()
+      const at = '2026-01-01T00:00:00.000Z'
+      act(() => mocks.listeners.get(AGENT_CONNECTIONS_EVENT)!({ payload: { available: true, url: '', connections: [
+        { id: 'a', client: 'pushed-client', version: '2', connected_at: at, last_activity_at: at, listening: false },
+      ] } }))
+      expect(screen.getByText('pushed-client 2')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(mocks.invoke.mock.calls.filter(([channel]) => channel === AGENT_CONNECTIONS_CHANNEL)).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows a cancelled call as Cancelled, never as a failure', () => {
     seed([activity({ state: 'cancelled', error: null })])
     const { container } = render(<AgentPanel />)
@@ -81,7 +110,7 @@ describe('AgentPanel', () => {
     first.unmount()
     render(<AgentPanel editor />)
     expect(screen.getByRole('button', { name: 'Object no longer exists' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByText('analyze_clip')).toBeTruthy()
+    expect(screen.getByText('analyze_clips')).toBeTruthy()
   })
 
   it('never offers a stale or locked checkpoint restore', () => {
@@ -149,7 +178,7 @@ describe('AgentPanel', () => {
     expect(within(row).getByText('Sampling frames 4/10')).toBeTruthy()
     expect(row.classList.contains('is-waiting')).toBe(false)
     expect(row.querySelector('.agent-spin')).not.toBeNull()
-    mocks.invoke.mockResolvedValue(true)
+    mocks.invoke.mockImplementation(async (channel: string) => channel === 'compute_job_cancel' ? true : { available: true, url: '', connections: [] })
     fireEvent.click(within(row).getByRole('button', { name: 'Cancel description' }))
     expect(mocks.invoke).toHaveBeenCalledWith('compute_job_cancel', { job_id: 'job-9' })
     act(() => receiveComputeJobs({ revision: 1_000_001, jobs: [] }))

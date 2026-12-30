@@ -113,13 +113,6 @@ pub enum ContentBlock {
         #[serde(rename = "mimeType")]
         mime_type: String,
     },
-    #[cfg_attr(
-        not(feature = "test-noop"),
-        expect(
-            dead_code,
-            reason = "MCP content-block protocol shape; no Rust-side tool returns images yet"
-        )
-    )]
     Image {
         data: String,
         #[serde(rename = "mimeType")]

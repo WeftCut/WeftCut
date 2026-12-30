@@ -420,9 +420,9 @@ async fn read_description_resource(
 /// writes it through, then returns — it never reports "not computed yet"
 /// (mirrors `serve_frame`'s on-demand `jobs::extract_frame`). Idempotent pure
 /// view: the same source + default params key the same VSHOT sidecar, so
-/// repeated reads return byte-identical JSON; `analyze_clip` is the parameterized
+/// repeated reads return byte-identical JSON; `analyze_clips` is the parameterized
 /// recompute path that shares this cache. Returns the WHOLE-source report in
-/// `analyze_clip`'s wire shape (`src_*` times, no `mapping`) — a media resource
+/// the wire shape of one `analyze_clips` report (`src_*` times, no `mapping`) — a media resource
 /// has no layer window to clip to.
 #[cfg(feature = "jobs")]
 async fn read_analysis_resource(
@@ -445,8 +445,8 @@ async fn read_analysis_resource(
             None,
         ));
     }
-    // Default params mirror analyze_clip's defaults; source-keyed, so a layer's
-    // analyze_clip with default args shares this exact cache entry.
+    // Default params mirror analyze_clips' defaults; source-keyed, so a layer's
+    // analyze_clips with default args shares this exact cache entry.
     let opts = jobs::shot::ShotOpts {
         sensitivity: 0.4,
         min_shot_us: 500_000,

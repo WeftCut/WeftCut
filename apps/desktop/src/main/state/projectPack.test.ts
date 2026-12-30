@@ -227,6 +227,27 @@ describe('unpack', () => {
     expect(log.slice(-3)).toEqual(['project_unpack', 'gitignore /home/u/Projects/Example Project', 'open /home/u/Projects/Example Project'])
   })
 
+  it('unpacks into a folder the caller names, and runs its step on the written folder before the open', async () => {
+    const { packer, log, calls, runs, atNative } = rig()
+    const done = packer.unpack(archive, '/home/u/Projects', {
+      folder: 'Threads 2', beforeOpen: (dir) => { log.push(`before open ${dir}`) },
+    })
+    await atNative()
+    expect(calls.at(-1)!.args.folder).toBe('/home/u/Projects/Threads 2')
+    runs[0]!.resolve(JSON.stringify({ files: 3 }))
+    await expect(done).resolves.toEqual({ outcome: 'done', dir: '/home/u/Projects/Threads 2' })
+    expect(log.slice(-3)).toEqual(['gitignore /home/u/Projects/Threads 2', 'before open /home/u/Projects/Threads 2', 'open /home/u/Projects/Threads 2'])
+  })
+
+  it('runs the before-open step on nothing when cancelled', async () => {
+    const { packer, log, atNative } = rig()
+    const done = packer.unpack(archive, '/home/u/Projects', { beforeOpen: (dir) => { log.push(`before open ${dir}`) } })
+    await atNative()
+    packer.cancel()
+    await expect(done).resolves.toEqual({ outcome: 'cancelled' })
+    expect(log.some(l => l.startsWith('before open'))).toBe(false)
+  })
+
   it('reports every byte written, then clears the pill, before it opens the folder', async () => {
     const rigged = rig()
     const opened: (PackJobProgress | null)[] = []

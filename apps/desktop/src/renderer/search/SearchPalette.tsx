@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { AppInput } from "../components/AppInput";
+import { useModalLayer } from "../components/modalStack";
 import { getCommand } from "../commands/registry";
 import { formatTimecode } from "../frames";
 import { logEmit } from "../ipc";
@@ -205,11 +206,12 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
     // and catches backdrop clicks through the same path.
   };
 
+  const { top, zIndex } = useModalLayer();
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (open) return;
+      onOpenChange={(open, details) => {
+        if (open || (!top && details.reason === "escape-key")) return;
         if (subRef.current) {
           setSub(null);
           setActive(0);
@@ -219,8 +221,8 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
       }}
     >
       <DialogPortal>
-        <DialogOverlay className="search-palette-backdrop bg-black/50 supports-backdrop-filter:backdrop-blur-none" />
-        <DialogPrimitive.Popup className="search-palette" aria-label={t("actions.open_search")}>
+        {top && <DialogOverlay style={{ zIndex: zIndex(0) }} className="bg-black/50 supports-backdrop-filter:backdrop-blur-none" />}
+        <DialogPrimitive.Popup className="search-palette" style={{ zIndex: zIndex(1) }} aria-label={t("actions.open_search")}>
           <div className="search-palette-input">
             <AppInput
               type="search"

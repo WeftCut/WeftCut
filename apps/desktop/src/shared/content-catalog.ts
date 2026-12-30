@@ -13,7 +13,12 @@
 //
 // content-catalog.test.ts enforces the pinning invariants over every entry.
 
-import type { ContentItem } from "./content-download";
+import type { ContentArtifact, ContentItem, ContentPlatformKey } from "./content-download";
+
+/** A platform-independent payload, listed under every platform key. */
+function everyPlatform(artifact: ContentArtifact): Record<ContentPlatformKey, ContentArtifact> {
+  return { "win32-x64": artifact, "darwin-x64": artifact, "darwin-arm64": artifact, "linux-x64": artifact };
+}
 
 export const CONTENT_CATALOG: readonly ContentItem[] = [
   {
@@ -397,5 +402,41 @@ export const CONTENT_CATALOG: readonly ContentItem[] = [
         fields: { mmproj: "mmproj-Qwen3VL-4B-Instruct-F16.gguf" },
       },
     },
+  },
+  // The example projects (ADR 0204): one packed project each on a fixed-tag
+  // release. A new cut of an example is a new tag, version and pin.
+  {
+    id: "threads-finished",
+    kind: "example-project",
+    version: "agent-interact-v1",
+    labelKey: "content_example_threads_finished",
+    // The repository is MIT; footage and music keep their own licences, listed
+    // in its credits.
+    license: { name: "MIT; footage and music under their own licences", upstreamUrl: "https://github.com/WeftCut/example-project" },
+    platforms: everyPlatform({
+      url: "https://github.com/WeftCut/example-project/releases/download/agent-interact-v1/Threads.wcpk",
+      sha256: "3bd917d03e4fbe68a0e860fcd7e5be5acafea7907d5fcc3a2cce6b3da0a2661f",
+      bytes: 190998989,
+      archive: "none",
+      entryPath: "Threads.wcpk",
+      fields: {},
+    }),
+  },
+  {
+    id: "threads-materials",
+    kind: "example-project",
+    version: "agent-interact-v1",
+    labelKey: "content_example_threads_materials",
+    // The repository is MIT; footage and music keep their own licences, listed
+    // in its credits.
+    license: { name: "MIT; footage and music under their own licences", upstreamUrl: "https://github.com/WeftCut/example-project" },
+    platforms: everyPlatform({
+      url: "https://github.com/WeftCut/example-project/releases/download/agent-interact-v1/Threads-materials.wcpk",
+      sha256: "8b06d8b62c4ec42e31e542ce9c83ee02116ac593ba4f786cc57d63c339a22ea4",
+      bytes: 190760159,
+      archive: "none",
+      entryPath: "Threads-materials.wcpk",
+      fields: {},
+    }),
   },
 ];

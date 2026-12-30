@@ -117,9 +117,11 @@ projects. Invariants:
 
 ### Frame rate and range
 
-The export frame rate may differ from the composition's. Output frame `i` is
-sampled at `timeUsAtFrame(i)` on the export rate (`worker/frameGrid.ts`), so a
-cut on a composition frame can land up to half an export frame away. A
+The export frame rate may differ from the composition's. Output frame `i`
+draws composition frame `first + floor(i × composition rate / export rate)`,
+counted from the range's first frame (`worker/frameGrid.ts`). At the
+composition rate every frame of the range is drawn once. At a lower rate a
+cut on a composition frame can show up to one export frame late. A
 frame-exact hand-off should export at the composition rate
 ([`data-model.md`](data-model.md#timeline-field-alignment-composition-frame)).
 

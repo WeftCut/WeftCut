@@ -108,9 +108,9 @@ export const DIRECT_NAPI_READS: ReadonlySet<string> = new Set([
  *  MCP tool of the same name goes through, injection included, so the human and
  *  the agent path cannot pick different engines or different slices.
  *
- *  A strict subset of `clip-slice-forward.ts`'s `CLIP_SLICE_TOOLS`: `analyze_clip`
- *  stays agent-only, because the renderer's shot surfaces read the whole-source
- *  report through `analyze_shots` instead. */
+ *  A strict subset of `clip-slice-forward.ts`'s `CLIP_SLICE_TOOLS`. `analyze_clips`
+ *  is agent-only: the renderer's shot surfaces read the whole-source report
+ *  through `analyze_shots` instead. */
 export const CLIP_COMPUTE_CHANNELS: ReadonlySet<string> = new Set([
   'detect_pauses', 'transcribe_clip', 'describe_clip',
 ])

@@ -51,6 +51,7 @@ import {
   useBuildQuickProxiesOnImport,
   useDefaultTextFont,
   useAutoInstallUpdatesOnQuit,
+  useStartupExamplesTab,
 } from "./appSettingsStore";
 import { FontSelect } from "../components/FontSelect";
 import { setPreferProxies, useProxyPrefStore } from "../state/proxyPreferenceStore";
@@ -172,6 +173,7 @@ export function SettingsPanel({
   const [error, setError] = useState<string | null>(null);
   const defaultTextFont = useDefaultTextFont();
   const autoInstallUpdatesOnQuit = useAutoInstallUpdatesOnQuit();
+  const startupExamplesTab = useStartupExamplesTab();
   const [reopenOnLaunch, setReopenOnLaunch] = useState<boolean | null>(null);
   // Project-scoped sections (composition pin, per-project toggles) talk to
   // workspace IPC, so the whole category unmounts — not just hides — when
@@ -293,6 +295,15 @@ export function SettingsPanel({
                   <span className="settings-toggle-hint">
                     {t("settings.reopen_on_launch_hint")}
                   </span>
+                </span>
+              </label>
+              <label className="settings-toggle-row">
+                <AppSwitch checked={startupExamplesTab !== false} disabled={startupExamplesTab === null} onCheckedChange={next => {
+                  void setAppSettings({ startup_examples_tab: next }).catch(err => setError(String(err)));
+                }} />
+                <span>
+                  <span className="settings-toggle-label">{t("settings.startup_examples_tab")}</span>
+                  <span className="settings-toggle-hint">{t("settings.startup_examples_tab_hint")}</span>
                 </span>
               </label>
               <label className="settings-toggle-row">

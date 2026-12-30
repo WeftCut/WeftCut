@@ -151,7 +151,7 @@ describe('handleCallTool — every route answers a refusal as an isError result'
 
   it('a clip-compute refusal thrown as an SDK-shaped error maps its code back', async () => {
     const backend = fakeBackend(async () => '{"ok":false,"error":{"code":"invalid_params","message":"layer gone not found"}}')
-    const out = asErr(await handleCallTool(backend, () => tsHostStub(), 'analyze_clip', { layer_id: NOWHERE }))
+    const out = asErr(await handleCallTool(backend, () => tsHostStub(), 'describe_clip', { layer_id: NOWHERE }))
     expect(out.structuredContent.code).toBe('invalid_params')
   })
 

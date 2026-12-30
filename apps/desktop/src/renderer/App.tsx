@@ -168,6 +168,7 @@ import {
 import { MarkerRenameDialog } from "./timeline/MarkerRenameDialog";
 import { TackComposeCard } from "./agent/TackComposeCard";
 import { WalkthroughLayer } from "./walkthrough/WalkthroughLayer";
+import { usePromptTurn } from "./prompts/promptQueue";
 import { armTackDrag } from "./agent/tackCompose";
 import { openMarkerRenamePrompt } from "./timeline/markerRenamePrompt";
 import {
@@ -189,6 +190,8 @@ import {
 import type { ViewMenuWorkspaces } from "./app/ViewMenu";
 import { CheckpointPromptDialog } from "./history/CheckpointPromptDialog";
 import { openCheckpointPrompt } from "./history/checkpointPrompt";
+import { ExampleProjectsHost } from "./examples/ExampleProjectsDialog";
+import { useExampleWalkthrough } from "./examples/exampleWalkthrough";
 
 interface AppProps {
   /// Hop the root router back to the StartupScreen — wired by `main.tsx`.
@@ -256,6 +259,8 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
   const systemNotices = useAppNotices();
   // Here rather than in the status bar, which agent mode unmounts.
   useDerivativeJobEvents();
+  // The example materials' walkthrough, in either view (ADR 0204).
+  useExampleWalkthrough();
   const logReady = useLogStore((state) => state.ready);
   const loggedSystemNoticeCodes = useRef(new Set<string>());
   // The preview ref owns visual/export operations. Playback belongs to the
@@ -558,6 +563,10 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     ? !exportTerminal(exportState.job.state)
     : exportInProgress || exportState?.kind === "error" && !!exportState.onRetry;
   const backgroundExportActive = exportInProgress && exportState?.background === true;
+  // An export an agent started pops its panel in turn among the dialogs the
+  // app opens by itself; one the user started shows at once (ADR 0205).
+  const agentExportPanel = exportState?.job?.agent === true;
+  const agentExportTurn = usePromptTurn("export-panel", agentExportPanel && !backgroundExportActive && !agentMode);
   useEffect(notifyCommandRegistry, [exportEditLocked]);
   // A file the OS handed the app opens as File › Open's pick does. Refused at
   // once, not held, while Open is unavailable: a project replaced minutes
@@ -1119,6 +1128,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
         <TackComposeCard />
         {/* The agent view has no dock: a step naming a panel shows as its card. */}
         <WalkthroughLayer view="agent" />
+        <ExampleProjectsHost />
       </ShortcutBindingsProvider>
     );
   }
@@ -1171,6 +1181,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
       <MarkerRenameDialog />
       <TackComposeCard />
       <WalkthroughLayer view="editor" onOpenPanel={workspaceController ? (kind) => workspaceController.openPanel(kind) : undefined} />
+      <ExampleProjectsHost />
 
       {/* The clip-analysis dialogs, owned here for the same reason: every one
           of their commands reaches the Edit menu and the palette, which must
@@ -1219,7 +1230,7 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
           }}
         />
       )}
-      {!backgroundExportActive && !settingsOpen && exportPanel}
+      {!backgroundExportActive && !settingsOpen && (!agentExportPanel || agentExportTurn) && exportPanel}
       <PickOverlayHost />
       {settingsOpen && (
         <SettingsPanel

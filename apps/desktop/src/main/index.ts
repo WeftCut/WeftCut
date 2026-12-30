@@ -39,6 +39,7 @@ import { nodeAtomicWriteIo, renameWithRetry, writeFileAtomic } from './atomicWri
 import { VLM_ENDPOINT_KEY_TAG, type VlmDescribeSettings } from '../shared/vlm-config.js'
 import { PLAYHEAD_READ_EVENT, PLAYHEAD_REPORT } from '../shared/editorPlayhead.js'
 import { EDITOR_UI_ANSWER, EDITOR_UI_ASK_EVENT } from '../shared/editorUi.js'
+import { AGENT_CONNECTIONS_CHANNEL, AGENT_CONNECTIONS_EVENT } from '../shared/agent-activity.js'
 import { stdioEntry } from '../shared/agentHosts.js'
 import { motifProtocolHandler, registerMotifProtocol } from './motif/protocol.js'
 import { installMotifCaptureSession } from './motif/captureSession.js'
@@ -129,6 +130,13 @@ import { downloadItem, itemStatus, speechAutofillPlan, vlmAutofillPlan, sweepSta
 import { resignInvalidMachO, type ContentSignDeps } from './contentSign.js'
 import { ContentQueue } from './contentQueue.js'
 import { createModelFeature } from './model-feature.js'
+import { createModelDownloads } from './model-downloads.js'
+import { PROJECT_FILE } from '../shared/projectFile.js'
+import { createExampleProjects, type ExampleProjects } from './exampleProjects.js'
+import {
+  EXAMPLE_PROJECTS_CANCEL, EXAMPLE_PROJECTS_CHANGED_EVENT, EXAMPLE_PROJECTS_OPEN, EXAMPLE_PROJECTS_REMOVE_DOWNLOAD,
+  EXAMPLE_PROJECTS_STATUS, EXAMPLE_PROJECTS_WALKTHROUGH,
+} from '../shared/exampleProjects.js'
 import { ModelManager } from './model-manager.js'
 import { MODEL_EVENTS, isCloudBackend, speechModelLanguages, type ModelUseRequest, type ModelFamily } from '../shared/inference-models.js'
 import { stalledEncoderLimitMs } from './exportE2EStall.js'
@@ -730,6 +738,7 @@ void app.whenReady().then(async () => {
   const { createSpeechConfigStore, toSpeechBackendSnapshot, toVoiceoverArgs } = await import('./speech-config.js')
   const speechConfig = createSpeechConfigStore({ fs: atomicFs, path: path.join(app.getPath('userData'), 'speech_config.json'), dir: app.getPath('userData') })
   let models: ModelManager | undefined
+  let exampleProjects: ExampleProjects | undefined
 
   // Video-understanding (VLM) backend config store — <userData>/vlm_config.json,
   // the non-secret sibling of the endpoint key. Like speech's (ADR 0036), VLM
@@ -1562,6 +1571,7 @@ void app.whenReady().then(async () => {
       mount: (appExpress, deps) => mountCompanionRoutes(appExpress, hub, pageKey, deps),
       link: (mcpUrl) => `${mcpUrl.replace(/\/mcp$/, '/companion')}#k=${pageKey}`,
     },
+    onConnectionsChanged: (snapshot) => emitToRenderer(AGENT_CONNECTIONS_EVENT, snapshot),
     getTsHost: () => tsHost,
     getSpeech,
     getVlm,
@@ -2013,7 +2023,7 @@ void app.whenReady().then(async () => {
     }
     if (channel === 'motif_bake_snapshot') return motifBakes!.snapshot()
     if (channel === 'motif_capture_diagnostics') return capturer.diagnostics(args?.reset === true)
-    if (channel === 'agent_connections') return mcpHost.connectionSnapshot()
+    if (channel === AGENT_CONNECTIONS_CHANNEL) return mcpHost.connectionSnapshot()
     if (channel === COMPUTE_JOBS_SNAPSHOT_CHANNEL) return computeJobs!.snapshot()
     if (channel === COMPUTE_JOB_CANCEL_CHANNEL) return computeJobs!.cancel(String((args as { job_id?: unknown })?.job_id ?? ''))
     if (channel === 'agent_activity_snapshot' || channel === 'agent_unlock_history') {
@@ -2052,6 +2062,14 @@ void app.whenReady().then(async () => {
     if (channel === 'models_cancel') { models!.cancel((args as { id: string }).id); return null }
     if (channel === 'models_install_components') { await models!.installComponents((args as { id: string }).id); return null }
     if (channel === 'models_remove_custom') { models!.removeCustom((args as { id: string }).id); return null }
+    if (channel === EXAMPLE_PROJECTS_STATUS) return exampleProjects!.status()
+    if (channel === EXAMPLE_PROJECTS_OPEN) {
+      if (_e.sender !== mainWindow?.webContents) throw new Error('Example projects open in the editor window')
+      return exampleProjects!.open(args?.id, args?.fresh === true)
+    }
+    if (channel === EXAMPLE_PROJECTS_CANCEL) { exampleProjects!.cancel(args?.id); return null }
+    if (channel === EXAMPLE_PROJECTS_REMOVE_DOWNLOAD) { exampleProjects!.removeDownload(args?.id); return null }
+    if (channel === EXAMPLE_PROJECTS_WALKTHROUGH) { exampleProjects!.walkthrough(args?.id, args?.step, args?.closed); return null }
     // The describe run's two parameters. One channel for both because they are
     // one panel row group and the store applies a patch atomically; either field
     // may be omitted, and the store's own coercion clamps the sampling rate.
@@ -2072,7 +2090,7 @@ void app.whenReady().then(async () => {
     // so opening the review surface on this clip afterwards is a cache hit
     // rather than a second decode. The count it reports comes from a reduce at
     // the detection defaults over the whole source — the threshold
-    // `analyze_clip` reports at — so the number stays comparable with the
+    // `analyze_clips` reports at — so the number stays comparable with the
     // agent's. Handled here rather than via SINGLE_MEDIA_CHANNELS because it
     // calls direct napi methods rather than a Rust `invoke` arm; the TS actor
     // (sole state owner) resolves the MediaItem.
@@ -2888,7 +2906,10 @@ void app.whenReady().then(async () => {
     totalBytesOf: (item) => (contentPlatform ? item.platforms[contentPlatform]?.bytes : undefined) ?? 0,
     download: (item, onProgress, signal) =>
       downloadItem(contentDeps, item, contentPlatform, onProgress, signal),
-    onChange: () => emitToRenderer(MODEL_EVENTS.changed, {}),
+    onChange: (snapshot) => {
+      emitToRenderer(MODEL_EVENTS.changed, {})
+      exampleProjects?.queueChanged(snapshot)
+    },
     onInstalled: () => {
       // Preparation does not mutate execution config. Activation owns that boundary.
     },
@@ -2944,6 +2965,58 @@ void app.whenReady().then(async () => {
     speech: speechConfig, vlm: vlmConfig, backend: backend!,
     changed: () => emitToRenderer(MODEL_EVENTS.changed, {}),
     activated: () => emitToRenderer(MODEL_EVENTS.activated, {}),
+  })
+
+  // The example projects (ADR 0204): their packs ride the same queue, so a
+  // download cut off by a quit resumes with the rest below.
+  const contentFiles = createModelDownloads(contentDeps)
+  exampleProjects = createExampleProjects({
+    catalog: CONTENT_CATALOG,
+    platform: contentPlatform,
+    queue,
+    cachedPack: (item) => {
+      const status = itemStatus(contentDeps, item, contentPlatform)
+      return status.state === 'installed' ? status.entryPath : null
+    },
+    hashFile: (file) => new Promise<string>((resolve, reject) => {
+      const hash = createHash('sha256')
+      fs.createReadStream(file, { highWaterMark: 4 << 20 })
+        .on('data', (chunk) => hash.update(chunk))
+        .on('error', reject)
+        .on('end', () => resolve(hash.digest('hex')))
+    }),
+    removeDownload: (item) => contentFiles.removeContent(item.id),
+    unpack: (archive, parent, opts) => {
+      const packer = tsHost?.packer
+      if (!packer) throw new Error('Packing is not available')
+      return packer.unpack(archive, parent, opts)
+    },
+    cancelUnpack: () => { tsHost?.packer?.cancel() },
+    open: async (dir) => { await tsHost!.projects.open(dir) },
+    records: () => appSettings.get().example_projects ?? {},
+    setRecord: (id, record) => {
+      emitToRenderer('app_settings:changed', appSettings.apply({ example_project_change: { id, record } }))
+    },
+    isProject: (dir) => fs.existsSync(path.join(dir, PROJECT_FILE)),
+    occupied: async (target) => {
+      try {
+        const stat = await fs.promises.stat(target)
+        return !stat.isDirectory() || (await fs.promises.readdir(target)).length > 0
+      } catch (error) {
+        // Only a missing path is free; one that cannot be read is never written into.
+        return (error as NodeJS.ErrnoException).code !== 'ENOENT'
+      }
+    },
+    defaultParent: async () => {
+      const last = recents.lastNewProjectParent()
+      if (last) {
+        try { if ((await fs.promises.stat(last)).isDirectory()) return last } catch { /* gone: Documents */ }
+      }
+      return app.getPath('documents')
+    },
+    join: path.join,
+    changed: (statuses) => emitToRenderer(EXAMPLE_PROJECTS_CHANGED_EVENT, statuses),
+    warn: (message, error) => console.warn(message, error),
   })
 
   // Resume what the previous run left pending. Installed entries are skipped by

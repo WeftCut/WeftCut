@@ -39,6 +39,8 @@ export interface AppSettings {
   export_auto_overwrite?: boolean;
   /** Download application updates automatically and install on normal exit. Defaults on. */
   auto_install_updates_on_quit?: boolean;
+  /** The start screen shows the Examples tab beside Recent. Defaults on. */
+  startup_examples_tab?: boolean;
   /** A release the user chose to skip: no passive notice, automatic download or
    *  install-on-exit for exactly this version. Help → Check for Updates still offers it. */
   skipped_update_version?: string;
@@ -48,6 +50,9 @@ export interface AppSettings {
   dismissed_notices?: string[];
   /** The newest release summary dismissed at launch, including earlier summaries. */
   release_notes_seen_version?: string;
+  /** The folder each example project was last unpacked to, and its walkthrough's
+   *  place (ADR 0204). Main's example service writes it. */
+  example_projects?: Partial<Record<import('./exampleProjects').ExampleId, import('./exampleProjects').ExampleRecord>>;
   /** One app-wide typography and dialog sizing preset; absent in old files. */
   layout_theme?: LayoutTheme;
   resource_policy?: import('./resource-policy').ResourcePolicy;
@@ -179,11 +184,14 @@ export interface AppSettingsPatch {
   default_export_preset_id?: string;
   export_auto_overwrite?: boolean;
   auto_install_updates_on_quit?: boolean;
+  startup_examples_tab?: boolean;
   /** Empty string un-skips. */
   skipped_update_version?: string;
   /** Adds one notice code to `dismissed_notices`; repeating it changes nothing. */
   dismiss_notice?: string;
   release_notes_seen_version?: string;
+  /** Sets one example's record; null removes it. */
+  example_project_change?: { id: import('./exampleProjects').ExampleId; record: import('./exampleProjects').ExampleRecord | null };
   layout_theme?: LayoutTheme;
   resource_policy?: import('./resource-policy').ResourcePolicyPatch | null;
   /** Merge individual budgets; null restores all performance defaults. */
@@ -229,6 +237,7 @@ export const APP_SETTINGS_DEFAULTS: AppSettings = {
   default_export_preset_id: 'builtin:match',
   export_auto_overwrite: false,
   auto_install_updates_on_quit: true,
+  startup_examples_tab: true,
   layout_theme: DEFAULT_LAYOUT_THEME,
   resource_policy: { ...DEFAULT_RESOURCE_POLICY },
   resource_allocation: resolveResourcePolicy(DEFAULT_RESOURCE_POLICY),

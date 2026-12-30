@@ -80,8 +80,8 @@ const promptNames = new Set(rust.prompts.map((p) => p.name))
 // Every entry must occur in the sources (pruned below) and must never collide
 // with a live tool name (checked below).
 const KNOWN_NON_TOOLS = new Set([
-  // SKILL.md, recipes/ — a tool param and a result field
-  'threshold_db', 'segments',
+  // SKILL.md, recipes/ — tool params and a result field
+  'threshold_db', 'segments', 'sheet_from',
   // SKILL.md — a field of a mutator's committed record (mcp-results.ts)
   'adjusted',
   // SKILL.md — tack feedback: a mutating call's and end_agent_session's

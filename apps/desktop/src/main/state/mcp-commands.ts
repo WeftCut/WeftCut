@@ -2129,7 +2129,7 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
         auto_pair_audio_on_import: { type: 'boolean', description: 'The default of `add_layers` video `audio`: on places and links the source\'s audio, off places a video silent. Default on.' },
         prefer_proxies: { type: 'boolean', description: 'Whether preview reads generated proxies rather than the original media. A playback preference; export always reads the original.' },
         proxy_override: { type: 'object', description: "Per-media exception to `prefer_proxies`, read back as `settings.proxy_overrides[media_id]`. An unknown media id is refused.", properties: { media_id: { type: 'string', description: 'A pool media id.' }, value: { type: ['boolean', 'null'], description: 'true / false pins the item; null removes the exception.' } }, required: ['media_id', 'value'] },
-        shot_review: { type: ['object', 'null'], description: "Shot-detection parameters `analyze_clip` / `auto_split_by_shot` run at, or `null` for the defaults. `sensitivity` in [0, 1]; `min_shot_us` > 0.", properties: { sensitivity: { type: 'number', description: 'Cut sensitivity 0..1.' }, min_shot_us: US_SCHEMA('Shortest shot kept') }, required: ['sensitivity', 'min_shot_us'] },
+        shot_review: { type: ['object', 'null'], description: "Shot-detection parameters `analyze_clips` / `auto_split_by_shot` run at, or `null` for the defaults. `sensitivity` in [0, 1]; `min_shot_us` > 0.", properties: { sensitivity: { type: 'number', description: 'Cut sensitivity 0..1.' }, min_shot_us: US_SCHEMA('Shortest shot kept') }, required: ['sensitivity', 'min_shot_us'] },
         pause_review: { type: ['object', 'null'], description: "The Pauses section's parameters, or `null` for the defaults. `threshold_db` ≤ 0, `min_pause_us` > 0, `pad_us` >= 0 with `2 * pad_us < min_pause_us`.", properties: { threshold_db: { type: 'number', description: 'Peak level below which audio counts as a pause, dBFS.' }, min_pause_us: US_SCHEMA('Shortest pause detected'), pad_us: US_SCHEMA('Kept on each side of a cut pause') }, required: ['threshold_db', 'min_pause_us', 'pad_us'] },
       },
     } }, required: ['patch'] },
@@ -2478,6 +2478,28 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
       if (t0 !== undefined && t1 !== undefined && !(t1 > t0)) throw new McpArgError('t_end_us must be after t_start_us', 't_end_us')
       return { composition_id: parseCompositionIdOpt(a.composition_id), range: t0 === undefined ? null : [t0, t1] }
     } },
+  // Served by the host (`mcp/compositionShots.ts` + `server.ts`): it reads each
+  // source's cached shot list, cached descriptions and frames, none of which
+  // the actor holds.
+  { name: 'analyze_composition_shots', exec: 'dedicated', annotations: ANN_READ,
+    description: "What a composition shows, shot by shot, in timeline µs: a shot ends where the top picture layer changes or its source changes shot. Returns `{ composition_id, shots: [{ index, t_start_us, t_end_us, duration_us, kind, layer_id?, media_id?, src_start_us?, src_end_us?, source_shot?, description? }], durations, unscanned?, sheet? }`; `durations` as in `analyze_clips`, gaps excluded. `kind`: video, image, group or gap; text and Motifs are overlays. `description`: cached video-understanding text, no model runs. `sheet: true` adds one image of the shots' frames. One source's shots: `analyze_clips`; the composited look: `render_frames`.",
+    inputSchema: { type: 'object', properties: {
+      composition_id: { type: 'string', description: "A Group's composition; omit for the root." },
+      t_start_us: US_SCHEMA('Only shots overlapping from here, timeline'),
+      t_end_us: US_SCHEMA('…to here; give both or neither'),
+      sheet: { type: 'boolean', description: 'Add one labelled image of up to 24 shots. Default false.' },
+      sheet_from: { type: 'integer', minimum: 0, description: 'Shot index the sheet starts at: the last answer\'s sheet.next_from.' },
+    } },
+    parseDedicated: (a) => {
+      const t0 = parseNumOpt(a.t_start_us, 't_start_us'), t1 = parseNumOpt(a.t_end_us, 't_end_us')
+      if ((t0 === undefined) !== (t1 === undefined)) throw new McpArgError('t_start_us and t_end_us go together: give both or neither', 't_end_us')
+      if (t0 !== undefined && t1 !== undefined && !(t1 > t0)) throw new McpArgError('t_end_us must be after t_start_us', 't_end_us')
+      const sheet = parseBoolOpt(a.sheet, 'sheet', false)
+      const from = parseNumOpt(a.sheet_from, 'sheet_from')
+      if (from !== undefined && (!Number.isInteger(from) || from < 0)) throw new McpArgError('sheet_from must be a shot index, 0 or more', 'sheet_from')
+      if (from !== undefined && !sheet) throw new McpArgError(`sheet_from ${from} pages the contact sheet, which this call does not draw — add sheet: true, or drop sheet_from`, 'sheet_from')
+      return { composition_id: parseCompositionIdOpt(a.composition_id), range: t0 === undefined ? null : [t0, t1], sheet, sheet_from: from ?? 0 }
+    } },
   { name: 'create_tacks', exec: 'dedicated', annotations: ANN_WRITE,
     description: "Point the user at time ranges to review — a pause to check, a shot to judge, a cut to decide. Not a marker: it lives in the agent panel for this project opening only; the user resolves, dismisses or clears it; use it unless the user asked for markers. Create after your edits; all or none. It comments on what plays in its range on every track: it moves with that content and is outdated once the range plays anything else. Describe content, never times: the panel shows the live place. One place, one tack. Returns `{ tacks, hints? }` as project://tacks reads them; later edits report your moved or outdated ones as `affected_tacks`. `TackLimit` past 1000. Unrecorded; works while history is locked.",
     inputSchema: { type: 'object', properties: {
@@ -2545,7 +2567,7 @@ export const MCP_TOOL_DEFS: ReadonlyArray<McpToolDef> = [
       return { media: parseUuid(a.media_id, 'media_id'), t_start_us: t, composition_id: parseCompositionIdOpt(a.composition_id) }
     } },
   { name: 'auto_split_by_shot', exec: 'dedicated', annotations: ANN_DESTRUCTIVE,
-    description: "Split a VideoClip at cached analyze_clip shot cuts as one edit. min_shot_us defaults to 500000. drop_short deletes shorter shots and overlapping link members. Returns layer_ids in timeline order (the original id alone when no interior cut exists) and `siblings: [{ layer_id, segments }]`, each link partner cut with it.",
+    description: "Split a VideoClip at cached analyze_clips shot cuts as one edit. min_shot_us defaults to 500000. drop_short deletes shorter shots and overlapping link members. Returns layer_ids in timeline order (the original id alone when no interior cut exists) and `siblings: [{ layer_id, segments }]`, each link partner cut with it.",
     inputSchema: { type: 'object', properties: { layer_id: { type: 'string', description: 'The VideoClip to split.' }, min_shot_us: US_SCHEMA('Shortest shot to keep; default 500000'), drop_short: { type: 'boolean', description: 'Also delete segments shorter than min_shot_us, with the overlapping members of their link. Default false.' } }, required: ['layer_id'] },
     parseDedicated: (a) => ({ layer: parseUuid(a.layer_id, 'layer_id'), min_shot_us: parseNumOpt(a.min_shot_us, 'min_shot_us'), drop_short: parseBoolOpt(a.drop_short, 'drop_short', false) }) },
   { name: 'remove_pauses', exec: 'dedicated', annotations: ANN_DESTRUCTIVE,

@@ -42,7 +42,7 @@ const COMPLEX_CAP = 1100
 const COMPLEX: ReadonlySet<string> = new Set([
   'add_effect', 'add_transition', 'update_transition', 'update_composition', 'update_layer_params',
   'delete_layers', 'move_layers', 'move_layers_to_composition', 'create_group',
-  'remove_pauses', 'detect_pauses', 'analyze_clip', 'extract_clip_audio', 'transcribe_clip', 'describe_clip',
+  'remove_pauses', 'detect_pauses', 'analyze_clips', 'extract_clip_audio', 'transcribe_clip', 'describe_clip',
   'get_param_track',
   // Three tools' contracts in one (ADR 0074).
   'update_keyframe',
@@ -67,8 +67,11 @@ const PROPERTY_DESCRIPTION_CAP = 260
  *  Raised by 1,000 B for `show_walkthrough`: pointing the user at the app's own
  *  controls is a capability no other tool carries. Raised by 1,300 B for
  *  `analyze_rhythm`: tempo, bar lines and seamless joins of a whole track,
- *  which no onset list gives. */
-const CATALOG_BYTE_BUDGET = 160_300
+ *  which no onset list gives. Raised by 1,600 B for
+ *  `analyze_composition_shots` and the shot sheet: the edit's shots with
+ *  their lengths, and every shot on one image in place of a frame read per
+ *  shot. */
+const CATALOG_BYTE_BUDGET = 161_900
 
 function compact(v: unknown): string { return JSON.stringify(v) }
 

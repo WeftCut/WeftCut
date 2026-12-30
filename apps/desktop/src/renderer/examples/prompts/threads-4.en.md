@@ -1,0 +1,1 @@
+Now finish it: end with film-style closing credits: the film's title, "Directed by A human" and "Cut by <your own name>, in WeftCut", and the footage credits listed below, in no more than 6 seconds. Add a 2.39 letterbox, a light grade, a vignette and grain over the whole film, and warm the picture up at the falls. Don't export yet.

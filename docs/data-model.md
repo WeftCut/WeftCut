@@ -837,6 +837,12 @@ main: `app_settings.json`, `keybindings.json`, `workspaces.json`,
   copies the `ExportSettings` output fields except the encoder/decode engine and
   `hwAccel`. A project's own `export.json` wins over the default
   ([export.md § Export presets](export.md#export-presets)).
+- `app_settings.json` `example_projects` maps an example id to
+  `{ version, folder, walkthrough?: { step, closed } }`: the copy last unpacked, the
+  pack version it came from, and its walkthrough's place (ADR 0204). Absent until an
+  example is opened; a record whose folder lost `project.wcpr` reads as none.
+- `app_settings.json` `startup_examples_tab` (absent = true) shows the start
+  screen's Examples tab beside Recent; Settings › General turns it off.
 - `workspaces.json` holds Dock layouts and **never a composition id**: live
   `timeline:<id>` Panels fold back to the bare `timeline` slot on save. Restore
   order: geometry, the root's timeline in the slot, then the project's

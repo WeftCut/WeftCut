@@ -86,6 +86,8 @@ const NEVER_ROUTED: ReadonlySet<string> = new Set([
   'companion_attach', 'companion_detach', 'companion_mirror_chunk', 'companion_mirror_config',
   'companion_mirror_failed', 'companion_transport',
   'compute_job_cancel', 'compute_jobs_snapshot', 'editor_ui_answer',
+  'example_projects_cancel', 'example_projects_open', 'example_projects_remove_download',
+  'example_projects_status', 'example_projects_walkthrough',
   'get_filmstrip_tile', 'get_waveform_levels', 'get_waveform_tile', 'import_diagnostic_milestone',
   'models_cancel', 'models_clear_downloads', 'models_install_components', 'models_list',
   'models_remove_custom', 'models_unselect', 'models_use',
@@ -307,11 +309,11 @@ describe('routeChannel', () => {
     for (const ch of ['detect_pauses', 'transcribe_clip', 'describe_clip'])
       expect(PRODUCTION_OPS.has(ch), ch).toBe(false)
   })
-  // `analyze_clip` shares the MCP slice-injection path but has no renderer
+  // `analyze_clips` takes its slices from the MCP host but has no renderer
   // channel: the pool's shot surfaces read the whole-source report through
   // `analyze_shots` instead.
-  it('leaves analyze_clip unclassified as a renderer channel', () => {
-    expect(routeChannel('analyze_clip').kind).toBe('reject')
+  it('leaves analyze_clips unclassified as a renderer channel', () => {
+    expect(routeChannel('analyze_clips').kind).toBe('reject')
   })
   // The baker's three channels are answered in main from its derived map, so
   // they must reach neither the command route (no undo entry, no dirty flag)

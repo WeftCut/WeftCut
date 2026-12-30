@@ -343,7 +343,7 @@ export class UserMotifStore {
   }
 
   /** Renames installed `id`'s folder to `to`: every version's manifest takes
-   *  the new id, its page keeping the time it was saved, and the lineage
+   *  the new id, its page keeping the millisecond it was saved, and the lineage
    *  follows. Refuses, changing nothing, when another folder in the library
    *  has the name `to` in any case: on macOS and Windows it is the same
    *  folder. */
@@ -372,11 +372,11 @@ export class UserMotifStore {
       for (const file of files) {
         if (file.path === "index.html" || file.path === "manifest.json") writeFileSync(path.join(dir, file.path), file.bytes);
       }
-      // In seconds, not a Date, which rounds the millisecond `saved_at`
-      // floors. LANDMINE: libuv truncates the seconds to the microsecond;
-      // without the half microsecond, a float just below its microsecond
-      // loses it, and on a millisecond boundary the millisecond with it.
-      const seconds = (ns: bigint) => (Number(ns / 1000n) + 0.5) / 1e6;
+      // The middle of the millisecond `saved_at` floors to. LANDMINE: libuv
+      // moves the seconds it is given: Unix truncates them to the microsecond,
+      // Windows rounds them to 1.6 µs (it adds the FILETIME epoch in a
+      // double), so a time near a millisecond's edge can land in its neighbour.
+      const seconds = (ns: bigint) => (Number(ns / 1_000_000n) + 0.5) / 1e3;
       utimesSync(path.join(dir, "index.html"), seconds(saved.atimeNs), seconds(saved.mtimeNs));
       this.revisions.forget(path.join(from, versionDirName(n)));
     }

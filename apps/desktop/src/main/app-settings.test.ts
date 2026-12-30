@@ -127,6 +127,15 @@ describe('app-settings store', () => {
     createAppSettingsStore(deps).apply({ auto_install_updates_on_quit: true })
     expect(createAppSettingsStore(deps).get().auto_install_updates_on_quit).toBe(true)
   })
+  it('shows the start screen Examples tab for old files and persists hiding it', () => {
+    const { fs } = memFs({ [PATH]: JSON.stringify({ language: 'zh-CN' }) })
+    const deps = { fs, path: PATH, dir: DIR }
+    expect(createAppSettingsStore(deps).get().startup_examples_tab).toBe(true)
+    createAppSettingsStore(deps).apply({ startup_examples_tab: false })
+    expect(createAppSettingsStore(deps).get()).toMatchObject({ language: 'zh-CN', startup_examples_tab: false })
+    expect(() => createAppSettingsStore(deps).apply({ startup_examples_tab: 'no' as never })).toThrow()
+    expect(createAppSettingsStore(deps).get().startup_examples_tab).toBe(false)
+  })
   it('persists a skipped update version and clears it with an empty string', () => {
     const { fs, files } = memFs()
     const deps = { fs, path: PATH, dir: DIR }
@@ -155,6 +164,36 @@ describe('app-settings store', () => {
       const before = files.get(PATH)
       expect(() => createAppSettingsStore(deps).apply({ release_notes_seen_version: version as never })).toThrow()
       expect(files.get(PATH)).toBe(before)
+    })
+  })
+
+  describe('example project records', () => {
+    const record = { version: 'threads-v1', folder: '/home/u/Documents/Threads', walkthrough: { step: 2, closed: false } }
+    it('keeps each example\'s record across restart, and removes one alone', () => {
+      const { fs, files } = memFs()
+      const deps = { fs, path: PATH, dir: DIR }
+      createAppSettingsStore(deps).apply({ language: 'zh-CN' })
+      expect(JSON.parse(files.get(PATH)!)).not.toHaveProperty('example_projects')
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-materials', record } })
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-finished', record: { version: 'threads-v1', folder: '/home/u/Documents/Threads 2' } } })
+      expect(createAppSettingsStore(deps).get().example_projects?.['threads-materials']).toEqual(record)
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-finished', record: null } })
+      expect(createAppSettingsStore(deps).get()).toMatchObject({ example_projects: { 'threads-materials': record }, language: 'zh-CN' })
+    })
+    it.each([
+      ['an unknown id', { id: 'other', record }],
+      ['a record without a folder', { id: 'threads-finished', record: { version: 'threads-v1', folder: '' } }],
+    ])('refuses %s without writing', (_case, change) => {
+      const { fs, files } = memFs()
+      const deps = { fs, path: PATH, dir: DIR }
+      createAppSettingsStore(deps).apply({ example_project_change: { id: 'threads-materials', record } })
+      const before = files.get(PATH)
+      expect(() => createAppSettingsStore(deps).apply({ example_project_change: change as never })).toThrow()
+      expect(files.get(PATH)).toBe(before)
+    })
+    it('drops a hand-edited record it cannot read, alone', () => {
+      const { fs } = memFs({ [PATH]: JSON.stringify({ example_projects: { 'threads-materials': record, 'threads-finished': { folder: 3 }, other: record } }) })
+      expect(createAppSettingsStore({ fs, path: PATH, dir: DIR }).get().example_projects).toEqual({ 'threads-materials': record })
     })
   })
 

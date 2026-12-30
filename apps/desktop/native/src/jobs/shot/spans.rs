@@ -1,5 +1,5 @@
 //! In-shot defect spans: where a source is dark, soft or frozen, at any point
-//! rather than per whole shot. The opt-in `spans` pass of `analyze_clip`.
+//! rather than per whole shot. The opt-in `spans` pass of `analyze_clips`.
 //!
 //! Owns the one decode behind it ([`cached_source_spans`]): ffmpeg samples the
 //! source every `step_us` (the input [`super::pick_source`] picks, 720p proxy

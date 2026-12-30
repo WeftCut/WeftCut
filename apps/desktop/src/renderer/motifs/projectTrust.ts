@@ -8,7 +8,7 @@ import { listen } from "@/bridge/events";
 import i18n from "../i18n";
 import { notifyCommandRegistry } from "../commands/registry";
 import { logMutationFailure } from "../errors/tryMutate";
-import { useLaunchNotesShowing } from "../releaseNotes/launchNotesShowing";
+import { enqueuePrompt, holdPrompts, type PromptHandle } from "../prompts/promptQueue";
 import {
   MOTIFS_CHANGED_EVENT,
   projectTrustSummary,
@@ -30,12 +30,25 @@ export const useProjectTrust = create<ProjectTrustState>(() => ({ summary: null,
 /// a newer one, or after its project closed, is dropped.
 let generation = 0;
 
+/// The open-time ask's turn in the prompt queue, from the time it is asked
+/// for until the dialog it opened closes.
+let prompt: PromptHandle | null = null;
+
+function releasePrompt(): void {
+  prompt?.done();
+  prompt = null;
+}
+
+/// What the user opens shows at once: an open-time ask still waiting for its
+/// turn is dropped, as the user is answering it now.
 export function openProjectTrustDialog(): void {
+  releasePrompt();
   useProjectTrust.setState({ open: true });
 }
 
 export function closeProjectTrustDialog(): void {
   useProjectTrust.setState({ open: false });
+  releasePrompt();
 }
 
 /// Reads the state again. Never opens the dialog: only opening a project asks.
@@ -57,6 +70,7 @@ export async function refreshProjectTrust(): Promise<ProjectTrustSummary | null>
 
 function resetProjectTrust(): void {
   generation++;
+  releasePrompt();
   useProjectTrust.setState({ summary: null, open: false });
   notifyCommandRegistry();
 }
@@ -69,19 +83,23 @@ export function useProjectTrustPrompt(): void {
     // Decided on the first state that lands, whichever read brings it: a
     // change during the first read supersedes it, and must not skip the ask.
     let decided = false;
-    let waiting: (() => void) | undefined;
+    // Until the first read lands nobody knows whether this project asks, so
+    // the queue is held: a prompt ranked after this one (an agent's export
+    // panel) must not take the turn in between (ADR 0205).
+    let reading: (() => void) | null = holdPrompts();
+    const doneReading = () => {
+      reading?.();
+      reading = null;
+    };
     const decide = (summary: ProjectTrustSummary | null) => {
-      if (cancelled || decided || !summary) return;
+      if (cancelled || decided) return;
+      // A failed read decides nothing, but must not hold every prompt.
+      if (!summary) return doneReading();
       decided = true;
-      if (!summary.prompt) return;
-      // What's New may be up at launch: ask once it closes, never over it.
-      if (!useLaunchNotesShowing.getState()) { openProjectTrustDialog(); return; }
-      waiting = useLaunchNotesShowing.subscribe((showing) => {
-        if (showing) return;
-        waiting?.();
-        waiting = undefined;
-        if (!cancelled) openProjectTrustDialog();
-      });
+      // Asked in turn: never over the launch dialogs or one the user opened.
+      // Queued before the hold goes, so nothing ranked after it slips in.
+      if (summary.prompt) prompt = enqueuePrompt("project-trust", () => useProjectTrust.setState({ open: true }));
+      doneReading();
     };
     void refreshProjectTrust().then(decide);
     let stop: (() => void) | undefined;
@@ -92,7 +110,7 @@ export function useProjectTrustPrompt(): void {
     return () => {
       cancelled = true;
       stop?.();
-      waiting?.();
+      doneReading();
       resetProjectTrust();
     };
   }, []);

@@ -279,7 +279,7 @@ export interface ProjectSettings {
    *  defaults to". Null rather than a pair of numbers so no threshold literal
    *  lives in TypeScript at all: the defaults are Rust's
    *  (`Backend::shot_default_opts`), and a copy here would be free to drift
-   *  from the value a zero-argument apply and `analyze_clip` both use. */
+   *  from the value a zero-argument apply and `analyze_clips` both use. */
   shot_review: ShotReviewSettings | null
   /** The tuned pause parameters, or `null` for "whatever the detector and the
    *  pad default resolve to". Per project rather than global because one

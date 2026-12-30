@@ -1,0 +1,210 @@
+/* ===================================================================
+   Example projects dialog (examples/ExampleProjectsDialog.tsx): two flat
+   cards side by side. Each card keeps one layout in every state, so a
+   download starting, failing or finishing moves nothing around it.
+   =================================================================== */
+
+.example-projects-panel {
+  width: min(var(--dialog-width-text), calc(100vw - calc(32 * var(--ui-px))));
+}
+
+/* The film above its two cards: the title card, its name, what it teaches. */
+.example-film-hero {
+  display: flex;
+  align-items: center;
+  gap: calc(14 * var(--ui-px));
+  margin-bottom: calc(12 * var(--ui-px));
+}
+
+.example-film-poster {
+  flex: none;
+  width: calc(168 * var(--ui-px));
+  height: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  background: #000;
+}
+
+.example-film-text {
+  min-width: 0;
+}
+
+/* Beats `.settings-panel h3`, whose margins are for section headings. */
+.example-film-hero .example-film-title {
+  margin: 0 0 calc(4 * var(--ui-px));
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.example-film-text .settings-blurb {
+  margin: 0;
+}
+
+.example-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: calc(12 * var(--ui-px));
+}
+
+.example-card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6 * var(--ui-px));
+  min-width: 0;
+  padding: calc(14 * var(--ui-px));
+  background: var(--surface-raised);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-card);
+  transition: border-color var(--transition-base);
+}
+
+.example-card[data-busy] {
+  border-color: var(--border);
+}
+
+/* Beats `.settings-panel h3`, whose margins are for section headings. */
+.example-card .example-card-title {
+  margin: 0;
+  font-size: var(--font-size-label);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.example-card-body,
+.example-card-note,
+.example-card-meta,
+.example-card-hint,
+.example-card-problem {
+  margin: 0;
+  line-height: var(--line-height-body);
+}
+
+.example-card-body {
+  font-size: var(--font-size-body);
+  color: var(--muted-foreground);
+}
+
+.example-card-note,
+.example-card-hint {
+  font-size: var(--font-size-caption);
+  color: color-mix(in srgb, var(--muted-foreground) 80%, var(--background));
+}
+
+.example-card-meta {
+  font-size: var(--font-size-caption);
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pushed to the bottom so both cards line up; tall enough for the progress
+ * line, its bar and the hint, which stand where the buttons were. */
+.example-card-footer {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: calc(8 * var(--ui-px));
+  min-height: calc(56 * var(--ui-px));
+  margin-top: auto;
+  padding-top: calc(6 * var(--ui-px));
+}
+
+.example-card-status {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--ui-px));
+}
+
+.example-card-status > * {
+  animation: example-card-in var(--transition-base);
+}
+
+.example-card-progress-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--ui-px));
+  font-size: var(--font-size-caption);
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.example-card-progress {
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+/* The check, the unpack before its total is known, and the open: work with
+ * no percent of its own. */
+.example-card-progress[data-indeterminate] .progress-fill {
+  width: 30%;
+  animation: example-card-sweep 1.4s ease-in-out infinite;
+}
+
+.example-card-problem {
+  font-size: var(--font-size-body);
+  color: var(--destructive);
+}
+
+.example-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8 * var(--ui-px));
+}
+
+.example-card-remove {
+  margin-inline-start: auto;
+  padding: calc(2 * var(--ui-px)) calc(4 * var(--ui-px));
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.example-card-remove:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+
+.example-card-remove:focus-visible {
+  outline: none;
+  color: var(--foreground);
+  box-shadow: var(--focus-ring);
+}
+
+@keyframes example-card-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes example-card-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .example-card,
+  .example-card-remove {
+    transition: none;
+  }
+
+  .example-card-status > * {
+    animation: none;
+  }
+
+  .example-card-progress[data-indeterminate] .progress-fill {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .example-cards {
+    grid-template-columns: 1fr;
+  }
+}

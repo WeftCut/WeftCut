@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { summaryFixture, compositionFixture } from "../testing/summaryFixture";
 import type { LayerSummary, TrackSummary } from "../ipc";
 import { exportMotifPlanner, planExportMotifFrame } from "./exportMotifSource";
+import { exportGrid } from "./worker/frameGrid";
 import { acquireMotifFrame } from "./motifs/motifFrameSource";
 import { MotifTransportError } from "./motifs/frameTransport";
 import { timeUsAtFrame } from "../frames";
@@ -29,9 +30,10 @@ afterEach(() => { vi.restoreAllMocks(); });
 describe('streamed Motif selection', () => {
   it('samples only output frames, including a non-grid range start and repeated composition frames', () => {
     const p = summary();
-    const lower = exportMotifPlanner(p, 3_001_000, 30, 1);
+    const grid = (startUs: number, fps: number) => exportGrid(startUs, 5_000_000, { num: fps, den: 1 }, { num: 60, den: 1 });
+    const lower = exportMotifPlanner(p, grid(3_001_000, 30));
     expect([0, 1, 2].map(i => lower(i)[0]!.frame)).toEqual([180, 182, 184]);
-    const higher = exportMotifPlanner(p, 0, 120, 1);
+    const higher = exportMotifPlanner(p, grid(0, 120));
     expect([0, 1, 2, 3].map(i => higher(i)[0]!.frame)).toEqual([0, 0, 1, 1]);
     expect(planExportMotifFrame(p, 5_000_000)).toEqual([]);
   });

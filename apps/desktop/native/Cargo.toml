@@ -121,7 +121,7 @@ zstd = { version = "0.13", default-features = false }
 # eventually ship under, so we pick the friendlier alternative even
 # though the algorithm is the same family). `image` (MIT/Apache-2.0)
 # decodes the PNG bytes; both libs together add ~150 KB to the binary.
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 image-compare = "0.5"
 
 [target.'cfg(windows)'.dependencies]

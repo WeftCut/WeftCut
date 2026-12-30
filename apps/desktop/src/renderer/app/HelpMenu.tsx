@@ -9,11 +9,14 @@ import { UpdateDialog } from "./UpdateDialog";
 import { releaseHistory } from "../releaseNotes/releaseNotes";
 import { ReleaseNotesDialog } from "../releaseNotes/ReleaseNotesDialog";
 import { KeyboardShortcutsDialog } from "./KeyboardShortcutsDialog";
+import { showExampleProjects } from "../examples/exampleProjectsStore";
 
 /// The Help menu — the in-app update check (UpdateDialog), issue reporting
 /// (diagnostic export + a GitHub draft), this version's release notes and the
-/// About box. Self-contained: the dialog open state lives here, so AppMenuBar
-/// stays prop-driven chrome.
+/// About box, and the way to the example projects. Self-contained: the dialog
+/// open state lives here, so AppMenuBar stays prop-driven chrome; the examples
+/// dialog is the editor's (`ExampleProjectsHost`), since a walkthrough step
+/// brings it up too.
 export function HelpMenu() {
   const { t } = useTranslation();
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -40,6 +43,10 @@ export function HelpMenu() {
         <MenuItem
           label={t("help.keyboard_shortcuts")}
           onSelect={() => setShortcutsOpen(true)}
+        />
+        <MenuItem
+          label={t("help.example_projects")}
+          onSelect={() => showExampleProjects("threads")}
         />
         <MenuSeparator />
         <MenuItem

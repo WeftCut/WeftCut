@@ -6,10 +6,10 @@
 // session opens collapsed. And Open project, which takes a pack too and whose
 // unpack this screen shows itself: it has no work pill.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { RecentEntry } from "../ipc";
+import type { ExampleStatus, RecentEntry } from "../ipc";
 
 const RECENTS: RecentEntry[] = Array.from({ length: 6 }, (_, i) => ({
   path: `/home/u/Videos/Project ${i}`,
@@ -25,6 +25,7 @@ const ipc = vi.hoisted(() => ({
   projectPackCancel: vi.fn(async () => true),
   projectOpen: vi.fn(),
   projectUnpack: vi.fn(),
+  exampleProjectsStatus: vi.fn(async (): Promise<ExampleStatus[]> => []),
 }));
 const dialog = vi.hoisted(() => ({ open: vi.fn() }));
 /// What the screen hands the file-open requests hook on its latest render.
@@ -49,6 +50,10 @@ import { StartupScreen } from "./StartupScreen";
 import { resetProjectOpenOverlay, useProjectOpenOverlayStore } from "./projectOpenOverlayStore";
 import { usePackJobStore } from "../pack/packJobStore";
 import { PackFailure } from "../../shared/projectPack";
+import { useAppSettingsStore } from "../settings/appSettingsStore";
+import { APP_SETTINGS_DEFAULTS } from "../../shared/app-settings";
+import { useExampleProjectsStore } from "../examples/exampleProjectsStore";
+import { exampleFilm } from "../examples/exampleFilms";
 
 /// Renders the screen and waits for the recents to load; returns the toggle.
 async function renderScreen(): Promise<HTMLElement> {
@@ -74,6 +79,10 @@ afterEach(() => {
   usePackJobStore.setState({ job: null });
   dialog.open.mockReset();
   ipc.projectOpen.mockReset();
+  useAppSettingsStore.setState({ settings: APP_SETTINGS_DEFAULTS, loaded: false });
+  useExampleProjectsStore.setState({ statuses: null });
+  ipc.exampleProjectsStatus.mockReset();
+  ipc.exampleProjectsStatus.mockResolvedValue([]);
 });
 
 describe("recents disclosure", () => {
@@ -230,5 +239,95 @@ describe("recent project open overlay", () => {
     await renderScreen();
     await user.click(screen.getByRole("button", { name: new RegExp(RECENTS[0]!.name) }));
     expect(useProjectOpenOverlayStore.getState().phase).toBe("idle");
+  });
+});
+
+describe("Examples tab", () => {
+  function settingsLoaded(examplesTab: boolean): void {
+    useAppSettingsStore.setState({ settings: { ...APP_SETTINGS_DEFAULTS, startup_examples_tab: examplesTab }, loaded: true });
+  }
+  const selectedTab = () => screen.getByRole("tab", { selected: true }).textContent;
+
+  it("lands a user with no recent project on Examples, nothing focused", async () => {
+    settingsLoaded(true);
+    ipc.recentsList.mockResolvedValue([]);
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    await screen.findByText("Threads");
+    expect(selectedTab()).toBe("Examples");
+    expect(screen.getByRole("tabpanel").contains(document.activeElement)).toBe(false);
+  });
+
+  it("lands a returning user on Recent, and keeps a picked tab across a remount", async () => {
+    settingsLoaded(true);
+    const user = userEvent.setup();
+    await renderScreen();
+    expect(selectedTab()).toBe("Recent");
+    await user.click(screen.getByRole("tab", { name: "Examples" }));
+    expect(screen.getByText("Threads")).toBeTruthy();
+
+    cleanup();
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    expect(await screen.findByText("Threads")).toBeTruthy();
+    expect(selectedTab()).toBe("Examples");
+  });
+
+  it("opens the film's dialog only on a click, not on a hover", async () => {
+    settingsLoaded(true);
+    ipc.recentsList.mockResolvedValue([]);
+    const user = userEvent.setup();
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    const row = (await screen.findByText("Threads")).closest("button")!;
+    await user.hover(row);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(row);
+    expect(screen.getByRole("dialog", { name: "Example project" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Start from the materials" })).toBeTruthy();
+  });
+
+  describe("the row says where the user's materials copy stands", () => {
+    function materialsCopy(walkthrough: ExampleStatus["walkthrough"]): void {
+      ipc.exampleProjectsStatus.mockResolvedValue([
+        { id: "threads-materials", bytes: 1, pack: { state: "cached" }, folder: "/home/u/Documents/Threads materials", walkthrough },
+      ] satisfies ExampleStatus[]);
+    }
+    /// Renders the screen and waits for main's status to reach the row.
+    async function row(): Promise<HTMLElement> {
+      settingsLoaded(true);
+      ipc.recentsList.mockResolvedValue([]);
+      render(<StartupScreen onWorkspaceReady={() => {}} />);
+      await waitFor(() => expect(useExampleProjectsStore.getState().statuses).not.toBeNull());
+      return (await screen.findByText("Threads")).closest("button")!;
+    }
+
+    it("on a step: the step of all the steps, in progress", async () => {
+      materialsCopy({ step: 2, closed: false });
+      const shown = await row();
+      expect(shown.textContent).toContain(`Step 3 of ${exampleFilm("threads").walkthroughSteps}`);
+      expect(shown.textContent).toContain("In progress");
+    });
+
+    it("through the last step: done, even once closed", async () => {
+      materialsCopy({ step: exampleFilm("threads").walkthroughSteps - 1, closed: true });
+      expect((await row()).textContent).toContain("Done");
+    });
+
+    it("closed before the end, or never opened: the film's length", async () => {
+      materialsCopy({ step: 2, closed: true });
+      expect((await row()).textContent).toContain("1:00");
+      cleanup();
+      useExampleProjectsStore.setState({ statuses: null });
+      materialsCopy(null);
+      expect((await row()).textContent).toContain("1:00");
+    });
+  });
+
+  it("shows only Recent once the user hides the tab in settings", async () => {
+    settingsLoaded(false);
+    ipc.recentsList.mockResolvedValue([]);
+    render(<StartupScreen onWorkspaceReady={() => {}} />);
+    await screen.findByText("No recent projects yet.");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Recent" })).toBeTruthy();
+    expect(screen.queryByText("Threads")).toBeNull();
   });
 });

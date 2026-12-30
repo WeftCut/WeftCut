@@ -444,6 +444,19 @@ reports belong to a source; applying (split, mark) belongs to a layer. UI word:
 Shot / 镜头.
 _Avoid_: scene, segment, clip
 
+**Composition shot**:
+A stretch of a composition where one picture plays: one shot of one source on
+the topmost picture layer, a still, a Group, or a gap. It ends at a cut between
+layers or at a shot boundary inside the clip on top. Timeline time; answered by
+`analyze_composition_shots`. UI word: 成片镜头.
+_Avoid_: shot (unqualified, which is a source's), scene, beat
+
+**Shot sheet**:
+One labelled image of shots' frames, the shot and its start and length above
+each (`analyze_clips { sheet }`, `analyze_composition_shots { sheet }`), so a reader
+sees every shot at once.
+_Avoid_: contact sheet for `render_frames`' composited stills, storyboard
+
 **Candidate cut**:
 One `cut_scores` entry: a source time whose frame-change score exceeded the
 floor. A threshold decides which become **shot cuts** / 镜头切点.
@@ -452,7 +465,7 @@ _Avoid_: cut (an edit), scene change, keyframe (`src_keyframe_us` is a cover fra
 **Floor scan**:
 The one cached detection pass per source at `FLOOR_SENSITIVITY` (0.05); every
 higher threshold derives from it. Warmed by *Analyze shots* / 分析镜头. See ADR 0057.
-_Avoid_: analysis (`analyze_clip` is a different report), rescan
+_Avoid_: analysis (`analyze_clips` is a different report), rescan
 
 **Reduce**:
 The pure Rust re-derivation of a shot list from a floor scan at a threshold and
@@ -920,6 +933,8 @@ _Avoid_: widget, card, dashboard
 Step cards an agent shows in the app when the user asks how to do something:
 each points at a command's control, a panel, a clip or a track and says what
 to do there. It points and nothing else: the user acts. View state, not saved.
+The app shows its own the same way; only those can fold to a pill, carry a
+button or a folded detail, and move on when something the app watches happens.
 See ADR 0201, [mcp.md](docs/mcp.md#walkthrough).
 _Avoid_: guide (a snap guide or a safe-area guide), tour, tutorial, onboarding
 
@@ -929,6 +944,15 @@ panel kind, a layer id or a track id. Never a selector or a coordinate. A step
 may have none, and then shows as its card alone.
 Distinct from a transform anchor, a tab Anchor and an anchored marker.
 _Avoid_: selector, target, element
+
+**App prompt**:
+A dialog the app opens by itself, not because the user asked: the
+previous-session report, What's New at launch, the Motif trust ask as a
+project opens, an agent's export panel. App prompts wait in one queue and show
+one at a time, never over another dialog. The same dialog opened by the user
+shows at once. See ADR 0205.
+Distinct from an agent prompt (text the user gives an agent).
+_Avoid_: popup, notification
 
 **Page key**:
 The secret in a companion link's fragment that opens the companion page's
@@ -1090,6 +1114,14 @@ One `.wcpk` file holding a project's content (what Save As copies), made by
 File > Pack project and opened into a new folder by Open project. Machine-local
 entries stay out. See ADR 0178.
 _Avoid_: export (that renders video), archive, bundle
+
+**Example project**:
+A pack the app downloads for the user at a pinned hash and opens as a copy in a
+new project folder: the finished film, or its materials for an agent to cut.
+App settings remember the copy's folder and its walkthrough's place; the
+project itself records nothing.
+See ADR 0204.
+_Avoid_: sample, demo, template
 
 **File-open request**:
 A project file or pack the OS asks WeftCut to open: a double-click, an Open

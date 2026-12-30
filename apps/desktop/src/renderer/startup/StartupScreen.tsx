@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -79,6 +80,10 @@ import {
   isDeadRecentError,
 } from "./openError";
 import { AppIcon } from "@/components/AppIcon";
+import { ExampleProjectsHost } from "../examples/ExampleProjectsDialog";
+import { ExampleFilmsPanel } from "../examples/ExampleFilmsPanel";
+import { EXAMPLE_FILMS } from "../examples/exampleFilms";
+import { useStartupExamplesTab } from "../settings/appSettingsStore";
 
 interface Props {
   /// Called once the user has successfully picked or created a workspace.
@@ -104,6 +109,18 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
     setRecentsExpanded(next);
     writeRecentsExpanded(next);
   }, [recentsExpanded]);
+  const [examplesExpanded, setExamplesExpanded] = useState(false);
+  const examplesTab = useStartupExamplesTab();
+  const [pickedTab, setPickedTab] = useState<StartTab | null>(readStartTab);
+  const pickTab = useCallback((next: StartTab) => {
+    setPickedTab(next);
+    writeStartTab(next);
+  }, []);
+  // A user with no project of their own lands on the examples until they
+  // pick a tab; the pick holds for the window's session.
+  const tab: StartTab = examplesTab !== true
+    ? "recent"
+    : pickedTab ?? (recents !== null && recents.length === 0 ? "examples" : "recent");
 
   // A first-launch user on a foreign locale needs a way to switch *before*
   // they can read any of the buttons. Mirrors the editor's header toggle.
@@ -332,73 +349,73 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
 
         <section className="startup-recent" style={RECENT_BODY_STYLE}>
           <div className="startup-recent-header">
-            <h2>{t("startup.recent_heading")}</h2>
-            {recents !== null && recents.length > COLLAPSED_RECENT_COUNT && (
-              <button
-                type="button"
-                className="startup-recent-toggle"
-                onClick={toggleRecentsExpanded}
-                aria-expanded={recentsExpanded}
-              >
-                <span
-                  className="startup-recent-toggle-chevron"
-                  aria-hidden="true"
-                >
-                  {recentsExpanded ? (
-                    <AppIcon icon={ChevronUpIcon} size="body" />
-                  ) : (
-                    <AppIcon icon={ChevronDownIcon} size="body" />
-                  )}
-                </span>
-                {recentsExpanded
-                  ? t("startup.recent_show_less")
-                  : t("startup.recent_show_all", { count: recents.length })}
-              </button>
+            {examplesTab === true ? (
+              <StartTabs tab={tab} onPick={pickTab} />
+            ) : (
+              <h2>{t("startup.recent_heading")}</h2>
+            )}
+            {tab === "recent" && recents !== null && recents.length > COLLAPSED_RECENT_COUNT && (
+              <ShowAllToggle count={recents.length} expanded={recentsExpanded} onToggle={toggleRecentsExpanded} />
+            )}
+            {tab === "examples" && EXAMPLE_FILMS.length > COLLAPSED_RECENT_COUNT && (
+              <ShowAllToggle
+                count={EXAMPLE_FILMS.length}
+                expanded={examplesExpanded}
+                onToggle={() => setExamplesExpanded((v) => !v)}
+              />
             )}
           </div>
-          {recents === null ? (
-            <p className="startup-recent-empty">{t("startup.recent_loading")}</p>
-          ) : recents.length === 0 ? (
-            <p className="startup-recent-empty">{t("startup.recent_empty")}</p>
+          {tab === "examples" ? (
+            <div role="tabpanel" id="startup-panel-examples" aria-labelledby="startup-tab-examples">
+              <ExampleFilmsPanel collapsedCount={COLLAPSED_RECENT_COUNT} expanded={examplesExpanded} disabled={busy} />
+            </div>
           ) : (
-            <ul
-              className="startup-recent-list"
-              data-expanded={recentsExpanded || undefined}
-            >
-              {(recentsExpanded
-                ? recents
-                : recents.slice(0, COLLAPSED_RECENT_COUNT)
-              ).map((entry) => (
-                <li key={entry.path}>
-                  <button
-                    type="button"
-                    className="startup-recent-item"
-                    onClick={() => openRecent(entry)}
-                    disabled={busy}
-                    title={entry.path}
-                  >
-                    <span className="startup-recent-name">{entry.name}</span>
-                    <span className="startup-recent-meta">
-                      {formatLastOpened(entry.last_opened, t)}
-                    </span>
-                    <span className="startup-recent-path">{entry.path}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="startup-recent-remove"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      await recentsRemove(entry.path).catch(() => {});
-                      await refreshRecents();
-                    }}
-                    title={t("startup.recent_remove_hint")}
-                    aria-label={t("startup.recent_remove_hint")}
-                  >
-                    <AppIcon icon={XIcon} size="title" aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <div {...(examplesTab === true ? { role: "tabpanel", id: "startup-panel-recent", "aria-labelledby": "startup-tab-recent" } : {})}>
+              {recents === null ? (
+                <p className="startup-recent-empty">{t("startup.recent_loading")}</p>
+              ) : recents.length === 0 ? (
+                <p className="startup-recent-empty">{t("startup.recent_empty")}</p>
+              ) : (
+                <ul
+                  className="startup-recent-list"
+                  data-expanded={recentsExpanded || undefined}
+                >
+                  {(recentsExpanded
+                    ? recents
+                    : recents.slice(0, COLLAPSED_RECENT_COUNT)
+                  ).map((entry) => (
+                    <li key={entry.path}>
+                      <button
+                        type="button"
+                        className="startup-recent-item"
+                        onClick={() => openRecent(entry)}
+                        disabled={busy}
+                        title={entry.path}
+                      >
+                        <span className="startup-recent-name">{entry.name}</span>
+                        <span className="startup-recent-meta">
+                          {formatLastOpened(entry.last_opened, t)}
+                        </span>
+                        <span className="startup-recent-path">{entry.path}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="startup-recent-remove"
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          await recentsRemove(entry.path).catch(() => {});
+                          await refreshRecents();
+                        }}
+                        title={t("startup.recent_remove_hint")}
+                        aria-label={t("startup.recent_remove_hint")}
+                      >
+                        <AppIcon icon={XIcon} size="title" aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </section>
       </div>
@@ -422,6 +439,7 @@ export function StartupScreen({ onWorkspaceReady }: Props) {
         />
       )}
       {reportOpen && <DiagnosticReport onClose={() => setReportOpen(false)} />}
+      <ExampleProjectsHost />
     </div>
   );
 }
@@ -492,6 +510,67 @@ function readRecentsExpanded(): boolean {
 
 function writeRecentsExpanded(expanded: boolean): void {
   sessionStorage.setItem(RECENTS_EXPANDED_KEY, expanded ? "1" : "0");
+}
+
+function ShowAllToggle({ count, expanded, onToggle }: { count: number; expanded: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <button type="button" className="startup-recent-toggle" onClick={onToggle} aria-expanded={expanded}>
+      <span className="startup-recent-toggle-chevron" aria-hidden="true">
+        <AppIcon icon={expanded ? ChevronUpIcon : ChevronDownIcon} size="body" />
+      </span>
+      {expanded ? t("startup.recent_show_less") : t("startup.recent_show_all", { count })}
+    </button>
+  );
+}
+
+type StartTab = "recent" | "examples";
+const START_TABS: readonly StartTab[] = ["recent", "examples"];
+
+/// Recent and Examples as two headings: the chosen one in the foreground,
+/// the other dimmed, no underline or box. Arrow keys move between them.
+function StartTabs({ tab, onPick }: { tab: StartTab; onPick: (tab: StartTab) => void }) {
+  const { t } = useTranslation();
+  const label = (id: StartTab) => t(id === "recent" ? "startup.recent_heading" : "startup.examples_heading");
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next = tab === "recent" ? "examples" : "recent";
+    onPick(next);
+    document.getElementById(`startup-tab-${next}`)?.focus();
+  };
+  return (
+    <div role="tablist" aria-label={t("startup.lists_label")} className="startup-tabs" onKeyDown={onKeyDown}>
+      {START_TABS.map((id) => (
+        <button
+          key={id}
+          type="button"
+          role="tab"
+          id={`startup-tab-${id}`}
+          aria-selected={tab === id}
+          aria-controls={`startup-panel-${id}`}
+          tabIndex={tab === id ? 0 : -1}
+          className="startup-tab"
+          onClick={() => onPick(id)}
+        >
+          {label(id)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/// The tab picked last, kept for the window's session like the recents
+/// disclosure; a new window starts from the default again.
+const START_TAB_KEY = "weftcut.startup.tab";
+
+function readStartTab(): StartTab | null {
+  const value = sessionStorage.getItem(START_TAB_KEY);
+  return value === "recent" || value === "examples" ? value : null;
+}
+
+function writeStartTab(tab: StartTab): void {
+  sessionStorage.setItem(START_TAB_KEY, tab);
 }
 
 /// Join a parent folder + project name into a full path. Picks the

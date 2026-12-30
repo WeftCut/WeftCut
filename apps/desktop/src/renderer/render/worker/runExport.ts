@@ -25,7 +25,7 @@ import { exportMotifPlanner } from "../exportMotifSource";
 import { motifLayersToBake } from "../exportBake";
 import { MotifFrameProducer } from "./motifStream";
 import { acquireExportResources } from '../resourceClient';
-import { exportFrameCount } from "./frameGrid";
+import { exportGrid } from "./frameGrid";
 import { resolveSourceColor, type SourceColor } from "../decoder/ffprobeColorSpace";
 import { hwExportDecodeAllowed, takesTenBitLane, type ExportDecodeRouting } from "../exportDecodeRouting";
 import type { SinkPixFmt } from "../../../shared/export-resources";
@@ -307,6 +307,9 @@ export async function runExport(init: RunExportInit): Promise<RunExportResult> {
     fonts,
   };
 
+  // The worker builds the same grid from the same four numbers.
+  const grid = exportGrid(Math.max(0, startUs), Math.min(comp.duration_us, endUs),
+    { num: outFpsNum, den: outFpsDen }, { num: fpsNum, den: fpsDen });
   let framesEncoded = 0;
   let totalFrames = 0;
 
@@ -317,8 +320,8 @@ export async function runExport(init: RunExportInit): Promise<RunExportResult> {
     const motifProducer = hasMotifs ? new MotifFrameProducer({
       maxBytes: motifBufferBytes,
       maxFrames: init.resourcePlan.motifFrames ?? 3,
-      totalFrames: exportFrameCount(Math.max(0, startUs), Math.min(comp.duration_us, endUs), outFpsNum, outFpsDen),
-      plan: exportMotifPlanner(summary, Math.max(0, startUs), outFpsNum, outFpsDen, init.finalizationToken),
+      totalFrames: grid.count,
+      plan: exportMotifPlanner(summary, grid, init.finalizationToken),
       send: packet => worker.postMessage({ type: "motif:frame", packet } satisfies ExportRequest,
         [...new Set(Object.values(packet.frames).map(frame => frame.bitmap))]),
       fail: error => { cleanup(); reject(error); },
