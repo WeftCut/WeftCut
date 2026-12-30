@@ -36,25 +36,28 @@ pub fn parse(body: &str) -> Vec<Cue> {
 }
 
 /// Drops tags (`<v Name>`, `<i.class>`, `</i>`, `<00:00:01.000>`) and keeps the
-/// text they enclose. A bare `<` that starts no tag (`1 < 2`) stays as typed.
+/// text they enclose, except ruby text. As in the WebVTT tokenizer, every `<`
+/// opens a tag that runs to the next `>`, or to the end of the cue.
 fn strip_tags(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut in_ruby_text = false;
     let mut rest = text;
     while let Some((before, tail)) = rest.split_once('<') {
-        out.push_str(before);
-        match tail.split_once('>') {
-            Some((tag, after))
-                if tag.starts_with(|c: char| c == '/' || c.is_ascii_alphanumeric()) =>
-            {
-                rest = after;
-            }
-            _ => {
-                out.push('<');
-                rest = tail;
-            }
+        if !in_ruby_text {
+            out.push_str(before);
         }
+        let (tag, after) = tail.split_once('>').unwrap_or((tail, ""));
+        match tag.split(['.', ' ', '\t', '\n']).next() {
+            Some("rt") => in_ruby_text = true,
+            // `</rt>` may be left out before `</ruby>`.
+            Some("/rt" | "/ruby") => in_ruby_text = false,
+            _ => {}
+        }
+        rest = after;
     }
-    out.push_str(rest);
+    if !in_ruby_text {
+        out.push_str(rest);
+    }
     out
 }
 
@@ -189,8 +192,17 @@ mod tests {
     #[test]
     fn keeps_vtt_angle_brackets_that_are_text() {
         assert_eq!(text_of("the &lt;b&gt; key"), "the <b> key");
-        assert_eq!(text_of("1 < 2 and 3 > 2"), "1 < 2 and 3 > 2");
-        assert_eq!(text_of("<i>wait</i> <no end"), "wait <no end");
+        assert_eq!(text_of("1 < 2 and 3 > 2"), "1  2");
+        assert_eq!(text_of("<i>wait</i> <no end"), "wait ");
+    }
+
+    #[test]
+    fn drops_vtt_ruby_text() {
+        assert_eq!(
+            text_of("<ruby>漢<rt>かん</rt>字<rt.small>じ</rt></ruby>を読む"),
+            "漢字を読む"
+        );
+        assert_eq!(text_of("<ruby>漢字<rt>かんじ</ruby>を読む"), "漢字を読む");
     }
 
     #[test]
