@@ -84,7 +84,8 @@ export function useProjectTrustPrompt(): void {
     // change during the first read supersedes it, and must not skip the ask.
     let decided = false;
     // Until the first read lands nobody knows whether this project asks, so
-    // the queue is held: idle must not read true in between (ADR 0205).
+    // the queue is held: a prompt ranked after this one (an agent's export
+    // panel) must not take the turn in between (ADR 0205).
     let reading: (() => void) | null = holdPrompts();
     const doneReading = () => {
       reading?.();
@@ -96,7 +97,7 @@ export function useProjectTrustPrompt(): void {
       if (!summary) return doneReading();
       decided = true;
       // Asked in turn: never over the launch dialogs or one the user opened.
-      // Queued before the hold goes, so idle never reads true in between.
+      // Queued before the hold goes, so nothing ranked after it slips in.
       if (summary.prompt) prompt = enqueuePrompt("project-trust", () => useProjectTrust.setState({ open: true }));
       doneReading();
     };

@@ -45,10 +45,11 @@ mounted beside the top one too.
 - **A prompt gives its turn back when it closes, when it no longer needs to
   show, or when its owner unmounts**, such as the trust prompt of a project
   closed before its turn came. A turn is never left with nobody to close it.
-- **The queue is idle when no prompt shows or waits and nothing holds it.**
-  An app walkthrough starts only then (`usePromptsIdle`, or
-  `subscribePromptsIdle` from store code): it is the queue's last turn. Agent
-  walkthroughs are not gated.
+- **A walkthrough is not a prompt and never waits for one.** It draws over
+  every dialog, since its steps may be about the dialog showing (the
+  materials walkthrough's first step is the trust prompt). A press on its
+  card is not one on the dialog's backdrop, so it leaves the dialog open.
+  This holds for the app's walkthroughs and an agent's alike.
 - **One modal is on top: the last one opened** (`components/modalStack.ts`).
   Every `AppDialog`, and the search palette, registers while mounted; its
   layer is the `--layer-dialog` pair above the modal opened before it,
@@ -73,7 +74,7 @@ mounted beside the top one too.
   turn comes.
 - A prompt that reads something before it knows whether to ask holds the
   queue until the read lands (the trust prompt reads the project's state
-  first), so idle never reads true while a prompt may still come. A read that
-  fails releases the hold without asking.
+  first), so a prompt ranked after it never takes the turn while it may still
+  come. A read that fails releases the hold without asking.
 - The native `window.confirm` the export runner raises is outside the queue
   and the stack.

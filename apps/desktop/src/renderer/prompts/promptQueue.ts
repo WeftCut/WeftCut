@@ -2,7 +2,7 @@
 // a time, in `PROMPT_ORDER`, and none shows while a modal is open or the
 // splash or the project-open overlay covers the window. What the user opens
 // does not queue. The modal stack is `components/modalStack.ts`.
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { modalOpen, subscribeModals } from "../components/modalStack";
 
 /// Who goes first when several wait: what went wrong last time, then what
@@ -22,8 +22,6 @@ let arrivals = 0;
 let waiting: Entry[] = [];
 let showing: Entry | null = null;
 let holds = 0;
-let idle = true;
-const idleListeners = new Set<(idle: boolean) => void>();
 
 function first(a: Entry, b: Entry): Entry {
   const rank = PROMPT_ORDER.indexOf(a.kind) - PROMPT_ORDER.indexOf(b.kind);
@@ -31,16 +29,11 @@ function first(a: Entry, b: Entry): Entry {
 }
 
 function settle(): void {
-  if (!showing && holds === 0 && !modalOpen() && waiting.length > 0) {
-    const next = waiting.reduce(first);
-    waiting = waiting.filter((e) => e !== next);
-    showing = next;
-    next.show();
-  }
-  const now = !showing && waiting.length === 0 && holds === 0 && !modalOpen();
-  if (now === idle) return;
-  idle = now;
-  for (const listener of [...idleListeners]) listener(now);
+  if (showing || holds > 0 || modalOpen() || waiting.length === 0) return;
+  const next = waiting.reduce(first);
+  waiting = waiting.filter((e) => e !== next);
+  showing = next;
+  next.show();
 }
 
 // A modal closing is what lets the next prompt show, including the one the
@@ -106,17 +99,8 @@ export function usePromptTurn(kind: PromptKind, wanted: boolean): boolean {
   return wanted && turn;
 }
 
-/// True when no prompt shows or waits and nothing holds the queue: what an
-/// app walkthrough waits for before it starts.
+/// True when no prompt shows or waits, nothing holds the queue and no modal
+/// is open.
 export function promptsIdle(): boolean {
-  return idle;
-}
-
-export function subscribePromptsIdle(listener: (idle: boolean) => void): () => void {
-  idleListeners.add(listener);
-  return () => idleListeners.delete(listener);
-}
-
-export function usePromptsIdle(): boolean {
-  return useSyncExternalStore(subscribePromptsIdle, promptsIdle);
+  return !showing && waiting.length === 0 && holds === 0 && !modalOpen();
 }

@@ -175,6 +175,17 @@
   white-space: nowrap;
 }
 
+/* A step whose condition held, for the moment before the next step. */
+.walkthrough-settled {
+  display: flex;
+  align-items: center;
+  gap: calc(6 * var(--ui-px));
+  margin: 0;
+  color: var(--success);
+  font-weight: 600;
+  animation: walkthrough-swap var(--transition-fast) both;
+}
+
 /* The step's button saying it is done, and its label coming back. */
 .walkthrough-action-swap {
   animation: walkthrough-swap var(--transition-fast) both;
@@ -196,6 +207,7 @@
 @media (prefers-reduced-motion: reduce) {
   .app-float.walkthrough-card-collapsible,
   .walkthrough-pill,
+  .walkthrough-settled,
   .walkthrough-action-swap {
     animation: none;
   }

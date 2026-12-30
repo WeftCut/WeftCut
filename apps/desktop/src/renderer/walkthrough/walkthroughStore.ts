@@ -21,6 +21,10 @@ export interface AppWalkthroughStep extends WalkthroughStep {
   /// `advance` from inside the subscribe (its condition already holds)
   /// bounces Back forward.
   advanceWhen?: ((advance: () => void) => () => void) | undefined;
+  /// What the card says for a moment when `advanceWhen` moves on, before the
+  /// next step shows: the user sees their step land instead of the card
+  /// changing under them. Next and Back skip the moment.
+  doneText?: string | undefined;
 }
 
 /// How a walkthrough left the screen: `replaced` when another one took its place.
@@ -48,6 +52,8 @@ export interface ShownWalkthrough {
   index: number;
   collapsible: boolean;
   collapsed: boolean;
+  /// The step's condition held and its `doneText` shows until the next step.
+  settled: boolean;
 }
 
 interface WalkthroughState {
@@ -65,8 +71,36 @@ let options: WalkthroughOptions = {};
 /// was left before its subscribe returned (it advanced at once), so the
 /// unsubscribe it then hands back runs straight away.
 let watching: { stop: (() => void) | null; left: boolean } | null = null;
+/// How long a step's `doneText` shows before the next step.
+export const SETTLED_MS = 1200;
+/// The settled step's move on, pending.
+let settling: ReturnType<typeof setTimeout> | null = null;
+
+function stopSettling(): void {
+  if (settling !== null) clearTimeout(settling);
+  settling = null;
+}
+
+/// The showing step's condition held: its `doneText` shows for a moment,
+/// then the next step; without one, the next step at once.
+function settle(): void {
+  const { current } = useWalkthroughStore.getState();
+  if (current === null) return;
+  const doneText = current.steps[current.index]?.doneText;
+  if (doneText === undefined) {
+    nextWalkthroughStep();
+    return;
+  }
+  leaveStep();
+  useWalkthroughStore.setState({ current: { ...current, settled: true } });
+  settling = setTimeout(() => {
+    settling = null;
+    nextWalkthroughStep();
+  }, SETTLED_MS);
+}
 
 function leaveStep(): void {
+  stopSettling();
   const w = watching;
   if (w === null) return;
   watching = null;
@@ -84,7 +118,7 @@ function enterStep(): void {
   const mine: NonNullable<typeof watching> = { stop: null, left: false };
   watching = mine;
   const stop = advanceWhen(() => {
-    if (watching === mine) nextWalkthroughStep();
+    if (watching === mine) settle();
   });
   if (mine.left) stop();
   else mine.stop = stop;
@@ -100,7 +134,7 @@ export function showWalkthrough(client: string, steps: readonly AppWalkthroughSt
   const index = Math.max(0, Math.min(steps.length - 1, Math.trunc(opts.startAt ?? 0)));
   const collapsible = opts.collapsible === true;
   useWalkthroughStore.setState({
-    current: { serial, client, steps, index, collapsible, collapsed: collapsible && opts.collapsed === true },
+    current: { serial, client, steps, index, collapsible, collapsed: collapsible && opts.collapsed === true, settled: false },
     ended: null,
   });
   replaced?.onEnd?.("replaced");
@@ -128,14 +162,14 @@ export function nextWalkthroughStep(): void {
     end("completed");
     return;
   }
-  useWalkthroughStore.setState({ current: { ...current, index: current.index + 1 } });
+  useWalkthroughStore.setState({ current: { ...current, index: current.index + 1, settled: false } });
   enterStep();
 }
 
 export function previousWalkthroughStep(): void {
   const { current } = useWalkthroughStore.getState();
   if (current === null || current.index === 0) return;
-  useWalkthroughStore.setState({ current: { ...current, index: current.index - 1 } });
+  useWalkthroughStore.setState({ current: { ...current, index: current.index - 1, settled: false } });
   enterStep();
 }
 

@@ -1,6 +1,8 @@
-// The materials example's walkthrough (ADR 0204): from trusting the
-// project's Motifs and connecting an agent to the cut it leaves, shown while the open project is the recorded materials
-// copy, and kept in that copy's record step by step. The one module that knows
+// The materials example's walkthrough (ADR 0204): trusting the project's
+// Motifs, connecting an agent, then the cut in four prompts with the user's
+// turns between them (reviewing the changes, answering a tack, tuning the
+// line). Shown while the open project is the recorded materials copy, and kept
+// in that copy's record step by step. The one module that knows
 // both the examples (`exampleProjectsStore.ts`) and the walkthrough cards
 // (`walkthrough/walkthroughStore.ts`); neither knows the other.
 import { useEffect } from "react";
@@ -9,8 +11,8 @@ import { useAgentActivity } from "../agent/activityStore";
 import { subscribeAgentConnections, useAgentConnectionsStore } from "../agent/connectionsStore";
 import { openAgentTab } from "../agent/openAgentTab";
 import { workspaceDir, type ExampleStatus, type ProjectTrustSummary } from "../ipc";
+import { acquireReview, useReview } from "../agent/reviewStore";
 import { openProjectTrustDialog, useProjectTrust } from "../motifs/projectTrust";
-import { promptsIdle, subscribePromptsIdle } from "../prompts/promptQueue";
 import { rendererOS, type RendererOS } from "../platform";
 import { requestSettings } from "../settings/settingsRequest";
 import {
@@ -28,26 +30,37 @@ import {
   showExampleProjects,
   subscribeExampleStatuses,
 } from "./exampleProjectsStore";
-import promptEn from "./prompts/threads.en.md?raw";
-import promptZh from "./prompts/threads.zh.md?raw";
+import cutEn from "./prompts/threads-1.en.md?raw";
+import cutZh from "./prompts/threads-1.zh.md?raw";
+import textEn from "./prompts/threads-2.en.md?raw";
+import textZh from "./prompts/threads-2.zh.md?raw";
+import lineEn from "./prompts/threads-3.en.md?raw";
+import lineZh from "./prompts/threads-3.zh.md?raw";
+import finishEn from "./prompts/threads-4.en.md?raw";
+import finishZh from "./prompts/threads-4.zh.md?raw";
 import credits from "./prompts/credits.md?raw";
 
 const EXAMPLE = "threads-materials";
 /// Who the card says it is from.
 export const WALKTHROUGH_CLIENT = "WeftCut";
 
-/// The steps, in order.
+/// The steps, in order; the four prompts go out at `SEGMENT_STEPS`.
 const TRUST = 0;
 const CONNECT = 1;
-const WATCH = 3;
+export const SEGMENT_STEPS = [2, 4, 6, 8] as const;
 
-/// A copy reopened at this step or later had an agent cutting it before, so
-/// the agent may need telling to pick up where it was.
-const RESUME_FROM = WATCH;
+/// A copy reopened past the first prompt had an agent cutting it before, and
+/// the agent asked next may not know: every prompt then starts by saying so.
+const RESUME_FROM = SEGMENT_STEPS[0] + 1;
 
-const RESUME_PROMPT = {
-  zh: "接着把《Threads》剪完：先看看时间线上已经做了什么，别重做。",
-  en: "Finish cutting \"Threads\": look at what's already on the timeline first and don't redo it.",
+const RESUME_LINE = {
+  zh: "接着剪《Threads》：先看看时间线上已经做了什么，别重做。",
+  en: "We're continuing the cut of \"Threads\": look at what's already on the timeline first and don't redo it.",
+} as const;
+
+const SEGMENTS = {
+  zh: [cutZh, textZh, lineZh, finishZh],
+  en: [cutEn, textEn, lineEn, finishEn],
 } as const;
 
 /// The prompts are written for one language each; any UI language but
@@ -56,15 +69,15 @@ function promptLanguage(language: string): "zh" | "en" {
   return language.startsWith("zh") ? "zh" : "en";
 }
 
-/// What "Copy prompt" puts on the clipboard: the prompt, a blank line, the
+/// What a segment's "Copy prompt" puts on the clipboard: the prompt (0 to 3),
+/// after the resume line on a reopened copy. The last one ends with the
 /// credits the film's end titles list.
-export function examplePrompt(language: string): string {
-  const prompt = promptLanguage(language) === "zh" ? promptZh : promptEn;
-  return `${prompt.trim()}\n\n${credits.trim()}\n`;
-}
-
-export function resumePrompt(language: string): string {
-  return RESUME_PROMPT[promptLanguage(language)];
+export function examplePrompt(language: string, segment: number, restored = false): string {
+  const lang = promptLanguage(language);
+  const parts = [SEGMENTS[lang][segment]!.trim()];
+  if (restored) parts.unshift(RESUME_LINE[lang]);
+  if (segment === SEGMENTS[lang].length - 1) parts.push(credits.trim());
+  return `${parts.join("\n\n")}\n`;
 }
 
 /// Whether two spellings name one project folder, as far as the renderer can
@@ -100,15 +113,24 @@ export function onProjectTrusted(advance: () => void): () => void {
 
 const connectionCount = (snapshot: AgentConnectionSnapshot | null) => snapshot?.connections.length ?? 0;
 
-/// The first agent to connect. A snapshot not yet known counts as none.
+/// An agent connecting that was not connected when the step showed, whatever
+/// else stays connected. The first snapshot known is the baseline.
 export function onAgentConnected(advance: () => void): () => void {
-  let before = connectionCount(useAgentConnectionsStore.getState().snapshot);
+  const ids = (snapshot: AgentConnectionSnapshot) => new Set(snapshot.connections.map((c) => c.id));
+  const first = useAgentConnectionsStore.getState().snapshot;
+  let before = first ? ids(first) : null;
   return subscribeAgentConnections((snapshot) => {
-    const now = connectionCount(snapshot);
-    if (before === 0 && now > 0) advance();
+    if (snapshot === null) return;
+    const now = ids(snapshot);
+    if (before !== null && hasNew(before, now)) {
+      advance();
+      return;
+    }
     before = now;
   });
 }
+
+const hasNew = (before: ReadonlySet<string>, now: ReadonlySet<string>) => [...now].some((id) => !before.has(id));
 
 /// Calls `advance` when `grew` says the project's activity gained something
 /// since the step showed. Another project's snapshot (the one the editor is
@@ -128,20 +150,14 @@ function onActivity<T>(read: (snapshot: AgentActivitySnapshot) => T, grew: (befo
   });
 }
 
-const hasNew = (before: ReadonlySet<string>, now: ReadonlySet<string>) => [...now].some((id) => !before.has(id));
-
-/// An agent work session starting: the agent took the prompt and began.
-export function onWorkSessionStarted(advance: () => void): () => void {
+/// An agent work session ending: the agent finished what the prompt asked and
+/// stopped for the user.
+export function onWorkSessionEnded(advance: () => void): () => void {
   return onActivity(
-    (s) => new Set([...s.sessions.map((x) => x.id), ...(s.session ? [s.session.id] : [])]),
+    (s) => new Set([...s.sessions, ...(s.session ? [s.session] : [])].filter((x) => x.ended_at !== null).map((x) => x.id)),
     hasNew,
     advance,
   );
-}
-
-/// A tack an agent opened.
-export function onAgentTack(advance: () => void): () => void {
-  return onActivity((s) => new Set(s.tacks.filter((x) => x.author === "agent").map((x) => x.id)), hasNew, advance);
 }
 
 /// The user replying on a tack an agent opened.
@@ -151,6 +167,26 @@ export function onUserReply(advance: () => void): () => void {
     (before, now) => [...now].some(([id, replies]) => replies > (before.get(id) ?? 0)),
     advance,
   );
+}
+
+/// The user approving changes: the review baseline moving on (ADR 0197). A
+/// revert leaves it where it was. Holds the review view while the step shows.
+export function onChangesApproved(advance: () => void): () => void {
+  const release = acquireReview();
+  let base = useReview.getState().view?.version ?? null;
+  const stop = useReview.subscribe((s) => {
+    const now = s.view?.version ?? null;
+    if (now === null) return;
+    if (base !== null && now.session === base.session && now.baseline_revision > base.baseline_revision) {
+      advance();
+      return;
+    }
+    base = now;
+  });
+  return () => {
+    stop();
+    release();
+  };
 }
 
 // ---- The steps ----
@@ -168,49 +204,66 @@ function openFinishedFilm(): void {
 }
 
 export interface ExampleWalkthroughContext {
-  /// The copy was reopened past the prompt: the agent may need the resume prompt.
+  /// The copy was reopened past the first prompt: the prompts say to pick up
+  /// the cut already there.
   restored: boolean;
 }
 
 export function exampleWalkthroughSteps({ restored }: ExampleWalkthroughContext): AppWalkthroughStep[] {
   const t = i18n.t.bind(i18n);
   const language = () => i18n.resolvedLanguage ?? i18n.language;
+  const segment = (index: number): AppWalkthroughStep => {
+    const n = index + 1;
+    return {
+      anchor: null,
+      text: t(`examples.walkthrough.segment_${n}`),
+      action: {
+        label: t("examples.walkthrough.prompt_action", { n }),
+        doneLabel: t("examples.walkthrough.copied"),
+        run: () => copy(examplePrompt(language(), index, restored)),
+      },
+      detail: { summary: t("examples.walkthrough.prompt_summary"), body: examplePrompt(language(), index, restored) },
+      advanceWhen: onWorkSessionEnded,
+      doneText: t(`examples.walkthrough.segment_${n}_done`),
+    };
+  };
   return [
     {
       anchor: null,
       text: t("examples.walkthrough.trust"),
       action: { label: t("examples.walkthrough.trust_action"), run: openProjectTrustDialog },
       advanceWhen: onProjectTrusted,
+      doneText: t("examples.walkthrough.trust_done"),
     },
     {
       anchor: null,
       text: t("examples.walkthrough.connect"),
       action: { label: t("examples.walkthrough.connect_action"), run: () => requestSettings("agent") },
       advanceWhen: onAgentConnected,
+      doneText: t("examples.walkthrough.connect_done"),
     },
-    {
-      anchor: null,
-      text: t("examples.walkthrough.prompt"),
-      action: { label: t("examples.walkthrough.prompt_action"), doneLabel: t("examples.walkthrough.copied"), run: () => copy(examplePrompt(language())) },
-      detail: { summary: t("examples.walkthrough.prompt_summary"), body: examplePrompt(language()) },
-      advanceWhen: onWorkSessionStarted,
-    },
+    segment(0),
     {
       anchor: { panel: "agent" },
-      text: restored
-        ? `${t("examples.walkthrough.watch")} ${t("examples.walkthrough.watch_resume")}`
-        : t("examples.walkthrough.watch"),
-      ...(restored && {
-        action: { label: t("examples.walkthrough.resume_action"), doneLabel: t("examples.walkthrough.copied"), run: () => copy(resumePrompt(language())) },
-      }),
-      advanceWhen: onAgentTack,
+      text: t("examples.walkthrough.review"),
+      action: { label: t("examples.walkthrough.review_action"), run: () => openAgentTab("changes") },
+      advanceWhen: onChangesApproved,
+      doneText: t("examples.walkthrough.review_done"),
     },
+    segment(1),
     {
       anchor: { panel: "agent" },
       text: t("examples.walkthrough.reply"),
       action: { label: t("examples.walkthrough.reply_action"), run: () => openAgentTab("tacks") },
       advanceWhen: onUserReply,
+      doneText: t("examples.walkthrough.reply_done"),
     },
+    segment(2),
+    {
+      anchor: null,
+      text: t("examples.walkthrough.tune"),
+    },
+    segment(3),
     {
       anchor: null,
       text: t("examples.walkthrough.done"),
@@ -273,10 +326,9 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
     if (endSent) return;
     // An agent's walkthrough keeps the screen; this one returns after it.
     if (useWalkthroughStore.getState().current !== null) return;
-    // After the dialogs the app opens by itself, the trust prompt among them,
-    // so the first step knows whether the user trusted the project there
-    // (ADR 0205). The trust prompt holds the queue until its read lands.
-    if (!promptsIdle() || useProjectTrust.getState().summary === null) return;
+    // Over the dialogs, the trust prompt among them (ADR 0205), once the
+    // project's trust is read: the first step shows only while it is undecided.
+    if (useProjectTrust.getState().summary === null) return;
     show(status);
   }
 
@@ -284,7 +336,6 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
   // reads is current rather than whatever the last reader left.
   const releaseConnections = subscribeAgentConnections(() => {});
   const stopStatuses = subscribeExampleStatuses(evaluate);
-  const stopPrompts = subscribePromptsIdle(evaluate);
   const stopTrust = useProjectTrust.subscribe((s, prev) => {
     if (prev.summary === null && s.summary !== null) evaluate();
   });
@@ -300,7 +351,6 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
     stopped = true;
     stopWalkthroughs();
     stopStatuses();
-    stopPrompts();
     stopTrust();
     releaseConnections();
     if (mine()) dismissWalkthrough();

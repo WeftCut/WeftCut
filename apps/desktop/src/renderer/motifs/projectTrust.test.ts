@@ -27,7 +27,7 @@ import {
   useProjectTrust,
   useProjectTrustPrompt,
 } from "./projectTrust";
-import { enqueuePrompt, promptsIdle, subscribePromptsIdle } from "../prompts/promptQueue";
+import { enqueuePrompt, promptsIdle } from "../prompts/promptQueue";
 
 afterEach(() => {
   // Unmounting the prompt gives its queue turn back; the next test starts idle.
@@ -88,22 +88,23 @@ describe("the open-time prompt", () => {
     next.done();
   });
 
-  it("holds the queue from the open until the first read says whether to ask, so idle never reads true in between", async () => {
+  it("holds the queue from the open until the first read says whether to ask, so a prompt ranked after it waits", async () => {
     let answer!: (s: ProjectTrustSummary) => void;
     bridge.invoke.mockImplementation((cmd: string) => {
       if (cmd !== "project_trust_summary") throw new Error(`unexpected ${cmd}`);
       return new Promise((resolve) => { answer = resolve; });
     });
-    const seen: boolean[] = [];
-    const stop = subscribePromptsIdle((idle) => seen.push(idle));
     renderHook(() => useProjectTrustPrompt());
     await waitFor(() => expect(bridge.invoke).toHaveBeenCalled());
-    expect(promptsIdle()).toBe(false);
+    const log: string[] = [];
+    const exportPanel = enqueuePrompt("export-panel", () => log.push("export"));
+    expect(log).toEqual([]);
     await act(async () => { answer(state()); });
     await waitFor(() => expect(useProjectTrust.getState().open).toBe(true));
+    expect(log).toEqual([]);
     act(() => closeProjectTrustDialog());
-    stop();
-    expect(seen).toEqual([false, true]);
+    expect(log).toEqual(["export"]);
+    exportPanel.done();
   });
 
   it("lets the queue go when the first read fails, asking nothing", async () => {

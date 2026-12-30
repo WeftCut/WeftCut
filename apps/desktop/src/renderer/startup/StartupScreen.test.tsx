@@ -53,6 +53,7 @@ import { PackFailure } from "../../shared/projectPack";
 import { useAppSettingsStore } from "../settings/appSettingsStore";
 import { APP_SETTINGS_DEFAULTS } from "../../shared/app-settings";
 import { useExampleProjectsStore } from "../examples/exampleProjectsStore";
+import { exampleFilm } from "../examples/exampleFilms";
 
 /// Renders the screen and waits for the recents to load; returns the toggle.
 async function renderScreen(): Promise<HTMLElement> {
@@ -298,15 +299,15 @@ describe("Examples tab", () => {
       return (await screen.findByText("Threads")).closest("button")!;
     }
 
-    it("on a step: the step of six, in progress", async () => {
+    it("on a step: the step of all the steps, in progress", async () => {
       materialsCopy({ step: 2, closed: false });
       const shown = await row();
-      expect(shown.textContent).toContain("Step 3 of 6");
+      expect(shown.textContent).toContain(`Step 3 of ${exampleFilm("threads").walkthroughSteps}`);
       expect(shown.textContent).toContain("In progress");
     });
 
     it("through the last step: done, even once closed", async () => {
-      materialsCopy({ step: 5, closed: true });
+      materialsCopy({ step: exampleFilm("threads").walkthroughSteps - 1, closed: true });
       expect((await row()).textContent).toContain("Done");
     });
 

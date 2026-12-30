@@ -12,9 +12,7 @@ import { AppDialog } from "../components/AppDialog";
 import {
   enqueuePrompt,
   promptsIdle,
-  subscribePromptsIdle,
   usePromptHold,
-  usePromptsIdle,
   usePromptTurn,
   type PromptHandle,
   type PromptKind,
@@ -149,30 +147,5 @@ describe("usePromptTurn", () => {
     expect(notes.result.current).toBe(false);
     act(() => report.done());
     expect(notes.result.current).toBe(true);
-  });
-});
-
-describe("idle", () => {
-  it("is idle only when no prompt shows or waits and nothing holds", () => {
-    const seen: boolean[] = [];
-    const stop = subscribePromptsIdle((idle) => seen.push(idle));
-    const idle = renderHook(() => usePromptsIdle());
-    expect(idle.result.current).toBe(true);
-
-    const cover = render(<Hold />);
-    expect(idle.result.current).toBe(false);
-    const report = ask([], "previous-session");
-    act(() => cover.unmount());
-    expect(idle.result.current).toBe(false);
-    act(() => report.done());
-    expect(idle.result.current).toBe(true);
-
-    const dialog = render(<AppDialog title="T" panelClassName="p">body</AppDialog>);
-    expect(idle.result.current).toBe(false);
-    act(() => dialog.unmount());
-    expect(idle.result.current).toBe(true);
-
-    stop();
-    expect(seen).toEqual([false, true, false, true]);
   });
 });
