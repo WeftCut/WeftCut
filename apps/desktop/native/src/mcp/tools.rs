@@ -717,7 +717,11 @@ async fn scan_clip<'a>(
         (Some(spans), Some((from, to))) => Some(jobs::shot::spans::clip_spans(&spans, from, to)),
         (spans, _) => spans,
     };
-    Ok(ClipScan { target, report, spans })
+    Ok(ClipScan {
+        target,
+        report,
+        spans,
+    })
 }
 
 #[cfg(feature = "jobs")]
@@ -823,7 +827,11 @@ pub(super) async fn analyze_clips(
         .zip(&scans)
         .map(|(clip, scan)| match scan {
             Ok(scan) => {
-                let answer = SourceShotReport::new(scan.target.media.id, scan.target.mapping(), &scan.report);
+                let answer = SourceShotReport::new(
+                    scan.target.media.id,
+                    scan.target.mapping(),
+                    &scan.report,
+                );
                 ClipAnswer::Report(match &scan.spans {
                     Some(spans) => answer.with_spans(spans),
                     None => answer,
@@ -863,22 +871,31 @@ pub(super) async fn analyze_clips(
     }
     let times: Vec<Vec<i64>> = shots[from..]
         .iter()
-        .map(|(_, _, s)| jobs::frame_sheet::shot_cell_times(s.t_start_us, s.t_end_us, s.keyframe_t_us))
+        .map(|(_, _, s)| {
+            jobs::frame_sheet::shot_cell_times(s.t_start_us, s.t_end_us, s.keyframe_t_us)
+        })
         .collect();
     let page = &shots[from..from + jobs::frame_sheet::page_len(times.iter().map(Vec::len))];
     let cells: Vec<jobs::frame_sheet::Cell> = page
         .iter()
         .zip(&times)
         .flat_map(|(&(clip, target, s), ts)| {
-            ts.iter().enumerate().map(move |(i, &src_us)| jobs::frame_sheet::Cell {
-                media: target.media,
-                src_us,
-                label: if i == 0 {
-                    jobs::frame_sheet::shot_label(clip, s.index, s.t_start_us, s.t_end_us - s.t_start_us)
-                } else {
-                    jobs::frame_sheet::inner_label(clip, s.index, src_us)
-                },
-            })
+            ts.iter()
+                .enumerate()
+                .map(move |(i, &src_us)| jobs::frame_sheet::Cell {
+                    media: target.media,
+                    src_us,
+                    label: if i == 0 {
+                        jobs::frame_sheet::shot_label(
+                            clip,
+                            s.index,
+                            s.t_start_us,
+                            s.t_end_us - s.t_start_us,
+                        )
+                    } else {
+                        jobs::frame_sheet::inner_label(clip, s.index, src_us)
+                    },
+                })
         })
         .collect();
     let sheet = jobs::frame_sheet::compose(&b.cache, &cells)
@@ -1907,7 +1924,10 @@ mod tests {
         assert_eq!(first["mapping"]["src_in_us"], 4_000_000);
         assert_eq!(first["mapping"]["t_start_us"], 30_000_000);
         assert_eq!(first["shots"][0]["src_start_us"], 4_000_000);
-        assert!(first["shots"][0]["brightness"].is_null(), "no per-shot stats");
+        assert!(
+            first["shots"][0]["brightness"].is_null(),
+            "no per-shot stats"
+        );
 
         // The default passes sample the shots and leave spans out of the answer.
         let got = body(analyze_clips(&b, args(None, None)).await.unwrap());
@@ -1934,22 +1954,31 @@ mod tests {
         stray.layer = None;
         none_read.clips = vec![stray, clip()];
         none_read.clips[1].unheld = Some("changed outside WeftCut".into());
-        let err = analyze_clips(&b, none_read).await.expect_err("no clip read");
+        let err = analyze_clips(&b, none_read)
+            .await
+            .expect_err("no clip read");
         assert!(
-            err.message.starts_with("clips[0]: ") && err.message.contains("; clips[1]: changed outside WeftCut"),
+            err.message.starts_with("clips[0]: ")
+                && err.message.contains("; clips[1]: changed outside WeftCut"),
             "{}",
             err.message
         );
         let mut alone = args(None, None);
         alone.clips[0].unheld = Some("changed outside WeftCut".into());
-        let err = analyze_clips(&b, alone).await.expect_err("the one clip unread");
+        let err = analyze_clips(&b, alone)
+            .await
+            .expect_err("the one clip unread");
         assert_eq!(err.message, "changed outside WeftCut");
 
         for n in [0, ANALYZE_CLIPS_MAX + 1] {
             let mut sized = args(None, None);
             sized.clips = (0..n).map(|_| clip()).collect();
             let err = analyze_clips(&b, sized).await.expect_err("list size");
-            assert!(err.message.contains("split a longer list"), "{}", err.message);
+            assert!(
+                err.message.contains("split a longer list"),
+                "{}",
+                err.message
+            );
         }
 
         let err = analyze_clips(&b, args(None, Some(250_000)))
@@ -2004,10 +2033,24 @@ mod tests {
         // Two 2 s sources; the first is seeded with two shots, the second
         // with one, so the scan never runs and only the frames are decoded.
         let mut pool = Vec::new();
-        for (name, cuts) in [("a", vec![0, 1_000_000, 2_000_000]), ("b", vec![0, 2_000_000])] {
+        for (name, cuts) in [
+            ("a", vec![0, 1_000_000, 2_000_000]),
+            ("b", vec![0, 2_000_000]),
+        ] {
             let path = tmp.path().join(format!("{name}.mp4"));
             let status = std::process::Command::new("ffmpeg")
-                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x180:rate=30", "-pix_fmt", "yuv420p"])
+                .args([
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc=duration=2:size=320x180:rate=30",
+                    "-pix_fmt",
+                    "yuv420p",
+                ])
                 .arg(&path)
                 .status()
                 .unwrap();
@@ -2058,12 +2101,18 @@ mod tests {
             sheet_from,
         };
         let got = analyze_clips(&b, args(None)).await.unwrap();
-        assert!(matches!(got.content[0], crate::mcp::wire::ContentBlock::Image { .. }));
+        assert!(matches!(
+            got.content[0],
+            crate::mcp::wire::ContentBlock::Image { .. }
+        ));
         let crate::mcp::wire::ContentBlock::Text { text } = &got.content[1] else {
             panic!("the answer follows the image")
         };
         let body: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(body["sheet"]["shown"], serde_json::json!([[0, 0], [0, 1], [1, 0]]));
+        assert_eq!(
+            body["sheet"]["shown"],
+            serde_json::json!([[0, 0], [0, 1], [1, 0]])
+        );
         assert!(body["sheet"].get("next_from").is_none());
         assert_eq!(body["durations"]["count"], 3);
 
@@ -2082,7 +2131,15 @@ mod tests {
         assert_eq!(s(&[]), None);
         assert_eq!(
             s(&[4, 1, 3, 2]),
-            Some(ShotDurations { count: 4, total_us: 10, min_us: 1, median_us: 2, mean_us: 2, p90_us: 4, max_us: 4 })
+            Some(ShotDurations {
+                count: 4,
+                total_us: 10,
+                min_us: 1,
+                median_us: 2,
+                mean_us: 2,
+                p90_us: 4,
+                max_us: 4
+            })
         );
         let ten: Vec<i64> = (1..=10).collect();
         let got = s(&ten).unwrap();
@@ -2212,10 +2269,16 @@ mod tests {
             .expect("naming nothing refuses");
         assert!(err.message.contains("media_id"), "{}", err.message);
         let other = crate::state::new_id().to_string();
-        let err =
-            resolve_video_target(Some(&other), None, None, Some(&media), "analyze_clips", "a.")
-                .err()
-                .expect("a media id the host did not inject is not in the pool");
+        let err = resolve_video_target(
+            Some(&other),
+            None,
+            None,
+            Some(&media),
+            "analyze_clips",
+            "a.",
+        )
+        .err()
+        .expect("a media id the host did not inject is not in the pool");
         assert!(err.message.starts_with("a.media"), "{}", err.message);
     }
 

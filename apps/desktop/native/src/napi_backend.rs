@@ -494,7 +494,11 @@ impl Backend {
             .map_err(|e| Error::from_reason(format!("parse cells: {e}")))?;
         let cells: Vec<crate::jobs::frame_sheet::Cell> = args
             .iter()
-            .map(|c| crate::jobs::frame_sheet::Cell { media: &c.media, src_us: c.src_us, label: c.label.clone() })
+            .map(|c| crate::jobs::frame_sheet::Cell {
+                media: &c.media,
+                src_us: c.src_us,
+                label: c.label.clone(),
+            })
             .collect();
         let sheet = crate::jobs::frame_sheet::compose(&self.cache.snapshot(), &cells)
             .await

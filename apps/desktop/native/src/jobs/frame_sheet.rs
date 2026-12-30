@@ -89,7 +89,12 @@ fn assemble(frames: &[(RgbImage, &str)]) -> RgbImage {
         let (w, h) = fit(frame.dimensions(), (CELL_WIDTH, cell_h));
         let scaled = imageops::resize(frame, w, h, imageops::FilterType::Triangle);
         let (ox, oy) = ((CELL_WIDTH - w) / 2, (cell_h - h) / 2);
-        imageops::replace(&mut sheet, &scaled, i64::from(x + ox), i64::from(y + LABEL_PX + oy));
+        imageops::replace(
+            &mut sheet,
+            &scaled,
+            i64::from(x + ox),
+            i64::from(y + LABEL_PX + oy),
+        );
     }
     sheet
 }
@@ -140,7 +145,10 @@ fn draw_label(sheet: &mut RgbImage, text: &str, x0: u32, y0: u32, x_max: u32) {
                 }
                 for dy in 0..GLYPH_SCALE {
                     for dx in 0..GLYPH_SCALE {
-                        let (px, py) = (gx + rx * GLYPH_SCALE + dx, y0 + ry as u32 * GLYPH_SCALE + dy);
+                        let (px, py) = (
+                            gx + rx * GLYPH_SCALE + dx,
+                            y0 + ry as u32 * GLYPH_SCALE + dy,
+                        );
                         if px < x_max && px < sheet.width() && py < sheet.height() {
                             sheet.put_pixel(px, py, white);
                         }
@@ -167,7 +175,9 @@ pub fn shot_cell_times(start_us: i64, end_us: i64, cover_us: i64) -> Vec<i64> {
     if n == 1 {
         return vec![cover_us];
     }
-    (0..n as i64).map(|i| start_us + dur * (2 * i + 1) / (2 * n as i64)).collect()
+    (0..n as i64)
+        .map(|i| start_us + dur * (2 * i + 1) / (2 * n as i64))
+        .collect()
 }
 
 /// How many shots, from the first, one sheet holds: whole shots up to
@@ -210,7 +220,9 @@ mod tests {
 
     #[test]
     fn cells_fill_rows_of_four_under_their_label_strip() {
-        let frames: Vec<(RgbImage, &str)> = (0..6u8).map(|i| (solid(640, 360, 40 * i + 20), "#0")).collect();
+        let frames: Vec<(RgbImage, &str)> = (0..6u8)
+            .map(|i| (solid(640, 360, 40 * i + 20), "#0"))
+            .collect();
         let sheet = assemble(&frames);
         assert_eq!(sheet.dimensions(), (4 * CELL_WIDTH, 2 * (180 + LABEL_PX)));
         // Cell 5 (second row, second column) shows frame 5's picture below
@@ -224,9 +236,11 @@ mod tests {
     fn a_label_is_drawn_in_its_strip_and_never_over_the_picture() {
         let black = (solid(640, 360, 0), "#12 3599.40s +2.70s");
         let sheet = assemble(&[black]);
-        let strip_has_ink = (0..LABEL_PX).any(|y| (0..CELL_WIDTH).any(|x| sheet.get_pixel(x, y) == &Rgb([255, 255, 255])));
+        let strip_has_ink = (0..LABEL_PX)
+            .any(|y| (0..CELL_WIDTH).any(|x| sheet.get_pixel(x, y) == &Rgb([255, 255, 255])));
         assert!(strip_has_ink, "the label is drawn");
-        let picture_has_ink = (LABEL_PX..sheet.height()).any(|y| (0..CELL_WIDTH).any(|x| sheet.get_pixel(x, y) == &Rgb([255, 255, 255])));
+        let picture_has_ink = (LABEL_PX..sheet.height())
+            .any(|y| (0..CELL_WIDTH).any(|x| sheet.get_pixel(x, y) == &Rgb([255, 255, 255])));
         assert!(!picture_has_ink, "the label stays out of the picture");
     }
 
@@ -239,8 +253,14 @@ mod tests {
         // The portrait frame is 180 px tall in a 180 px cell, so about 101 px
         // wide, centred: background either side, picture in the middle.
         assert_eq!(sheet.get_pixel(CELL_WIDTH + 10, picture_row), &BACKGROUND);
-        assert_eq!(sheet.get_pixel(CELL_WIDTH + CELL_WIDTH / 2, picture_row), &Rgb([200, 200, 200]));
-        assert_eq!(sheet.get_pixel(2 * CELL_WIDTH - 10, picture_row), &BACKGROUND);
+        assert_eq!(
+            sheet.get_pixel(CELL_WIDTH + CELL_WIDTH / 2, picture_row),
+            &Rgb([200, 200, 200])
+        );
+        assert_eq!(
+            sheet.get_pixel(2 * CELL_WIDTH - 10, picture_row),
+            &BACKGROUND
+        );
         assert_eq!(fit((360, 640), (320, 180)), (101, 180));
         assert_eq!(fit((640, 360), (320, 180)), (320, 180));
         assert_eq!(fit((1000, 100), (320, 180)), (320, 32));
@@ -251,8 +271,13 @@ mod tests {
         let long = "#999 99999.99s +99999.99s 99999";
         let frames = vec![(solid(640, 360, 0), long), (solid(640, 360, 0), "")];
         let sheet = assemble(&frames);
-        let second_strip_has_ink = (0..LABEL_PX).any(|y| (CELL_WIDTH..2 * CELL_WIDTH).any(|x| sheet.get_pixel(x, y) == &Rgb([255, 255, 255])));
-        assert!(!second_strip_has_ink, "the first label does not spill into the next cell");
+        let second_strip_has_ink = (0..LABEL_PX).any(|y| {
+            (CELL_WIDTH..2 * CELL_WIDTH).any(|x| sheet.get_pixel(x, y) == &Rgb([255, 255, 255]))
+        });
+        assert!(
+            !second_strip_has_ink,
+            "the first label does not spill into the next cell"
+        );
     }
 
     #[tokio::test]
@@ -267,7 +292,18 @@ mod tests {
         cache.ensure_dirs().unwrap();
         let video = tmp.path().join("source.mp4");
         let status = std::process::Command::new("ffmpeg")
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=640x360:rate=30", "-pix_fmt", "yuv420p"])
+            .args([
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=2:size=640x360:rate=30",
+                "-pix_fmt",
+                "yuv420p",
+            ])
             .arg(&video)
             .status()
             .unwrap();
@@ -278,7 +314,10 @@ mod tests {
             path_abs: video,
             path_rel: None,
             kind: MediaKind::Video,
-            metadata: MediaMetadata { duration_us: Some(2_000_000), ..Default::default() },
+            metadata: MediaMetadata {
+                duration_us: Some(2_000_000),
+                ..Default::default()
+            },
             decode_route: DecodeRoute::Bypass,
             waveform_path: None,
             conform_path: None,
@@ -291,23 +330,47 @@ mod tests {
         let cells: Vec<Cell> = [200_000, 700_000, 1_200_000, 1_700_000, 1_900_000]
             .iter()
             .enumerate()
-            .map(|(i, &src_us)| Cell { media: &media, src_us, label: shot_label(0, i, src_us, 500_000) })
+            .map(|(i, &src_us)| Cell {
+                media: &media,
+                src_us,
+                label: shot_label(0, i, src_us, 500_000),
+            })
             .collect();
         let sheet = compose(&cache, &cells).await.expect("sheet");
-        assert_eq!((sheet.columns, sheet.width, sheet.height), (4, 4 * CELL_WIDTH, 2 * (180 + LABEL_PX)));
-        let decoded = image::load_from_memory_with_format(&sheet.jpeg, image::ImageFormat::Jpeg).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (sheet.width, sheet.height));
+        assert_eq!(
+            (sheet.columns, sheet.width, sheet.height),
+            (4, 4 * CELL_WIDTH, 2 * (180 + LABEL_PX))
+        );
+        let decoded =
+            image::load_from_memory_with_format(&sheet.jpeg, image::ImageFormat::Jpeg).unwrap();
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (sheet.width, sheet.height)
+        );
         // The cells came through the per-frame cache a single-frame read uses.
-        assert!(crate::cache::cached_ok(&cache.frame(&media.file_hash_blake3, 700_000)));
+        assert!(crate::cache::cached_ok(
+            &cache.frame(&media.file_hash_blake3, 700_000)
+        ));
     }
 
     #[test]
     fn a_long_shot_gets_a_cell_per_span_and_a_sheet_holds_whole_shots() {
-        assert_eq!(shot_cell_times(0, 3_000_000, 1_234_000), vec![1_234_000], "a short shot shows its cover frame");
+        assert_eq!(
+            shot_cell_times(0, 3_000_000, 1_234_000),
+            vec![1_234_000],
+            "a short shot shows its cover frame"
+        );
         assert_eq!(shot_cell_times(0, 4_000_000, 2_000_000), vec![2_000_000]);
-        assert_eq!(shot_cell_times(0, 12_000_000, 6_000_000), vec![2_000_000, 6_000_000, 10_000_000]);
+        assert_eq!(
+            shot_cell_times(0, 12_000_000, 6_000_000),
+            vec![2_000_000, 6_000_000, 10_000_000]
+        );
         assert_eq!(shot_cell_times(0, 60_000_000, 0).len(), MAX_CELLS_PER_SHOT);
-        assert_eq!(page_len([6, 6, 6, 6, 1]), 4, "a shot never splits across sheets");
+        assert_eq!(
+            page_len([6, 6, 6, 6, 1]),
+            4,
+            "a shot never splits across sheets"
+        );
         assert_eq!(page_len([1; 30]), SHEET_MAX_CELLS);
         assert_eq!(page_len([]), 0);
         assert_eq!(inner_label(1, 3, 16_400_000), "1#3 16.40s");
@@ -316,6 +379,8 @@ mod tests {
     #[test]
     fn a_shot_label_names_index_start_and_length() {
         assert_eq!(shot_label(1, 3, 12_400_000, 2_700_000), "1#3 12.40s +2.70s");
-        assert!(shot_label(1, 3, 12_400_000, 2_700_000).chars().all(|c| glyph(c) != [0; 7] || c == ' '));
+        assert!(shot_label(1, 3, 12_400_000, 2_700_000)
+            .chars()
+            .all(|c| glyph(c) != [0; 7] || c == ' '));
     }
 }
