@@ -43,7 +43,7 @@ export const EXAMPLE_FILMS: readonly ExampleFilm[] = [
     frames: threadsFrames,
     // The title card.
     poster: 2,
-    walkthroughSteps: 10,
+    walkthroughSteps: 4,
     subtitleKey: "examples.threads_subtitle",
     detailKey: "examples.threads_detail",
     metaKey: "examples.threads_meta",
