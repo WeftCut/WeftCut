@@ -132,13 +132,38 @@ export function imageMimeFor(blobType: string, url: string): string {
 /// it back at source size. Throws on a missing/unsupported decoder AND on a
 /// single-frame source, so the caller falls back to the static full-resolution
 /// `createImageBitmap` path: a still zoomed past 1:1 must not be served from a
-/// composition-capped frame, and bmp/tiff/svg never decode here at all.
+/// composition-capped frame, and bmp/tiff/svg never decode here at all. Once
+/// the file is read, the refusal is a `DeclinedImage` carrying its bytes.
 export const decodeAnimatedImage: DecodeFn = async (assetUrl, maxW, maxH) => {
   const Decoder = (globalThis as { ImageDecoder?: typeof ImageDecoder }).ImageDecoder;
   if (!Decoder) throw new Error("ImageDecoder unavailable");
   const res = await fetch(assetUrl);
   if (!res.ok) throw new Error(`fetch ${assetUrl} -> ${res.status}`);
   const blob = await res.blob();
+  try {
+    return await decodeAnimatedBlob(Decoder, blob, assetUrl, maxW, maxH);
+  } catch (err) {
+    throw new DeclinedImage(blob, err);
+  }
+};
+
+/// The animated decode refused bytes it had already read: a single frame, or a
+/// type `ImageDecoder` cannot open. The static path draws from `blob` instead
+/// of reading the file a second time.
+export class DeclinedImage extends Error {
+  constructor(readonly blob: Blob, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "DeclinedImage";
+  }
+}
+
+async function decodeAnimatedBlob(
+  Decoder: typeof ImageDecoder,
+  blob: Blob,
+  assetUrl: string,
+  maxW: number,
+  maxH: number,
+): Promise<DecodedAnimation> {
   const type = imageMimeFor(blob.type, assetUrl);
   if (!type) throw new Error(`ImageDecoder: cannot determine MIME type (blob.type=${blob.type}, url=${assetUrl})`);
   // isTypeSupported may return false in some renderer contexts even for
@@ -185,7 +210,7 @@ export const decodeAnimatedImage: DecodeFn = async (assetUrl, maxW, maxH) => {
   let total = 0;
   for (const d of durationsUs) total += d;
   return { frames, durationsUs, totalUs: total, width: w, height: h, naturalWidth: naturalW, naturalHeight: naturalH };
-};
+}
 
 /// The singleton every ImageOverlaySprite shares within a JS realm. (Preview and
 /// the export Worker are separate realms, so each has its own — correct: their
