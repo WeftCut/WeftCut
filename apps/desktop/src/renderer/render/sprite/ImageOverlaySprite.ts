@@ -5,9 +5,10 @@ import { contentAtUs } from '../../layerTiming';
 // LOOPED to fill the (free) layer duration, rendered back at the source's
 // natural size (the cache caps frames at composition size). A single-frame
 // source is declined by the decoder, and unsupported types (bmp/tiff/svg) never
-// decode there, so both take the one-shot full-resolution createImageBitmap
-// path. The cache owns animated bitmaps; this sprite only wraps them in its own
-// Texture (mirrors MotifSprite ownership). See docs/render.md.
+// decode there, so both take the one-shot createImageBitmap path, sized by
+// `decodeScale` (`imageDecodeScale.ts`). The cache owns animated bitmaps; this
+// sprite only wraps them in its own Texture (mirrors MotifSprite ownership),
+// and owns and closes the static one. See docs/render.md.
 
 import { type Container, Sprite, Texture } from "pixi.js";
 
@@ -31,6 +32,9 @@ export interface ImageOverlaySpriteInit {
   /// min(original, cap) so a large GIF can't blow memory.
   maxWidth: number;
   maxHeight: number;
+  /// Fraction of its natural size a single-frame image decodes at
+  /// (`imageDecodeScale`); 1 when omitted.
+  decodeScale?: number;
 }
 
 export class ImageOverlaySprite implements StageableSprite {
@@ -39,6 +43,11 @@ export class ImageOverlaySprite implements StageableSprite {
   readonly mediaId: string;
   private readonly maxWidth: number;
   private readonly maxHeight: number;
+  readonly decodeScale: number;
+  /// The static bitmap this sprite decoded and closes on dispose, and the
+  /// source's own size it stands for: layer transforms are authored against
+  /// that size, so a bitmap decoded smaller renders scaled back up.
+  private still: { bitmap: ImageBitmap; naturalWidth: number; naturalHeight: number } | null = null;
   private source: UnbindingImageSource | null = null;
   private texture: Texture | null = null;
   /// Decoded animation (1+ frames) from the shared cache, or null when the
@@ -59,6 +68,7 @@ export class ImageOverlaySprite implements StageableSprite {
     this.mediaId = init.mediaId;
     this.maxWidth = init.maxWidth;
     this.maxHeight = init.maxHeight;
+    this.decodeScale = init.decodeScale ?? 1;
     this.sprite = new Sprite(Texture.EMPTY);
   }
 
@@ -112,11 +122,20 @@ export class ImageOverlaySprite implements StageableSprite {
         }
         blob = await res.blob();
       }
-      const bitmap = await createImageBitmap(blob);
+      const full = await createImageBitmap(blob);
+      if (this.disposed) {
+        full.close();
+        return;
+      }
+      // Read before `scaledDown`: it closes `full`, and a closed bitmap is 0×0.
+      const naturalWidth = full.width;
+      const naturalHeight = full.height;
+      const bitmap = await scaledDown(full, this.decodeScale);
       if (this.disposed) {
         bitmap.close();
         return;
       }
+      this.still = { bitmap, naturalWidth, naturalHeight };
       this.bindBitmap(bitmap);
     } catch (e) {
       this.loadFailure = e instanceof Error ? e.message : String(e);
@@ -133,7 +152,12 @@ export class ImageOverlaySprite implements StageableSprite {
     // Animated frames are decoded at most composition-sized, so the rendered
     // scale carries the frame→source correction: layer transforms are authored
     // against the source size.
-    const { kx, ky } = this.anim ? naturalScale(this.anim) : { kx: 1, ky: 1 };
+    const { kx, ky } = this.anim
+      ? naturalScale(this.anim)
+      : this.still
+        ? naturalScale({ width: this.still.bitmap.width, height: this.still.bitmap.height,
+          naturalWidth: this.still.naturalWidth, naturalHeight: this.still.naturalHeight })
+        : { kx: 1, ky: 1 };
     const effScaleX = view.scale_x * kx;
     const effScaleY = view.scale_y * ky;
     this.sprite.scale.set(effScaleX, effScaleY);
@@ -166,8 +190,8 @@ export class ImageOverlaySprite implements StageableSprite {
   /// Show `bitmap` through this sprite's OWN source/texture, created on the
   /// first bind and re-pointed after: a WebGPU batch caches its group by
   /// source identity, so a source per animated frame would leave a dead group
-  /// per frame. Never closes the bitmap (the static path's is GC'd, the
-  /// animated path's are cache-owned). Mirrors MotifSprite.bindRaster.
+  /// per frame. Never closes the bitmap (the static path's closes on dispose,
+  /// the animated path's are cache-owned). Mirrors MotifSprite.bindRaster.
   private bindBitmap(bitmap: ImageBitmap): void {
     // An animation's frames share one size; a different size gets a new source.
     if (this.source && this.source.width === bitmap.width && this.source.height === bitmap.height) {
@@ -195,10 +219,26 @@ export class ImageOverlaySprite implements StageableSprite {
     }
     this.texture = null;
     this.source = null;
+    // After the texture: Pixi must not upload from a closed bitmap.
+    this.still?.bitmap.close();
+    this.still = null;
     this.anim = null;
     if (this.animKey) {
       sharedAnimatedImageCache.release(this.animKey);
       this.animKey = null;
     }
+  }
+}
+
+/// `full` resized to `scale` of its size (high-quality resampling), closing
+/// `full`; `full` itself when the scale leaves it as large or larger.
+async function scaledDown(full: ImageBitmap, scale: number): Promise<ImageBitmap> {
+  const width = Math.max(1, Math.round(full.width * scale));
+  const height = Math.max(1, Math.round(full.height * scale));
+  if (width >= full.width && height >= full.height) return full;
+  try {
+    return await createImageBitmap(full, { resizeWidth: width, resizeHeight: height, resizeQuality: "high" });
+  } finally {
+    full.close();
   }
 }

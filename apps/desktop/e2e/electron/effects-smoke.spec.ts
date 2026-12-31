@@ -466,25 +466,26 @@ test('effects: sharpen rings a chart in the live preview, and amount 0 undoes it
   expect(placed.kind).toBe('Image')
   const layerId = placed.layerId
 
-  // Scale and centre the chart to fit the canvas: 1920×1080 / 3, exact, so every patch
-  // border still falls on a whole canvas pixel and the edges stay hard. Placed
-  // at natural size the 640×360 canvas shows only the top-left crop — red |
-  // green over yellow | white — and every channel there is 0 or 255. The kernel
-  // clamps its output to [0, 1], so at such an edge the whole overshoot is
-  // discarded and sharpen at ANY amount is a bit-exact identity: the frame
-  // cannot move, and the `want` below waits its 40 s for nothing (that was this
-  // test's failure mode). Scaled, the grey row is on the canvas with room to
-  // ring. The witness is the canvas itself, not the summary: the scale reaches
-  // the compositor through the project:changed bridge, so a summary that already
-  // says 1/3 does not mean the frame has been re-composited at 1/3 yet.
+  // Show the chart at natural size, one texel per canvas pixel, offset so the
+  // canvas holds chart x 256..896, y 450..810: the grey_128 | grey_64 border
+  // (chart x = 384, row 2 at y 540..810) lands at canvas x = 128. One texel per
+  // pixel keeps every patch edge hard. A chart drawn smaller would not: a still
+  // below half size is decoded smaller with a low-pass resample
+  // (`imageDecodeScale`), which softens its edges by design. Centred instead,
+  // the canvas shows only the top-left crop — red | green over yellow | white —
+  // where every channel is 0 or 255; the kernel clamps its output to [0, 1], so
+  // at such an edge sharpen at ANY amount is a bit-exact identity and the
+  // `want` below waits its 40 s for nothing. The witness is the canvas itself,
+  // not the summary: the move reaches the compositor through the
+  // project:changed bridge, so a summary that already has it does not mean the
+  // frame has been re-composited yet.
   await invokeCmd(page, 'update_layer_params', {
     layerId,
-    patch: { kind: 'ImageOverlay', x: 320, y: 180, scale_x: 1 / 3, scale_y: 1 / 3 },
+    patch: { kind: 'ImageOverlay', x: 704, y: 90, scale_x: 1, scale_y: 1 },
   })
   {
     const deadline = Date.now() + 20_000
-    // grey_128 | grey_64 sit on row 2 of the scaled chart (y 180..270), meeting
-    // at x = 128. Two pixels well clear of that border, one on each side.
+    // Two pixels well clear of the grey_128 | grey_64 border, one on each side.
     let left = await sampleAt(page, 0, 124, 225)
     let right = await sampleAt(page, 0, 131, 225)
     while ((left.r !== 128 || right.r !== 64) && Date.now() < deadline) {

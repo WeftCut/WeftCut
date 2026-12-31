@@ -141,6 +141,19 @@ export const IMAGE_PREWARM_LEAD_US = 2_000_000
  *  a failure; the bound covers only a read that never answers. */
 export const IMAGE_LOAD_HOLD_MS = 5_000
 
+/** How far from the playhead a still image stays loaded in the preview (µs):
+ *  one whose layer lies farther away on either side is released, and loads
+ *  again on its way back (`IMAGE_PREWARM_LEAD_US` ahead, or held for on a
+ *  jump). Must exceed `IMAGE_PREWARM_LEAD_US`, or a prewarmed image would be
+ *  released before the playhead reaches it. */
+export const IMAGE_RELEASE_DISTANCE_US = 10_000_000
+/** Smallest fraction of its natural size a still image layer decodes at, so a
+ *  layer scaled to nothing still has a texture. */
+export const IMAGE_DECODE_SCALE_MIN = 1 / 64
+/** Even steps over a keyframed image layer at which its scale is evaluated to
+ *  find the largest size it is drawn at, besides every keyframe. */
+export const IMAGE_DECODE_SCALE_SAMPLES = 256
+
 /** Sources the WebCodecs decodability probe opens at once; a probe past it
  *  answers `unknown`, never `unsupported`. */
 export const MAX_PROBES = 2
