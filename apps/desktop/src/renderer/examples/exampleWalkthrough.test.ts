@@ -2,11 +2,11 @@
 //
 // The materials' walkthrough: it shows for the recorded copy only, over the
 // app's own dialogs, starts where the record says, keeps its place there,
-// speaks the UI's language, and every step moves on when something changes,
-// never on what already holds.
+// speaks the UI's language, never waits on the agent's run, and a step that
+// waits moves on when something changes, never on what already holds.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExampleStatus, ProjectTrustSummary } from "../ipc";
-import type { AgentActivitySnapshot, AgentConnection, TackView } from "../../shared/agent-activity";
+import type { AgentConnection } from "../../shared/agent-activity";
 
 const ipc = vi.hoisted(() => ({
   exampleProjectsStatus: vi.fn(),
@@ -22,9 +22,7 @@ const agentTab = vi.hoisted(() => ({ openAgentTab: vi.fn() }));
 vi.mock("../agent/openAgentTab", () => agentTab);
 
 import i18n from "../i18n";
-import { useAgentActivity } from "../agent/activityStore";
 import { useAgentConnectionsStore } from "../agent/connectionsStore";
-import { useReview } from "../agent/reviewStore";
 import { useSettingsRequest } from "../settings/settingsRequest";
 import {
   dismissWalkthrough,
@@ -41,21 +39,16 @@ import {
   examplePrompt,
   exampleWalkthroughSteps,
   onAgentConnected,
-  onChangesApproved,
   onProjectTrusted,
-  onUserReply,
-  onWorkSessionEnded,
+  PROMPT_STEP,
   sameProjectFolder,
-  SEGMENT_STEPS,
   startExampleWalkthrough,
   WALKTHROUGH_CLIENT,
 } from "./exampleWalkthrough";
 import { exampleFilm } from "./exampleFilms";
-import cutEn from "./prompts/threads-1.en.md?raw";
-import cutZh from "./prompts/threads-1.zh.md?raw";
-import finishEn from "./prompts/threads-4.en.md?raw";
+import promptEn from "./prompts/threads.en.md?raw";
+import promptZh from "./prompts/threads.zh.md?raw";
 import credits from "./prompts/credits.md?raw";
-import type { ReviewView } from "../../shared/review";
 
 const FOLDER = "/home/u/Documents/Threads materials";
 
@@ -77,31 +70,11 @@ const connected = (n: number) => useAgentConnectionsStore.setState({
   snapshot: { available: true, url: "", connections: Array.from({ length: n }, (_, i) => ({ ...connection, id: `c${i}` })) },
 });
 
-function snapshot(more: Partial<AgentActivitySnapshot> = {}): AgentActivitySnapshot {
-  return {
-    workspace_id: "w1", revision: 1, session: null, sessions: [], activities: [], evicted: 0,
-    lock_reason: null, checkpoints: [], tacks: [], ...more,
-  };
-}
-const session = (id: string, ended = false) => ({
-  id, connection_id: "c1", client: "Agent", reason: "", started_at: "",
-  ended_at: ended ? "t" : null, end_reason: ended ? "agent" as const : null, checkpoint_id: "",
-});
-const tack = (id: string, author: "agent" | "user", replies: Array<"agent" | "user"> = []) => ({
-  id, author, replies: replies.map((a) => ({ author: a, body: "", at: "", client: null, seen_at: null })),
-}) as unknown as TackView;
-const activity = (more: Partial<AgentActivitySnapshot>) => useAgentActivity.setState({ snapshot: snapshot(more) });
-
 const trust = (over: Partial<ProjectTrustSummary> = {}) => useProjectTrust.setState({
   summary: {
     project: "Threads materials", trusted: true, dismissed: false, prompt: false,
     motifs: [{ motif_id: "weft-loom", name: null, revision: "c".repeat(64) }], ...over,
   },
-});
-
-/// The review view main sent, at this session and baseline.
-const review = (session: number, baseline: number) => useReview.setState({
-  view: { version: { session, revision: 1, baseline_revision: baseline } } as ReviewView,
 });
 
 const shown = () => useWalkthroughStore.getState().current;
@@ -121,7 +94,6 @@ beforeEach(() => {
   });
   connected(0);
   trust();
-  useAgentActivity.setState({ snapshot: null });
 });
 
 afterEach(async () => {
@@ -132,9 +104,9 @@ afterEach(async () => {
   useExampleProjectsStore.setState({ statuses: null, opening: {}, latest: null, problems: {} });
   useAgentConnectionsStore.setState({ snapshot: null });
   useProjectTrust.setState({ summary: null, open: false });
-  useReview.setState({ view: null });
   vi.useRealTimers();
   for (const fn of Object.values(ipc)) fn.mockClear();
+  agentTab.openAgentTab.mockClear();
   await i18n.changeLanguage("en-US");
 });
 
@@ -157,11 +129,11 @@ describe("where it shows", () => {
   });
 
   it("stays away once the user closed it, and comes back when the record opens it again", () => {
-    mainSays(statuses({ walkthrough: { step: 4, closed: true } }));
+    mainSays(statuses({ walkthrough: { step: 2, closed: true } }));
     start();
     expect(shown()).toBeNull();
-    mainSays(statuses({ walkthrough: { step: 4, closed: false } }));
-    expect(shown()?.index).toBe(4);
+    mainSays(statuses({ walkthrough: { step: 2, closed: false } }));
+    expect(shown()?.index).toBe(2);
   });
 
   it("waits while an agent's walkthrough shows, and comes back at its step after it", async () => {
@@ -214,9 +186,9 @@ describe("where it starts and what it keeps", () => {
   });
 
   it("starts at the stored step", () => {
-    mainSays(statuses({ walkthrough: { step: 4, closed: false } }));
+    mainSays(statuses({ walkthrough: { step: 2, closed: false } }));
     start();
-    expect(shown()?.index).toBe(4);
+    expect(shown()?.index).toBe(2);
   });
 
   it("skips connecting when an agent is already connected", () => {
@@ -227,16 +199,16 @@ describe("where it starts and what it keeps", () => {
   });
 
   it("stores each step it shows, and closed once the user dismisses it", async () => {
-    mainSays(statuses({ walkthrough: { step: 4, closed: false } }));
+    mainSays(statuses({ walkthrough: { step: 2, closed: false } }));
     start();
     nextWalkthroughStep();
     dismissWalkthrough();
     await Promise.resolve();
     expect(shown()).toBeNull();
     expect(savedSteps()).toEqual([
-      ["threads-materials", 4, false],
-      ["threads-materials", 5, false],
-      ["threads-materials", 5, true],
+      ["threads-materials", 2, false],
+      ["threads-materials", 3, false],
+      ["threads-materials", 3, true],
     ]);
   });
 
@@ -255,8 +227,14 @@ describe("where it starts and what it keeps", () => {
 
 describe("its end", () => {
   it("has as many steps as the start screen's row counts", () => {
-    expect(exampleWalkthroughSteps({ restored: false })).toHaveLength(exampleFilm("threads").walkthroughSteps);
-    expect(exampleWalkthroughSteps({ restored: true })).toHaveLength(exampleFilm("threads").walkthroughSteps);
+    expect(exampleWalkthroughSteps()).toHaveLength(exampleFilm("threads").walkthroughSteps);
+  });
+
+  it("waits on nothing the agent does: after connecting, only the user moves it on", () => {
+    const steps = exampleWalkthroughSteps();
+    const connect = steps.findIndex((step) => step.advanceWhen === onAgentConnected);
+    expect(connect).toBeGreaterThanOrEqual(0);
+    expect(steps.slice(connect + 1).every((step) => step.advanceWhen === undefined)).toBe(true);
   });
 
   it("stores closed when the user completes it, and does not come back", async () => {
@@ -286,59 +264,48 @@ describe("what its buttons do", () => {
     expect(useSettingsRequest.getState().request?.category).toBe("agent");
   });
 
-  it("copies each segment's prompt in the UI's language, the credits after the last one only", async () => {
-    mainSays(statuses({ walkthrough: { step: SEGMENT_STEPS[0], closed: false } }));
+  it("copies the one prompt in the UI's language, the credits after it", async () => {
+    mainSays(statuses({ walkthrough: { step: PROMPT_STEP, closed: false } }));
     start();
-    const steps = shown()!.steps;
-    steps[SEGMENT_STEPS[0]]!.action!.run();
-    steps[SEGMENT_STEPS[3]]!.action!.run();
+    const step = shown()!.steps[PROMPT_STEP]!;
+    step.action!.run();
     await i18n.changeLanguage("zh-CN");
-    steps[SEGMENT_STEPS[0]]!.action!.run();
-    await vi.waitFor(() => expect(clipboard).toHaveLength(3));
-    expect(clipboard).toEqual([
-      `${cutEn.trim()}\n`,
-      `${finishEn.trim()}\n\n${credits.trim()}\n`,
-      `${cutZh.trim()}\n`,
-    ]);
-    expect(examplePrompt("en-US", 0)).toBe(clipboard[0]);
-    expect(steps[SEGMENT_STEPS[0]]!.detail?.body).toBe(clipboard[0]);
-  });
-
-  it("starts every prompt with picking up the cut only on a copy reopened past the first one", async () => {
-    mainSays(statuses({ walkthrough: { step: SEGMENT_STEPS[0], closed: false } }));
-    start();
-    shown()!.steps[SEGMENT_STEPS[1]]!.action!.run();
-    stop!();
-    mainSays(statuses({ walkthrough: { step: SEGMENT_STEPS[0] + 1, closed: false } }));
-    start();
-    shown()!.steps[SEGMENT_STEPS[1]]!.action!.run();
+    step.action!.run();
     await vi.waitFor(() => expect(clipboard).toHaveLength(2));
-    expect(clipboard[1]!.endsWith(clipboard[0]!)).toBe(true);
-    expect(clipboard[1]!.length).toBeGreaterThan(clipboard[0]!.length);
+    expect(clipboard).toEqual([
+      `${promptEn.trim()}\n\n${credits.trim()}\n`,
+      `${promptZh.trim()}\n\n${credits.trim()}\n`,
+    ]);
+    expect(examplePrompt("en-US")).toBe(clipboard[0]);
+    expect(step.detail?.body).toBe(clipboard[0]);
+  });
+});
+
+describe("the Agent panel's tabs", () => {
+  it("each step after the prompt shows its tab as it shows, Back included", () => {
+    mainSays(statuses({ walkthrough: { step: PROMPT_STEP + 1, closed: false } }));
+    start();
+    nextWalkthroughStep();
+    nextWalkthroughStep();
+    previousWalkthroughStep();
+    expect(agentTab.openAgentTab.mock.calls.map(([tab]) => tab)).toEqual(["activity", "tacks", "changes", "tacks"]);
+    expect(shown()!.steps.slice(PROMPT_STEP + 1).every((step) => step.anchor !== null && "panel" in step.anchor && step.anchor.panel === "agent")).toBe(true);
+  });
+});
+
+describe("the UI's language", () => {
+  it("rewords the card showing when the language changes, on the same step and without storing it again", async () => {
+    mainSays(statuses({ walkthrough: { step: PROMPT_STEP + 1, closed: false } }));
+    start();
+    const before = shown()!;
+    await i18n.changeLanguage("zh-CN");
+    expect(shown()).toMatchObject({ serial: before.serial, index: PROMPT_STEP + 1 });
+    expect(shown()!.steps[PROMPT_STEP + 1]!.text).toBe(i18n.t("examples.walkthrough.tab_activity"));
+    expect(shown()!.steps[PROMPT_STEP + 1]!.text).not.toBe(before.steps[PROMPT_STEP + 1]!.text);
+    expect(savedSteps()).toHaveLength(1);
+    expect(agentTab.openAgentTab).toHaveBeenCalledOnce();
   });
 
-  it("opens the Changes tab", () => {
-    mainSays(statuses({ walkthrough: { step: 3, closed: false } }));
-    start();
-    shown()!.steps[3]!.action!.run();
-    expect(agentTab.openAgentTab).toHaveBeenCalledWith("changes");
-  });
-
-  it("opens the Tacks tab", () => {
-    mainSays(statuses({ walkthrough: { step: 5, closed: false } }));
-    start();
-    shown()!.steps[5]!.action!.run();
-    expect(agentTab.openAgentTab).toHaveBeenCalledWith("tacks");
-  });
-
-  it("opens the finished film to compare", () => {
-    const last = exampleFilm("threads").walkthroughSteps - 1;
-    mainSays(statuses({ walkthrough: { step: last, closed: false } }));
-    ipc.exampleProjectsOpen.mockReturnValue(new Promise(() => {}));
-    start();
-    shown()!.steps[last]!.action!.run();
-    expect(ipc.exampleProjectsOpen).toHaveBeenCalledWith("threads-finished", false);
-  });
 });
 
 describe("each step moves on at a change, not at what already holds", () => {
@@ -369,40 +336,6 @@ describe("each step moves on at a change, not at what already holds", () => {
     connected(2);
     expect(again).toHaveBeenCalledOnce();
     off2();
-  });
-
-  it("prompt: a work session ending, not one running, one ended already, nor another project's", () => {
-    const advance = vi.fn();
-    activity({ session: session("s1"), sessions: [session("s0", true), session("s1")] });
-    const off = onWorkSessionEnded(advance);
-    activity({ revision: 2, session: session("s1"), sessions: [session("s0", true), session("s1")] });
-    activity({ workspace_id: "w2", revision: 3, sessions: [session("s9", true)] });
-    expect(advance).not.toHaveBeenCalled();
-    activity({ workspace_id: "w2", revision: 4, sessions: [session("s9", true), session("s10", true)] });
-    expect(advance).toHaveBeenCalledOnce();
-    off();
-  });
-
-  it("review: the baseline moving on, not the view arriving nor a later session's", () => {
-    const advance = vi.fn();
-    const off = onChangesApproved(advance);
-    review(1, 3);
-    review(2, 0);
-    expect(advance).not.toHaveBeenCalled();
-    review(2, 1);
-    expect(advance).toHaveBeenCalledOnce();
-    off();
-  });
-
-  it("reply: the user answering an agent's tack, not the agent answering nor a reply already there", () => {
-    const advance = vi.fn();
-    activity({ tacks: [tack("t1", "agent", ["user"])] });
-    const off = onUserReply(advance);
-    activity({ revision: 2, tacks: [tack("t1", "agent", ["user", "agent"])] });
-    expect(advance).not.toHaveBeenCalled();
-    activity({ revision: 3, tacks: [tack("t1", "agent", ["user", "agent", "user"])] });
-    expect(advance).toHaveBeenCalledOnce();
-    off();
   });
 
   it("Back to a step whose condition holds stays there", () => {

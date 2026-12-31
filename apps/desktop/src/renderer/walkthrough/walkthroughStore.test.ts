@@ -5,6 +5,7 @@ import {
   dismissWalkthrough,
   nextWalkthroughStep,
   previousWalkthroughStep,
+  rewordWalkthrough,
   setWalkthroughCollapsed,
   SETTLED_MS,
   showWalkthrough,
@@ -167,6 +168,41 @@ describe("a step that says it is done", () => {
     dismissWalkthrough();
     vi.advanceTimersByTime(SETTLED_MS);
     expect(walkthroughStatus()).toMatchObject({ state: "dismissed", step: 2 });
+  });
+});
+
+describe("a step that puts something on screen", () => {
+  it("runs its show each time it shows, the first step and Back included, and not for the steps around it", () => {
+    const shows: string[] = [];
+    const steps = THREE.map((s) => ({ ...s, onShow: () => shows.push(s.text) }));
+    showWalkthrough("Agent", steps);
+    nextWalkthroughStep();
+    previousWalkthroughStep();
+    expect(shows).toEqual(["one", "two", "one"]);
+  });
+});
+
+describe("rewording", () => {
+  it("swaps the text in place: same walkthrough, step and fold, the step not shown again", () => {
+    const onStep = vi.fn();
+    const onShow = vi.fn();
+    showWalkthrough("Agent", THREE.map((s) => ({ ...s, onShow })), { startAt: 1, collapsible: true, collapsed: true, onStep });
+    const before = useWalkthroughStore.getState().current!;
+    rewordWalkthrough([step("eins"), step("zwei"), step("drei")]);
+    const after = useWalkthroughStore.getState().current!;
+    expect(after).toMatchObject({ serial: before.serial, index: 1, collapsed: true });
+    expect(after.steps[1]!.text).toBe("zwei");
+    expect(onStep).toHaveBeenCalledOnce();
+    expect(onShow).toHaveBeenCalledOnce();
+  });
+
+  it("changes nothing for a different count of steps, or with none showing", () => {
+    showWalkthrough("Agent", THREE);
+    rewordWalkthrough([step("eins")]);
+    expect(useWalkthroughStore.getState().current!.steps).toBe(THREE);
+    dismissWalkthrough();
+    rewordWalkthrough(THREE);
+    expect(useWalkthroughStore.getState().current).toBeNull();
   });
 });
 

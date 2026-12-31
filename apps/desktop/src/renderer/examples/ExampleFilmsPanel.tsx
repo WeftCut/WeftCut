@@ -12,15 +12,15 @@ const FRAME_MS = 420;
 
 type Progress = { kind: "step"; step: number } | { kind: "done" };
 
-/// Where the user's materials copy stands: on a step, or through to the last
-/// one. A walkthrough closed before its last step reads as none: the user
-/// said they do not want it.
+/// Where the user's materials copy stands: on a step, or closed at the last
+/// one, which hands the cut to the agent. A walkthrough closed before its
+/// last step reads as none: the user said they do not want it.
 function progressOf(film: ExampleFilm, statuses: ExampleStatus[] | null): Progress | null {
   const status = statuses?.find((s) => s.id === film.materials);
   const walkthrough = status?.folder != null ? status.walkthrough : null;
   if (!walkthrough) return null;
-  if (walkthrough.step >= film.walkthroughSteps - 1) return { kind: "done" };
-  return walkthrough.closed ? null : { kind: "step", step: walkthrough.step + 1 };
+  if (!walkthrough.closed) return { kind: "step", step: walkthrough.step + 1 };
+  return walkthrough.step >= film.walkthroughSteps - 1 ? { kind: "done" } : null;
 }
 
 interface Props {
