@@ -3343,7 +3343,7 @@ const enUS = {
       prompt: "Copy the prompt and paste it into your agent; the credits for the end titles come with it. It cuts the whole film in one go, which takes a while and uses some of your quota. Keep this project open until it's done.",
       tab_activity: "Activity shows what the agent is doing as it works. Leave the timeline to it until it's done. Each cut is its own take, different every run.",
       tab_tacks: "When it's done, the agent leaves you a tack at the falls: answer it here. To change another moment, leave a tack on it and ask the agent to read your tacks.",
-      tab_changes: "Changes lists everything the agent changed. Approve what you keep, revert what you don't. Help → Example Project: Threads… opens the full project to compare.",
+      tab_changes: "Changes lists everything the agent changed: Approve all to keep it, Revert all to go back. To drop one change, tack it for the agent. Help → Example Project: Threads… opens the full project to compare.",
       prompt_action: "Copy prompt",
       prompt_summary: "Prompt",
       copied: "Copied",
