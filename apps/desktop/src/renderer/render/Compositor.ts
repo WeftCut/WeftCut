@@ -33,6 +33,7 @@ import {
   planPreviewDecodePriority,
   type PreviewDecodePriorityPlan,
 } from "./decoder/previewDecodePriority";
+import { forEachLayerInTime } from "./compositionWalk";
 import { MotifDemandSession } from "./motifs/MotifDemandSession";
 import {
   currentMotifFrameReader,
@@ -48,6 +49,7 @@ import { hasFaces, loadFontsIntoFaceSet } from "./fonts/loadFontsIntoFaceSet";
 import { getFontIndex, subscribeFontIndex, whenFontIndex } from "./fonts/fontIndexStore";
 import { textFaceRefs } from "./fonts/textFaces";
 import type { FontIndex } from "../../shared/fonts/types";
+import { IMAGE_PREWARM_LEAD_US } from "../../shared/tuning";
 import { installCjkLineBreaking } from "./fonts/lineBreak";
 import type { TextFit } from "./textBox";
 import { STAGE, stageAdd, stageRecord } from "./perf/stageTimers";
@@ -1095,6 +1097,16 @@ export class Compositor {
       nextStartUs: plan.nextStartUs,
       clips,
     };
+    this.prewarmUpcomingImages(tUs);
+  }
+
+  /// Start loading every image that comes on within the lead, Groups included.
+  /// A loaded image stays with its layer, so this costs nothing once warm.
+  private prewarmUpcomingImages(tUs: number): void {
+    if (!this.projectSummary) return;
+    forEachLayerInTime(this.projectSummary, this.root.composition.id, tUs, tUs + IMAGE_PREWARM_LEAD_US + 1, 0, p => {
+      if (p.layer.params.kind === "ImageOverlay" && p.tStartUs > tUs) this.root.prewarmImage(p.layer, p.path);
+    });
   }
 
   /// Publish decode ownership without exposing Standard-engine lane policy to

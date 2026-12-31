@@ -18,6 +18,7 @@ import { UnbindingImageSource } from "../unbindOnDestroy";
 import { gifFrameIndexAt } from "./gifTiming";
 import type { StageableSprite } from "./StageableSprite";
 import {
+  DeclinedImage,
   naturalScale,
   sharedAnimatedImageCache,
   type DecodedAnimation,
@@ -72,11 +73,13 @@ export class ImageOverlaySprite implements StageableSprite {
   }
 
   /// Load `assetUrl`. Tries the animated ImageDecoder cache first; on an
-  /// unsupported type / decode error falls back to a one-shot bitmap. Idempotent.
+  /// unsupported type / decode error falls back to a one-shot bitmap, from the
+  /// bytes the cache already read when it got that far. Idempotent.
   async loadFromAsset(assetUrl: string): Promise<void> {
     if (this.anim || this.texture || this.disposed) return;
     this.loadFailure = null;
     const key = `${this.mediaId}@${this.maxWidth}x${this.maxHeight}`;
+    let read: Blob | null = null;
     try {
       const anim = await sharedAnimatedImageCache.acquire(
         key,
@@ -92,18 +95,23 @@ export class ImageOverlaySprite implements StageableSprite {
       this.animKey = key;
       // First frame binds on the next update() (it knows tInLayerUs).
       return;
-    } catch {
+    } catch (e) {
       // Unsupported type / decode failure → static fallback below.
+      if (e instanceof DeclinedImage) read = e.blob;
     }
+    if (this.disposed) return;
     try {
-      const res = await fetch(assetUrl);
-      if (!res.ok) {
-        this.loadFailure = `the file could not be read (HTTP ${res.status})`;
-        // eslint-disable-next-line no-console
-        console.error(`[weftcut/pixi] ImageOverlay ${this.layerId}: fetch ${assetUrl} → ${res.status}`);
-        return;
+      let blob = read;
+      if (!blob) {
+        const res = await fetch(assetUrl);
+        if (!res.ok) {
+          this.loadFailure = `the file could not be read (HTTP ${res.status})`;
+          // eslint-disable-next-line no-console
+          console.error(`[weftcut/pixi] ImageOverlay ${this.layerId}: fetch ${assetUrl} → ${res.status}`);
+          return;
+        }
+        blob = await res.blob();
       }
-      const blob = await res.blob();
       const bitmap = await createImageBitmap(blob);
       if (this.disposed) {
         bitmap.close();

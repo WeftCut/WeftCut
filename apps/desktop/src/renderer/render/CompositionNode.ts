@@ -28,6 +28,7 @@ import { Container, Texture } from "pixi.js";
 import type { InjectedMotifFrames } from "./worker/motifStream";
 import type { MotifReaderDiv } from "../../shared/motifs/readerProtocol";
 import type { FontIndex } from "../../shared/fonts/types";
+import { IMAGE_LOAD_HOLD_MS } from "../../shared/tuning";
 import type { Renderer } from "pixi.js";
 
 import type {
@@ -433,6 +434,9 @@ interface ActiveImage {
   mediaId: string;
   sprite: ImageOverlaySprite;
   effects: EffectChain;
+  /// When the playhead first met this image still loading; null off the
+  /// playhead or once it has loaded or failed.
+  holdSince: number | null;
 }
 
 interface ActiveColor {
@@ -493,9 +497,9 @@ export class CompositionNode {
   private colors = new Map<string, ActiveColor>();
   private texts = new Map<string, ActiveText>();
   private activeMotifs = new Map<string, ActiveMotif>();
-  /// A repaint at the end of a Motif's hold: a paused preview has no tick to
-  /// present without it.
-  private motifHoldWake: ReturnType<typeof setTimeout> | null = null;
+  /// A repaint at the end of a Motif's or an image's hold: a paused preview
+  /// has no tick to present without it.
+  private holdWake: ReturnType<typeof setTimeout> | null = null;
   private refs = new Map<string, ActiveRef>();
   /// In-flight no-flash source-swaps, keyed by the clip's real layerId.
   /// Preview-only; empty in export mode (export URLs are fixed per run).
@@ -764,9 +768,19 @@ export class CompositionNode {
     for (const layer of this.layerById.values()) {
       if (!layer.enabled || !this.trackEnabledByLayer.get(layer.id) ||
         tUs < layer.t_start_us || tUs >= layer.t_end_us) {
-        // A Motif's hold counts only while it is on the playhead.
+        // A Motif's or an image's hold counts only while it is on the playhead.
         if (layer.params.kind === "Motif") this.activeMotifs.get(layer.id)?.sprite.leave();
+        else if (layer.params.kind === "ImageOverlay") { const image = this.images.get(layer.id); if (image) image.holdSince = null; }
         else if (layer.params.kind === "CompositionRef") this.refs.get(layer.id)?.sprite.node.leavePlayhead();
+        continue;
+      }
+      if (layer.params.kind === "ImageOverlay") {
+        // An image draws nothing until its file is read and decoded; on a
+        // first visit that is black. Hold the scene for it, as for a Motif.
+        const image = this.ensureImage(layer);
+        if (!image) continue;
+        const until = this.imageHoldDeadline(image);
+        if (until !== null) { ready = false; this.wakeAfterHold(until); }
         continue;
       }
       if (layer.params.kind === "CompositionRef") {
@@ -788,7 +802,7 @@ export class CompositionNode {
         motif.sprite.demand(withTransformOverride(layer.id, resolveMotifView(layer.params, tInLayerUs)),
           tInLayerUs, layer.t_end_us - layer.t_start_us, this.host.playing() && !this.host.scrubbing());
         const until = motif.sprite.holdDeadline();
-        if (until !== null) { ready = false; this.wakeAfterMotifHold(until); }
+        if (until !== null) { ready = false; this.wakeAfterHold(until); }
         continue;
       }
       if (layer.params.kind !== "VideoClip") continue;
@@ -815,10 +829,20 @@ export class CompositionNode {
     for (const r of this.refs.values()) r.sprite.node.leavePlayhead();
   }
 
-  private wakeAfterMotifHold(until: number): void {
-    if (this.motifHoldWake) return;
-    this.motifHoldWake = setTimeout(() => {
-      this.motifHoldWake = null;
+  /// Until when the scene holds for `image`: while its load is in flight and
+  /// it has nothing to draw, up to `IMAGE_LOAD_HOLD_MS` after the playhead
+  /// first met it. Null: present.
+  private imageHoldDeadline(image: ActiveImage, now = performance.now()): number | null {
+    if (image.sprite.stageReady || !this.imageLoadPromises.has(image.layerId)) { image.holdSince = null; return null; }
+    image.holdSince ??= now;
+    const until = image.holdSince + IMAGE_LOAD_HOLD_MS;
+    return now < until ? until : null;
+  }
+
+  private wakeAfterHold(until: number): void {
+    if (this.holdWake) return;
+    this.holdWake = setTimeout(() => {
+      this.holdWake = null;
       if (!this.disposed) this.host.scheduleRepaint();
     }, Math.max(0, until - performance.now()) + 1);
   }
@@ -1074,6 +1098,18 @@ export class CompositionNode {
     for (const ref of this.refs.values()) ref.sprite.node.invalidateMotifPlayback();
   }
 
+  /// Start reading an image ahead of the playhead (preview), so its first
+  /// visit draws it instead of holding for it. `path` as for `prewarmClip`.
+  prewarmImage(layer: LayerSummary, path = ""): void {
+    if (path) {
+      const slash = path.indexOf("/");
+      const refLayer = this.layerById.get(path.slice(0, slash));
+      if (refLayer) this.ensureCompositionRef(refLayer)?.sprite.node.prewarmImage(layer, path.slice(slash + 1));
+      return;
+    }
+    this.ensureImage(layer);
+  }
+
   /// Open the boundary clip's decode session ahead of the playhead (preview).
   /// Returns null when the clip cannot be built or its handle is stale.
   prewarmClip(layer: LayerSummary, path = ""): DecodeSession | null {
@@ -1128,8 +1164,8 @@ export class CompositionNode {
     this.texts.clear();
     for (const t of this.activeMotifs.values()) { t.sprite.dispose(); t.effects.dispose(); }
     this.activeMotifs.clear();
-    if (this.motifHoldWake) clearTimeout(this.motifHoldWake);
-    this.motifHoldWake = null;
+    if (this.holdWake) clearTimeout(this.holdWake);
+    this.holdWake = null;
     for (const r of this.refs.values()) { r.sprite.dispose(); r.effects.dispose(); }
     this.refs.clear();
     this.cancelAllSwaps();
@@ -1685,7 +1721,7 @@ export class CompositionNode {
     });
     this.imageLoadPromises.set(layer.id, loadPromise);
     void loadPromise;
-    const image: ActiveImage = { layerId: layer.id, mediaId, sprite, effects: new EffectChain() };
+    const image: ActiveImage = { layerId: layer.id, mediaId, sprite, effects: new EffectChain(), holdSince: null };
     this.images.set(layer.id, image);
     // eslint-disable-next-line no-console
     console.log(

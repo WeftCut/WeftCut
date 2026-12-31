@@ -130,6 +130,17 @@ export const MIN_LOOKAHEAD_FRAMES = 10
  *  Lite-export freeze: 61 packets fed, 59 emitted, queue 0, no error). */
 export const REORDER_MARGIN = 16
 
+/** How far ahead of the playhead the preview starts loading an image (µs). Its
+ *  first visit holds the scene until the load lands; this lead is what keeps
+ *  that hold from showing in playback. A large still is read, decoded at full
+ *  size and uploaded in one go. */
+export const IMAGE_PREWARM_LEAD_US = 2_000_000
+/** Longest the preview keeps its last picture for an image still loading on
+ *  the playhead (ms), the bound a Motif's first frame gets too
+ *  (`MOTIF_DEADLINES.previewHoldMs`). A load settles on its own, as a bitmap or
+ *  a failure; the bound covers only a read that never answers. */
+export const IMAGE_LOAD_HOLD_MS = 5_000
+
 /** Sources the WebCodecs decodability probe opens at once; a probe past it
  *  answers `unknown`, never `unsupported`. */
 export const MAX_PROBES = 2
