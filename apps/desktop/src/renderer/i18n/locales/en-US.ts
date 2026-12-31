@@ -3340,7 +3340,7 @@ const enUS = {
       connect: "Connect your agent to WeftCut. Once it connects, it shows in the Agent panel.",
       connect_action: "Open connection settings",
       connect_done: "Agent connected",
-      prompt: "Copy the prompt and paste it into your agent; the credits for the end titles come with it. It cuts the whole film in one go, which takes a while and uses a good share of your quota. Keep this project open until it's done.",
+      prompt: "Copy the prompt and paste it into your agent; the credits for the end titles come with it. It cuts the whole film in one go, which takes a while and uses some of your quota. Keep this project open until it's done.",
       tab_activity: "Activity shows what the agent is doing as it works. Leave the timeline to it until it's done. Each cut is its own take, different every run.",
       tab_tacks: "When it's done, the agent leaves you a tack at the falls: answer it here. To change another moment, leave a tack on it and ask the agent to read your tacks.",
       tab_changes: "Changes lists everything the agent changed. Approve what you keep, revert what you don't. Help → Example Project: Threads… opens the full project to compare.",
