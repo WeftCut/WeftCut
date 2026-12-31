@@ -25,6 +25,9 @@ export interface AppWalkthroughStep extends WalkthroughStep {
   /// next step shows: the user sees their step land instead of the card
   /// changing under them. Next and Back skip the moment.
   doneText?: string | undefined;
+  /// Runs each time the step shows, Back included: puts on screen what the
+  /// step talks about, such as a panel's tab.
+  onShow?: (() => void) | undefined;
 }
 
 /// How a walkthrough left the screen: `replaced` when another one took its place.
@@ -113,6 +116,7 @@ function enterStep(): void {
   const { current } = useWalkthroughStore.getState();
   if (current === null) return;
   options.onStep?.(current.index);
+  current.steps[current.index]?.onShow?.();
   const advanceWhen = current.steps[current.index]?.advanceWhen;
   if (advanceWhen === undefined) return;
   const mine: NonNullable<typeof watching> = { stop: null, left: false };
@@ -139,6 +143,15 @@ export function showWalkthrough(client: string, steps: readonly AppWalkthroughSt
   });
   replaced?.onEnd?.("replaced");
   enterStep();
+}
+
+/// The same steps reworded, after a language change: the card keeps its
+/// place, step and fold, and the step is not shown again. A different count
+/// of steps is a different walkthrough and changes nothing.
+export function rewordWalkthrough(steps: readonly AppWalkthroughStep[]): void {
+  const { current } = useWalkthroughStore.getState();
+  if (current === null || current.steps.length !== steps.length) return;
+  useWalkthroughStore.setState({ current: { ...current, steps } });
 }
 
 function end(state: "completed" | "dismissed"): void {

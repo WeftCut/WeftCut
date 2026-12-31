@@ -18,6 +18,8 @@ vi.mock("../ipc", async (importActual) => ({ ...(await importActual<typeof impor
 // The connection store's own fetch never answers: the tests set what main said.
 vi.mock("@/bridge/events", () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock("@/bridge/ipc", () => ({ invoke: vi.fn(() => new Promise(() => {})), invokeRaw: vi.fn(() => new Promise(() => {})) }));
+const agentTab = vi.hoisted(() => ({ openAgentTab: vi.fn() }));
+vi.mock("../agent/openAgentTab", () => agentTab);
 
 import i18n from "../i18n";
 import { useAgentConnectionsStore } from "../agent/connectionsStore";
@@ -104,6 +106,7 @@ afterEach(async () => {
   useProjectTrust.setState({ summary: null, open: false });
   vi.useRealTimers();
   for (const fn of Object.values(ipc)) fn.mockClear();
+  agentTab.openAgentTab.mockClear();
   await i18n.changeLanguage("en-US");
 });
 
@@ -223,9 +226,8 @@ describe("where it starts and what it keeps", () => {
 });
 
 describe("its end", () => {
-  it("has as many steps as the start screen's row counts, and ends on the prompt", () => {
+  it("has as many steps as the start screen's row counts", () => {
     expect(exampleWalkthroughSteps()).toHaveLength(exampleFilm("threads").walkthroughSteps);
-    expect(PROMPT_STEP).toBe(exampleFilm("threads").walkthroughSteps - 1);
   });
 
   it("waits on nothing the agent does: after connecting, only the user moves it on", () => {
@@ -277,6 +279,33 @@ describe("what its buttons do", () => {
     expect(examplePrompt("en-US")).toBe(clipboard[0]);
     expect(step.detail?.body).toBe(clipboard[0]);
   });
+});
+
+describe("the Agent panel's tabs", () => {
+  it("each step after the prompt shows its tab as it shows, Back included", () => {
+    mainSays(statuses({ walkthrough: { step: PROMPT_STEP + 1, closed: false } }));
+    start();
+    nextWalkthroughStep();
+    nextWalkthroughStep();
+    previousWalkthroughStep();
+    expect(agentTab.openAgentTab.mock.calls.map(([tab]) => tab)).toEqual(["activity", "tacks", "changes", "tacks"]);
+    expect(shown()!.steps.slice(PROMPT_STEP + 1).every((step) => step.anchor !== null && "panel" in step.anchor && step.anchor.panel === "agent")).toBe(true);
+  });
+});
+
+describe("the UI's language", () => {
+  it("rewords the card showing when the language changes, on the same step and without storing it again", async () => {
+    mainSays(statuses({ walkthrough: { step: PROMPT_STEP + 1, closed: false } }));
+    start();
+    const before = shown()!;
+    await i18n.changeLanguage("zh-CN");
+    expect(shown()).toMatchObject({ serial: before.serial, index: PROMPT_STEP + 1 });
+    expect(shown()!.steps[PROMPT_STEP + 1]!.text).toBe(i18n.t("examples.walkthrough.tab_activity"));
+    expect(shown()!.steps[PROMPT_STEP + 1]!.text).not.toBe(before.steps[PROMPT_STEP + 1]!.text);
+    expect(savedSteps()).toHaveLength(1);
+    expect(agentTab.openAgentTab).toHaveBeenCalledOnce();
+  });
+
 });
 
 describe("each step moves on at a change, not at what already holds", () => {

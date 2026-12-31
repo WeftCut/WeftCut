@@ -1,20 +1,24 @@
 // The materials example's walkthrough (ADR 0204): trusting the project's
-// Motifs, connecting an agent, what to know before the agent starts, then the
-// one prompt that cuts the whole film. It ends at the hand-off: the agent's
-// run takes far longer than the walkthrough, so no step waits on it. Shown
+// Motifs, connecting an agent, the one prompt that cuts the whole film, then
+// the Agent panel's tabs the user works in while and after the agent cuts.
+// The agent's run takes far longer than the walkthrough, so no step waits on
+// it. Shown
 // while the open project is the recorded materials copy, and kept in that
 // copy's record step by step. The one module that knows both the examples
 // (`exampleProjectsStore.ts`) and the walkthrough cards
 // (`walkthrough/walkthroughStore.ts`); neither knows the other.
 import { useEffect } from "react";
 import i18n from "../i18n";
+import type { AgentPanelTab } from "../agent/activityStore";
 import { subscribeAgentConnections, useAgentConnectionsStore } from "../agent/connectionsStore";
+import { openAgentTab } from "../agent/openAgentTab";
 import { workspaceDir, type ExampleStatus, type ProjectTrustSummary } from "../ipc";
 import { openProjectTrustDialog, useProjectTrust } from "../motifs/projectTrust";
 import { rendererOS, type RendererOS } from "../platform";
 import { requestSettings } from "../settings/settingsRequest";
 import {
   dismissWalkthrough,
+  rewordWalkthrough,
   showWalkthrough,
   useWalkthroughStore,
   type AppWalkthroughStep,
@@ -30,10 +34,12 @@ const EXAMPLE = "threads-materials";
 /// Who the card says it is from.
 export const WALKTHROUGH_CLIENT = "WeftCut";
 
-/// The steps, in order: trust, connect, what to know, then the prompt.
+/// The steps, in order: trust, connect, the prompt, then one per Agent
+/// panel tab.
 const TRUST = 0;
 const CONNECT = 1;
-export const PROMPT_STEP = 3;
+export const PROMPT_STEP = 2;
+const TABS: readonly AgentPanelTab[] = ["activity", "tacks", "changes"];
 
 const PROMPTS = { zh: promptZh, en: promptEn } as const;
 
@@ -126,10 +132,6 @@ export function exampleWalkthroughSteps(): AppWalkthroughStep[] {
       doneText: t("examples.walkthrough.connect_done"),
     },
     {
-      anchor: { panel: "agent" },
-      text: t("examples.walkthrough.notes"),
-    },
-    {
       anchor: null,
       text: t("examples.walkthrough.prompt"),
       action: {
@@ -139,6 +141,11 @@ export function exampleWalkthroughSteps(): AppWalkthroughStep[] {
       },
       detail: { summary: t("examples.walkthrough.prompt_summary"), body: examplePrompt(language()) },
     },
+    ...TABS.map((tab): AppWalkthroughStep => ({
+      anchor: { panel: "agent" },
+      text: t(`examples.walkthrough.tab_${tab}`),
+      onShow: () => openAgentTab(tab),
+    })),
   ];
 }
 
@@ -198,6 +205,13 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
     show(status);
   }
 
+  // The cards' text is read when they show; a language change rewords them.
+  const onLanguage = () => {
+    if (!mine()) return;
+    shown = exampleWalkthroughSteps();
+    rewordWalkthrough(shown);
+  };
+  i18n.on("languageChanged", onLanguage);
   // Held for the life of the project, so the connection count the first step
   // reads is current rather than whatever the last reader left.
   const releaseConnections = subscribeAgentConnections(() => {});
@@ -215,6 +229,7 @@ export function startExampleWalkthrough(openDir: string, os: RendererOS = render
 
   return () => {
     stopped = true;
+    i18n.off("languageChanged", onLanguage);
     stopWalkthroughs();
     stopStatuses();
     stopTrust();
