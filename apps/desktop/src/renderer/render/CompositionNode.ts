@@ -33,6 +33,7 @@ import type { Renderer } from "pixi.js";
 
 import type {
   CompositionSummary,
+  ImageOverlayView,
   LayerSummary,
   MediaSummary,
   ProjectSummary,
@@ -48,6 +49,7 @@ import {
   resolveTextView,
   resolveVideoClipView,
 } from "./resolveView";
+import { imageDecodeScale } from "./imageDecodeScale";
 import { SourceHandle } from "./decoder/SourceDecoderPool";
 import type { DecodeSession, DecoderPool, FrameStore } from "./decoder/session";
 import type { SourceColor } from "./decoder/ffprobeColorSpace";
@@ -434,6 +436,9 @@ interface ActiveImage {
   mediaId: string;
   sprite: ImageOverlaySprite;
   effects: EffectChain;
+  /// The `imageDecodeScale` the sprite decodes at; a layer edit that changes
+  /// it rebuilds the sprite.
+  decodeScale: number;
   /// When the playhead first met this image still loading; null off the
   /// playhead or once it has loaded or failed.
   holdSince: number | null;
@@ -491,6 +496,8 @@ export class CompositionNode {
   private windowEndUs: number;
   private clips = new Map<string, ActiveClip>();
   private images = new Map<string, ActiveImage>();
+  /// `imageDecodeScaleFor`'s answers, per layer snapshot.
+  private readonly imageDecodeScales = new WeakMap<LayerSummary, number>();
   /// In-flight loadFromAsset promises, keyed by layerId. Used by `preloadImages`
   /// so the export Worker can await all image loads before the frame loop.
   private imageLoadPromises = new Map<string, Promise<void>>();
@@ -1688,9 +1695,11 @@ export class CompositionNode {
   private ensureImage(layer: LayerSummary): ActiveImage | null {
     if (layer.params.kind !== "ImageOverlay") return null;
     const mediaId = layer.params.media_id;
+    const decodeScale = this.imageDecodeScaleFor(layer, layer.params);
     const existing = this.images.get(layer.id);
-    if (existing?.mediaId === mediaId) return existing;
-    // A repoint keeps the layer id; the old item's sprite and its load go.
+    if (existing?.mediaId === mediaId && existing.decodeScale === decodeScale) return existing;
+    // A repoint keeps the layer id; the old item's sprite and its load go, and
+    // so does a bitmap decoded for another size.
     if (existing) this.evictImage(layer.id, existing);
     const url = this.host.originalAssetUrl(mediaId);
     if (!url) {
@@ -1705,6 +1714,7 @@ export class CompositionNode {
       mediaId,
       maxWidth: this.width,
       maxHeight: this.height,
+      decodeScale,
     });
     const loadPromise = sprite.loadFromAsset(url).then(() => {
       // Trigger a repaint once the bitmap lands.
@@ -1721,13 +1731,34 @@ export class CompositionNode {
     });
     this.imageLoadPromises.set(layer.id, loadPromise);
     void loadPromise;
-    const image: ActiveImage = { layerId: layer.id, mediaId, sprite, effects: new EffectChain(), holdSince: null };
+    const image: ActiveImage = { layerId: layer.id, mediaId, sprite, effects: new EffectChain(), decodeScale, holdSince: null };
     this.images.set(layer.id, image);
     // eslint-disable-next-line no-console
     console.log(
       `[weftcut/pixi] image ${layer.id} → media ${mediaId} attached`,
     );
     return image;
+  }
+
+  /// `imageDecodeScale` of `layer`, once per layer snapshot: a keyframed scale
+  /// is sampled over the whole layer, and the sweep asks every frame.
+  private imageDecodeScaleFor(layer: LayerSummary, view: ImageOverlayView): number {
+    let scale = this.imageDecodeScales.get(layer);
+    if (scale === undefined) {
+      scale = imageDecodeScale(view, layer.t_end_us - layer.t_start_us);
+      this.imageDecodeScales.set(layer, scale);
+    }
+    return scale;
+  }
+
+  /// Release every image below this node whose instance (`instanceKey`) is not
+  /// in `keep` (preview). A released image loads again when it is prewarmed or
+  /// drawn.
+  releaseImagesOutside(keep: ReadonlySet<string>, path = ""): void {
+    for (const [layerId, image] of this.images) {
+      if (!keep.has(instanceKey(path, layerId))) this.evictImage(layerId, image);
+    }
+    for (const [layerId, ref] of this.refs) ref.sprite.node.releaseImagesOutside(keep, refPath(path, layerId));
   }
 
   /// Pre-trigger image loading for every ImageOverlay layer below this node

@@ -33,7 +33,7 @@ import {
   planPreviewDecodePriority,
   type PreviewDecodePriorityPlan,
 } from "./decoder/previewDecodePriority";
-import { forEachLayerInTime } from "./compositionWalk";
+import { forEachLayerInTime, instanceKey } from "./compositionWalk";
 import { MotifDemandSession } from "./motifs/MotifDemandSession";
 import {
   currentMotifFrameReader,
@@ -49,7 +49,7 @@ import { hasFaces, loadFontsIntoFaceSet } from "./fonts/loadFontsIntoFaceSet";
 import { getFontIndex, subscribeFontIndex, whenFontIndex } from "./fonts/fontIndexStore";
 import { textFaceRefs } from "./fonts/textFaces";
 import type { FontIndex } from "../../shared/fonts/types";
-import { IMAGE_PREWARM_LEAD_US } from "../../shared/tuning";
+import { IMAGE_PREWARM_LEAD_US, IMAGE_RELEASE_DISTANCE_US } from "../../shared/tuning";
 import { installCjkLineBreaking } from "./fonts/lineBreak";
 import type { TextFit } from "./textBox";
 import { STAGE, stageAdd, stageRecord } from "./perf/stageTimers";
@@ -1097,16 +1097,23 @@ export class Compositor {
       nextStartUs: plan.nextStartUs,
       clips,
     };
-    this.prewarmUpcomingImages(tUs);
+    this.manageImageResidency(tUs);
   }
 
-  /// Start loading every image that comes on within the lead, Groups included.
-  /// A loaded image stays with its layer, so this costs nothing once warm.
-  private prewarmUpcomingImages(tUs: number): void {
+  /// Keep loaded exactly the images near the playhead, Groups included: start
+  /// loading every image that comes on within `IMAGE_PREWARM_LEAD_US`, and
+  /// release every one farther than `IMAGE_RELEASE_DISTANCE_US` on either side.
+  private manageImageResidency(tUs: number): void {
     if (!this.projectSummary) return;
-    forEachLayerInTime(this.projectSummary, this.root.composition.id, tUs, tUs + IMAGE_PREWARM_LEAD_US + 1, 0, p => {
-      if (p.layer.params.kind === "ImageOverlay" && p.tStartUs > tUs) this.root.prewarmImage(p.layer, p.path);
+    const keep = new Set<string>();
+    const t0 = tUs - IMAGE_RELEASE_DISTANCE_US;
+    const t1 = tUs + IMAGE_RELEASE_DISTANCE_US + 1;
+    forEachLayerInTime(this.projectSummary, this.root.composition.id, t0, t1, 0, p => {
+      if (p.layer.params.kind !== "ImageOverlay") return;
+      keep.add(instanceKey(p.path, p.layer.id));
+      if (p.tStartUs > tUs && p.tStartUs <= tUs + IMAGE_PREWARM_LEAD_US) this.root.prewarmImage(p.layer, p.path);
     });
+    this.root.releaseImagesOutside(keep);
   }
 
   /// Publish decode ownership without exposing Standard-engine lane policy to
