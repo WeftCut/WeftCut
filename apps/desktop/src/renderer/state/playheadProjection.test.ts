@@ -14,15 +14,16 @@ import {
 import {
   anchorFrameOf,
   focusedPlayheadUs,
-  focusedRootUs,
   playheadClockUs,
   playheadClockUsIn,
   playheadLocalUs,
   previewClockUs,
   previewLocalUs,
+  seekFocusedLocalUs,
   seekLocalUs,
   seekPreviewLocalUs,
   setPlayheadFromPreview,
+  stepFocusedPlayhead,
 } from "./playheadProjection";
 import { playheadTimeUs, setPlayheadTimeUs } from "./playheadStore";
 import { useProjectStore } from "./projectStore";
@@ -177,7 +178,6 @@ describe("reading the moment", () => {
     openComposition(G1, "late");
     setPlayheadTimeUs(13 * S);
     expect(focusedPlayheadUs()).toBe(1 * S);
-    expect(focusedRootUs(2 * S)).toBe(14 * S);
   });
 
   it("answers the same with a hoisted frame as with a resolved one", () => {
@@ -219,6 +219,48 @@ describe("writing the moment", () => {
     expect(switchAnchor(G1, "early")).toBe(true);
     seekLocalUs(G1, 1 * S);
     expect(playheadTimeUs()).toBe(3 * S);
+  });
+});
+
+describe("seeking the timeline that holds the keyboard", () => {
+  it("writes the film's moment for a placed Group", () => {
+    openComposition(G1, "late");
+    seekFocusedLocalUs(2 * S);
+    expect(playheadTimeUs()).toBe(14 * S);
+  });
+
+  it("parks an orphan on its own axis and leaves the film alone", () => {
+    openComposition(ORPHAN, null);
+    setPlayheadTimeUs(7 * S);
+    seekFocusedLocalUs(2 * S);
+    expect(orphanPlayheadUs(ORPHAN)).toBe(2 * S);
+    expect(playheadTimeUs()).toBe(7 * S);
+  });
+
+  it("steps a placed Group on the film's clock", () => {
+    openComposition(G1, "late");
+    setPlayheadTimeUs(13 * S);
+    stepFocusedPlayhead((us) => us + S);
+    expect(playheadTimeUs()).toBe(14 * S);
+  });
+
+  it("steps an orphan from its own position, clamped to its own length", () => {
+    openComposition(ORPHAN, null);
+    setPlayheadTimeUs(7 * S);
+    seekLocalUs(ORPHAN, 1 * S);
+
+    const steppedFrom: number[] = [];
+    stepFocusedPlayhead((us) => {
+      steppedFrom.push(us);
+      return us + S;
+    });
+    expect(steppedFrom).toEqual([1 * S]);
+    expect(orphanPlayheadUs(ORPHAN)).toBe(2 * S);
+
+    stepFocusedPlayhead((us) => us + 99 * S);
+    expect(orphanPlayheadUs(ORPHAN)).toBe(2_966_667);
+    // Neither step reached the film, nor the placed Group reading it.
+    expect(playheadTimeUs()).toBe(7 * S);
   });
 });
 
