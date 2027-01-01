@@ -127,3 +127,34 @@ it('cancel interrupts the reading of host memory before another rung is asked', 
   await Promise.resolve(); controller.abort(); await rejected;
   expect(deps.tryPlan).toHaveBeenCalledTimes(1);
 });
+
+const editorHolds: ExportResourceBlock={kind:'blocked',reason:'busy',requestedMiB:918,availableMiB:905,workMiB:921,revision:6,holders:[{kind:'editor',mib:16,threads:0}]};
+it('a plan only the editor\'s leases keep out of the allowance runs alone instead of waiting for them', async () => {
+  const deps=setup(); deps.spare.mockResolvedValue(3000); deps.wait.mockRejectedValue(new Error('waited for the editor'));
+  deps.tryPlan.mockImplementation((_options,_native,alone) => alone === undefined ? editorHolds : {kind:'admitted',id:7,index:1});
+  expect(await admitExport(lean,deps,new AbortController().signal)).toEqual({id:7,index:1,alone:true,lean:false});
+  expect(asked(deps)).toEqual([[1080,undefined],[1080,3000]]);
+  expect(deps.queue).not.toHaveBeenCalled(); expect(deps.wait).not.toHaveBeenCalled();
+});
+it('waits for the editor\'s leases when the host cannot take the export alone: not refused, not stepped down', async () => {
+  for (const spare of [500, null]) {
+    const deps=setup(); deps.spare.mockResolvedValue(spare);
+    let released=false;
+    deps.wait.mockImplementation(async () => { released=true; });
+    deps.tryPlan.mockImplementation((_options,_native,alone) => alone !== undefined ? {...tooLarge,availableMiB:alone,alone:true}
+      : released ? {kind:'admitted',id:8,index:0} : editorHolds);
+    expect(await admitExport(lean,deps,new AbortController().signal)).toEqual({id:8,index:0,alone:false,lean:false});
+    expect(asked(deps).map(([size]) => size)).not.toContain(700);
+    expect(deps.waiting).toHaveBeenCalledExactlyOnceWith(editorHolds); expect(deps.wait).toHaveBeenCalledExactlyOnceWith(6);
+  }
+});
+it('a budget another holder\'s end would clear is waited on beside the editor\'s leases, never taken alone', async () => {
+  const deps=setup(); deps.spare.mockResolvedValue(3000);
+  const proxyHolds: ExportResourceBlock={...editorHolds,requestedMiB:890,holders:[{kind:'proxy',media_id:'m-1',mib:600,threads:1},{kind:'editor',mib:16,threads:0}]};
+  let released=false;
+  deps.wait.mockImplementation(async () => { released=true; });
+  deps.tryPlan.mockImplementation(() => released ? {kind:'admitted',id:3,index:0} : proxyHolds);
+  expect(await admitExport(request,deps,new AbortController().signal)).toEqual({id:3,index:0,alone:false,lean:false});
+  expect(asked(deps)).toEqual([[1080,undefined],[1080,undefined]]);
+  expect(deps.spare).not.toHaveBeenCalled();
+});

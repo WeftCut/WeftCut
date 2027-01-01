@@ -51,7 +51,18 @@ the user had to find.
   pressure does not refuse it; critical host memory does. When running
   background work (a proxy, a waveform) holds the memory that would make the
   difference, the export waits for it as a busy budget does, instead of
-  stepping further down. The output is the one the user asked for.
+  stepping further down. It takes its smallest plan (the fewest frames in
+  flight), though the host could spare a fuller one: past the allowance the
+  export holds as little as it can, and a lower Memory target never makes an
+  export hold more. The output is the one the user asked for.
+- **An export does not wait for the editor when it can run alone.** Within
+  the working allowance a busy budget is waited out: another export, a
+  derivative, a model ends. Leases a window holds for the editor may not: a
+  suspended preview keeps the Motif pictures it shows. When those alone keep
+  the plan out (it would not fit with every other holder gone), the export is
+  asked alone before it waits. If the host cannot take it alone it waits as
+  before, since an editor lease may still end (a capture, a probe): it is not
+  refused and does not change encoder for it.
 - **A low-memory encoder** is the same codec's software encoder run without
   the frames it holds for look-ahead: libx264 and libx265 with
   `-tune zerolatency`, AV1 on libaom with `-lag-in-frames 0`. The file is

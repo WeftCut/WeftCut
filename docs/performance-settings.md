@@ -108,13 +108,19 @@ refused ([ADR 0206](adr/0206-an-export-steps-down-before-it-is-refused.md);
 | Low-memory encoder | the working allowance | same codec, size and rate control; compresses less well |
 | Low-memory encoder, alone | as Alone | as above |
 
+A plan that only the editor's leases keep out of the working allowance (a
+suspended preview keeps the Motif pictures it shows) is asked alone before it
+waits, since nothing is known to end them; when the host cannot take it alone
+it waits (`queued`) as for any busy budget.
+
 An export alone holds a lease larger than the ledger, so no fresh claim is
 admitted until it ends and preview stays suspended whatever **Preview during
 export** says. App pressure does not refuse it; critical host memory does;
 running background work whose memory would make the difference is waited for
 (`queued`, with the holders). It
 may exceed the Memory target, also one set by hand: the reserve is what
-protects the host. The low-memory encoder is the codec's software encoder
+protects the host. It takes its smallest plan, so a lower Memory target never
+makes an export hold more. The low-memory encoder is the codec's software encoder
 without look-ahead (`-tune zerolatency` for libx264 and libx265,
 `-lag-in-frames 0` on libaom for AV1); hardware encoders, ProRes and DNxHR
 have none. The job lists the steps it took as `memory_steps`, and the export

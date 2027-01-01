@@ -10,7 +10,14 @@ import { resourceBlockError, type ExportAdmission, type ExportPlanRequest, type 
  * can spare; then the low-memory encoder's plans, within the allowance and
  * alone. Only a size no rung admits is refused; native waits instead
  * (`busy`) while running background work holds the memory that would admit
- * it alone. */
+ * it alone.
+ *
+ * A busy budget that only the editor's leases keep full is asked alone
+ * before it is waited on: a suspended preview keeps the Motif pictures it
+ * shows, so that wait may never end. When the host cannot take the export
+ * alone it waits as before, since a lease of the editor's may still end (a
+ * capture, a probe); it is neither refused nor moved to the low-memory
+ * encoder for it. */
 export async function admitExport(request: ExportPlanRequest, deps: {
   tryPlan(options: number[], nativeEncoder: boolean, aloneMiB?: number): ExportAdmission;
   /** Host memory an export alone may take now, in MiB; null when unknown. */
@@ -37,19 +44,21 @@ export async function admitExport(request: ExportPlanRequest, deps: {
       let busy: ExportResourceBlock | undefined;
       let refused: ExportResourceBlock | undefined;
       rungs: for (const { options, lean } of encoders) {
+        let held: ExportResourceBlock | undefined;
         for (const alone of [false, true]) {
           if (alone && spare === undefined) {
             spare = await Promise.race([deps.spare(), interrupted]);
             if (spare !== null) spare = Math.max(0, Math.floor(spare));
           }
-          if (alone && spare === null) continue;
-          const result = deps.tryPlan(options, request.nativeEncoder, ...(alone ? [spare!] : []));
-          if (result.kind === 'admitted') {
+          const result = alone && spare === null ? undefined : deps.tryPlan(options, request.nativeEncoder, ...(alone ? [spare!] : []));
+          if (result?.kind === 'admitted') {
             if (signal.aborted) { deps.release(result.id); signal.throwIfAborted(); }
             return { id: result.id, index: result.index, alone, lean };
           }
-          if (result.reason !== 'budget-too-small') { busy = result; break rungs; }
-          refused = result;
+          if (!alone && result && editorHeld(result)) { held = result; continue; }
+          if (result && result.reason !== 'budget-too-small') { busy = result; break rungs; }
+          if (held) { busy = held; break rungs; }
+          if (result) refused = result;
         }
       }
       if (!busy) throw resourceBlockError(refused!);
@@ -61,4 +70,12 @@ export async function admitExport(request: ExportPlanRequest, deps: {
     leave?.();
     signal.removeEventListener('abort', onAbort!);
   }
+}
+
+/** Only what the editor holds keeps the plan out of the allowance: it would
+ * not fit with every other holder gone. */
+function editorHeld(block: ExportResourceBlock): boolean {
+  if (block.reason !== 'busy') return false;
+  const editor = (block.holders ?? []).reduce((sum, holder) => holder.kind === 'editor' ? sum + holder.mib : sum, 0);
+  return editor > 0 && block.requestedMiB > block.workMiB - editor;
 }

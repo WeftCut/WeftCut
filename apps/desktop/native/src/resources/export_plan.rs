@@ -10,9 +10,9 @@ pub(super) struct ExportPlanState {
 impl Governor {
     /// `alone` is the memory the host can spare now, given for an export
     /// larger than the working allowance, the share work takes beside the
-    /// editor. Such an export is sized against the host instead, takes no
-    /// other export beside it, and is not refused for the app being over its
-    /// own target. Its lease overfills the ledger, so no fresh claim is
+    /// editor. Such an export is sized against the host instead, takes its
+    /// smallest plan and no other export beside it, and is not refused for
+    /// the app being over its own target. Its lease overfills the ledger, so no fresh claim is
     /// admitted until it ends. It waits for running background work when the
     /// memory that work holds would make the difference.
     fn reserve_export(
@@ -58,7 +58,15 @@ impl Governor {
         } else {
             None
         };
-        let choice = options.iter().position(|mib| *mib <= available);
+        let choice = match alone {
+            // Past the allowance the export holds as little as it can, so a
+            // lower Memory target never makes an export hold more.
+            Some(_) => options
+                .iter()
+                .position(|mib| *mib == minimum)
+                .filter(|_| minimum <= available),
+            None => options.iter().position(|mib| *mib <= available),
+        };
         if reason.is_some() || choice.is_none() {
             return serde_json::json!({"kind":"blocked", "reason":reason.unwrap_or("busy"),
                 "requestedMiB":minimum, "availableMiB":available, "workMiB":s.limits.work_mib,
@@ -589,9 +597,12 @@ mod tests {
         let refused = g.reserve_export(&[fits], true, None);
         assert_eq!(refused["reason"], "budget-too-small");
         assert_eq!(refused["alone"], false);
-        let admitted = g.reserve_export(&[spare + 1, fits], true, Some(spare));
+        let admitted = g.reserve_export(&[spare, fits], true, Some(spare));
         assert_eq!(admitted["kind"], "admitted");
-        assert_eq!(admitted["index"], 1, "the fullest plan the host can spare");
+        assert_eq!(
+            admitted["index"], 1,
+            "past the allowance it takes the smallest plan, though the host could spare the full one"
+        );
         let id = admitted["id"].as_u64().unwrap() as u32;
         let fresh = Claim {
             mib: 1,
