@@ -27,8 +27,9 @@ not CPU percentages.
   reservations; pressure reduces retention and closes admission with hysteresis.
   One claim at a time, the work on screen (a Motif's current preview frame),
   may take the floor: it is never refused for budget or pressure, only when
-  the machine itself is critical, under 256 MiB available
-  (docs/notes/motif-host-memory-2026-11-10.md).
+  the machine itself is critical: under 256 MiB available
+  (docs/notes/motif-host-memory-2026-11-10.md), or, on macOS, while the
+  kernel reports critical memory pressure (docs/performance-settings.md).
 - Leases survive until teardown/final release. Lowering a target never frees a
   live resource or cancels an export; new work waits or fails explicitly.
 - Export's renderer/WebCodecs working-memory claims retry capacity refusals for

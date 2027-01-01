@@ -117,6 +117,16 @@ it('keeps admission open when host memory is reclaimable despite few free pages'
     });
   } finally { free.mockRestore(); }
 });
+it('closes admission while the system reports critical memory pressure, and publishes the level', async () => {
+  mocks.memory.mockResolvedValue({ processMib: 510, availableMib: 6000, hostPressure: 'critical' });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.activity).toHaveBeenLastCalledWith(false, true, true);
+  expect(mocks.handles.get('resources:status')!({ sender: sender(8) })).toMatchObject({ host_pressure: 'critical', pressure: 'constrained' });
+  mocks.memory.mockResolvedValue({ processMib: 510, availableMib: 6000, hostPressure: 'warning' });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.activity).toHaveBeenLastCalledWith(false, false, false);
+  expect(mocks.handles.get('resources:status')!({ sender: sender(8) })).toMatchObject({ host_pressure: 'warning', pressure: 'normal' });
+});
 it('closes admission for real host pressure and only reopens after recovery', async () => {
   mocks.memory.mockResolvedValue({ processMib: 510, availableMib: 200 });
   await vi.advanceTimersByTimeAsync(1000);
