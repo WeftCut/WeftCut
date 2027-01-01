@@ -104,6 +104,11 @@ pub struct VideoStreamMeta {
     pub color_primaries: Option<String>,
     #[serde(default)]
     pub color_transfer: Option<String>,
+    /// The stream's declared level as ffprobe prints it (H.264 51 = 5.1,
+    /// HEVC 153 = 5.1). It bounds how many pictures a decoder must hold.
+    /// `None` when the codec has no level or the stream declares none.
+    #[serde(default)]
+    pub level: Option<u32>,
 }
 
 impl VideoStreamMeta {

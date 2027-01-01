@@ -313,6 +313,7 @@ mod tests {
                     color_range: None,
                     color_primaries: None,
                     color_transfer: None,
+                    level: None,
                 }),
                 audio: None,
                 ..Default::default()

@@ -102,6 +102,7 @@ mod tests {
                     color_range: None,
                     color_primaries: None,
                     color_transfer: None,
+                    level: None,
                 }),
                 audio: Some(AudioStreamMeta {
                     sample_rate: 48_000,

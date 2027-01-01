@@ -236,6 +236,7 @@ mod tests {
                     color_range: range.map(Into::into),
                     color_primaries: primaries.map(Into::into),
                     color_transfer: transfer.map(Into::into),
+                    level: None,
                 }),
                 audio: None,
                 ..Default::default()
