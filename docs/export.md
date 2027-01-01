@@ -114,6 +114,10 @@ projects. Invariants:
 - CBR ignores a stored peak.
 - Peak and buffer are native-only; `maxBitrateApplies` / `bufferSizeApplies`
   gate both the dialog rows and the IPC payload.
+- An encoder is probed, and its choice cached, for the shape it will run: a
+  plain target, a target under a peak, and a constant rate are three
+  capabilities. libsvtav1 takes a plain target only, so AV1 with a peak or
+  CBR is written by libaom-av1 where both are bundled.
 
 ### Frame rate and range
 

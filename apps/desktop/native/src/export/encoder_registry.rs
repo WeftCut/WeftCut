@@ -199,7 +199,12 @@ pub(crate) enum RateControl {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum RateControlKind {
+    /// A target bitrate with nothing holding it.
     Bitrate,
+    /// A target bitrate under a peak. Its own capability, as constant bitrate
+    /// is: SVT-AV1 takes a target but neither a peak nor a constant rate.
+    BitratePeak,
+    BitrateConstant,
     ConstantQuality,
     ProresProfile,
     DnxhrProfile,
@@ -208,6 +213,13 @@ enum RateControlKind {
 impl RateControl {
     fn kind(self) -> RateControlKind {
         match self {
+            Self::Bitrate {
+                mode: BitrateMode::Constant,
+                ..
+            } => RateControlKind::BitrateConstant,
+            Self::Bitrate {
+                max_bps: Some(_), ..
+            } => RateControlKind::BitratePeak,
             Self::Bitrate { .. } => RateControlKind::Bitrate,
             Self::ConstantQuality { .. } => RateControlKind::ConstantQuality,
             Self::ProresProfile(_) => RateControlKind::ProresProfile,
@@ -1136,7 +1148,12 @@ fn candidate_adapters(platform: Platform, key: CapabilityKey) -> Vec<AdapterId> 
     }
     let mut candidates = Vec::new();
     let may_use_hardware = key.acceleration == Acceleration::Automatic
-        && key.rate_control == RateControlKind::Bitrate
+        && matches!(
+            key.rate_control,
+            RateControlKind::Bitrate
+                | RateControlKind::BitratePeak
+                | RateControlKind::BitrateConstant
+        )
         && matches!(
             key.codec,
             VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1
@@ -1487,12 +1504,23 @@ fn probe_intent(adapter: AdapterId, capability: CapabilityKey) -> EncoderIntent 
                 }
             },
         },
+        // The probe runs the shape its capability names: an encoder that
+        // takes a target bitrate may still refuse a peak or a constant rate.
         RateControlKind::Bitrate => RateControl::Bitrate {
             target_bps: 1_000_000,
             mode: BitrateMode::Variable,
-            // A capability probe asks "can this encoder run at all", so it uses
-            // the least-constrained shape — a peak/buffer would narrow what the
-            // probe proves without narrowing what the cache key covers.
+            max_bps: None,
+            buffer_bits: None,
+        },
+        RateControlKind::BitratePeak => RateControl::Bitrate {
+            target_bps: 1_000_000,
+            mode: BitrateMode::Variable,
+            max_bps: Some(2_000_000),
+            buffer_bits: None,
+        },
+        RateControlKind::BitrateConstant => RateControl::Bitrate {
+            target_bps: 1_000_000,
+            mode: BitrateMode::Constant,
             max_bps: None,
             buffer_bits: None,
         },
@@ -1545,6 +1573,7 @@ mod tests {
 
     pub(super) struct FakeProbe {
         supported: StdMutex<HashSet<&'static str>>,
+        refused: StdMutex<HashSet<(&'static str, RateControlKind)>>,
         timing_out: StdMutex<HashSet<&'static str>>,
         calls: StdMutex<Vec<&'static str>>,
     }
@@ -1553,9 +1582,19 @@ mod tests {
         pub(super) fn new(supported: &[&'static str]) -> Self {
             Self {
                 supported: StdMutex::new(supported.iter().copied().collect()),
+                refused: StdMutex::new(HashSet::new()),
                 timing_out: StdMutex::new(HashSet::new()),
                 calls: StdMutex::new(Vec::new()),
             }
+        }
+
+        /// An installed adapter that cannot run one kind of rate control.
+        fn refusing(self, adapter: &'static str, kinds: &[RateControlKind]) -> Self {
+            self.refused
+                .lock()
+                .unwrap()
+                .extend(kinds.iter().map(|kind| (adapter, *kind)));
+            self
         }
 
         fn timing_out(self, adapters: &[&'static str]) -> Self {
@@ -1585,9 +1624,17 @@ mod tests {
         async fn probe(
             &self,
             adapter: AdapterId,
-            _capability: CapabilityKey,
+            capability: CapabilityKey,
         ) -> Result<(), ProbeFailure> {
             self.calls.lock().unwrap().push(adapter.name());
+            if self
+                .refused
+                .lock()
+                .unwrap()
+                .contains(&(adapter.name(), capability.rate_control))
+            {
+                return Err("rate control not supported".into());
+            }
             if self.timing_out.lock().unwrap().contains(adapter.name()) {
                 Err(ProbeFailure {
                     reason: "probe timed out".into(),
@@ -1661,6 +1708,65 @@ mod tests {
                 "{adapter:?}: {chain}"
             );
         }
+    }
+
+    // A probe's answer is cached for the rate control it ran, so it runs the
+    // shape that capability names: a peak as a peak, a constant rate as one.
+    #[test]
+    fn a_probe_runs_the_rate_control_its_capability_names() {
+        let args = |rate_control| {
+            let key = CapabilityKey {
+                codec: VideoCodec::Av1,
+                bit_depth: BitDepth::Eight,
+                acceleration: Acceleration::Software,
+                rate_control,
+                low_memory: false,
+            };
+            let intent = probe_intent(AdapterId::LibsvtAv1, key);
+            assert_eq!(intent.rate_control.kind(), rate_control);
+            strings(&build_plan(intent, AdapterId::LibsvtAv1).unwrap().ffmpeg_args)
+        };
+        let has = |args: &[String], flag: &str| args.iter().any(|a| a == flag);
+        let plain = args(RateControlKind::Bitrate);
+        assert!(!has(&plain, "-maxrate") && !has(&plain, "-minrate"), "{plain:?}");
+        let peak = args(RateControlKind::BitratePeak);
+        assert!(has(&peak, "-maxrate") && !has(&peak, "-minrate"), "{peak:?}");
+        let constant = args(RateControlKind::BitrateConstant);
+        assert!(has(&constant, "-maxrate") && has(&constant, "-minrate"), "{constant:?}");
+    }
+
+    // SVT-AV1 takes a target bitrate but neither a peak nor a constant rate.
+    // Such a request goes to the next encoder that can hold it, and leaves
+    // the choice for a plain target as it was.
+    #[tokio::test]
+    async fn av1_with_a_peak_or_a_constant_rate_takes_the_encoder_that_can_hold_it() {
+        let probe = Arc::new(FakeProbe::new(&["libsvtav1", "libaom-av1"]).refusing(
+            "libsvtav1",
+            &[RateControlKind::BitratePeak, RateControlKind::BitrateConstant],
+        ));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let chosen = |mode, max_bps| {
+            let registry = &registry;
+            async move {
+                let intent = EncoderIntent {
+                    rate_control: RateControl::Bitrate {
+                        target_bps: 8_000_000,
+                        mode,
+                        max_bps,
+                        buffer_bits: None,
+                    },
+                    ..delivery_intent(VideoCodec::Av1, BitDepth::Eight, Acceleration::Software)
+                };
+                registry.resolve(intent).await.unwrap().encoder_name
+            }
+        };
+        assert_eq!(chosen(BitrateMode::Variable, None).await, "libsvtav1");
+        assert_eq!(
+            chosen(BitrateMode::Variable, Some(12_000_000)).await,
+            "libaom-av1"
+        );
+        assert_eq!(chosen(BitrateMode::Constant, None).await, "libaom-av1");
+        assert_eq!(chosen(BitrateMode::Variable, None).await, "libsvtav1");
     }
 
     #[test]
@@ -2176,16 +2282,20 @@ mod tests {
     async fn cached_selection_rebuilds_the_plan_for_each_intent() {
         let probe = Arc::new(FakeProbe::new(&["libx264"]));
         let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
-        let mut first = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software);
-        first.speed = Speed::Fast;
-        let mut second = first;
-        second.speed = Speed::Slow;
-        second.rate_control = RateControl::Bitrate {
-            target_bps: 4_000_000,
+        // Two requests of one capability: the rate control's shape is part
+        // of it, its numbers are not.
+        let constant = |target_bps| RateControl::Bitrate {
+            target_bps,
             mode: BitrateMode::Constant,
             max_bps: None,
             buffer_bits: None,
         };
+        let mut first = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software);
+        first.speed = Speed::Fast;
+        first.rate_control = constant(8_000_000);
+        let mut second = first;
+        second.speed = Speed::Slow;
+        second.rate_control = constant(4_000_000);
 
         let first_plan = registry.resolve(first).await.unwrap();
         let second_plan = registry.resolve(second).await.unwrap();
