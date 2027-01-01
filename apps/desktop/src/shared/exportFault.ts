@@ -55,8 +55,10 @@ export type ExportFault = { detail?: string } & (
   | { error: 'ResourceBusy'; reason: 'busy' | 'pressure' | 'host-pressure'; requested_mib?: number | null; available_mib?: number | null; budget_mib?: number | null; holders?: ResourceHolder[]; retry_after_s?: number }
   /** `plan_reduced`: the export's plan admission refused it with its buffering
    *  already at the least, so no smaller plan exists. Absent when one claim
-   *  was over the allowance. */
-  | { error: 'ResourceBudget'; needed_mib?: number; allowed_mib?: number; setting?: string; memory_target_mib?: number; retry_after_s?: null; plan_reduced?: true }
+   *  was over the allowance. `host`: no rung admitted it (ADR 0206), so
+   *  `allowed_mib` is the memory this computer could spare for it alone and
+   *  no setting raises it. */
+  | { error: 'ResourceBudget'; needed_mib?: number; allowed_mib?: number; setting?: string; memory_target_mib?: number; retry_after_s?: null; plan_reduced?: true; host?: true }
   | { error: 'ExportFailed' }
 )
 export type ExportFaultKind = ExportFault['error']
@@ -268,10 +270,16 @@ const RULES: { [K in ExportFaultKind]: KindRule<K> } = {
   },
   ResourceBudget: {
     refusal: 'invalid_request', job: 'export_failed',
-    cause: f => `this export needs ${f.needed_mib ?? 'more'} MiB of working memory${f.allowed_mib === undefined ? '' : ` and the allowance is ${f.allowed_mib} MiB`}, so it cannot run at the current settings and waiting will not help`,
-    next: f => `ask the user to raise ${f.setting ?? 'the Memory target'}${f.memory_target_mib ? ` to at least ${f.memory_target_mib} MiB` : ''}, then call start_export with a new request_id`,
-    options: f => [{ action: 'ask_user', about: f.setting ?? 'the Memory target' }, AGAIN],
-    detail: t => t('export.fault.resource_budget'),
+    cause: f => f.host
+      ? `this export needs ${f.needed_mib ?? 'more'} MiB of working memory however it is run${f.allowed_mib === undefined ? '' : ` and this computer can spare ${f.allowed_mib} MiB now`}, so it cannot run`
+      : `this export needs ${f.needed_mib ?? 'more'} MiB of working memory${f.allowed_mib === undefined ? '' : ` and the allowance is ${f.allowed_mib} MiB`}, so it cannot run at the current settings and waiting will not help`,
+    next: f => f.host
+      ? 'call start_export with a new request_id and a smaller width and height, or ask the user to close other applications first'
+      : `ask the user to raise ${f.setting ?? 'the Memory target'}${f.memory_target_mib ? ` to at least ${f.memory_target_mib} MiB` : ''}, then call start_export with a new request_id`,
+    options: f => f.host
+      ? [{ action: 'call', tool: 'start_export', change: ['settings.width', 'settings.height'] }, { action: 'ask_user', about: 'closing other applications' }, AGAIN]
+      : [{ action: 'ask_user', about: f.setting ?? 'the Memory target' }, AGAIN],
+    detail: (t, f) => t(f.host ? 'export.fault.resource_host' : 'export.fault.resource_budget'),
   },
   ExportFailed: {
     refusal: 'internal', job: 'export_failed',
@@ -420,7 +428,7 @@ export function decodeExportFault(error: unknown, encode: Partial<EncodeContext>
   const detail = step ? `${step}: ${text}` : text
   if (text.includes(`${RESOURCE_CAPACITY_EXCEEDED}:`)) {
     const reason = resourceFailureReason(text) ?? (/memory is under pressure/.test(text) ? 'pressure' : /exceeds the \d+ MiB allowance/.test(text) ? 'budget-too-small' : 'busy')
-    if (reason === 'budget-too-small') return { error: 'ResourceBudget', ...(resourceFailureReason(text) ? { plan_reduced: true } : {}), detail }
+    if (reason === 'budget-too-small') return { error: 'ResourceBudget', ...(resourceFailureReason(text) ? { plan_reduced: true } : {}), ...(/"alone":true/.test(text) ? { host: true as const } : {}), detail }
     return { error: 'ResourceBusy', reason, detail }
   }
   if (text.includes(FFMPEG_STALLED)) return { error: 'EncoderFailed', ...NO_ENCODE, ...encode, stage: 'stalled', frames_sent: null, detail }

@@ -127,7 +127,9 @@ export function useExportFlow(deps: {
         } else {
           sendNotification({
             title: t("export.notify_failed_title"),
-            body: state.fault.error === "ResourceBusy" || state.fault.error === "ResourceBudget"
+            body: state.fault.error === "ResourceBudget" && state.fault.host
+              ? t("export.resource_host")
+              : state.fault.error === "ResourceBusy" || state.fault.error === "ResourceBudget"
               ? t("export.resource_unavailable")
               : state.fault.error === "EncoderFailed" && state.fault.stage === "stalled"
                 ? t("export.encoder_stalled")

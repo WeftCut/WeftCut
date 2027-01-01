@@ -47,7 +47,7 @@ const ALL_CHANNELS: readonly string[] = [
   'list_motif_versions', 'restore_motif_version', 'delete_library_motif', 'rename_library_motif', 'update_project_motif',
   'project_trust_summary', 'trust_project', 'untrust_project', 'dismiss_project_trust',
   // pure native (no project actor)
-  'ping', 'mux_export', 'export_video_sink_start', 'export_video_sink_finish',
+  'ping', 'mux_export', 'export_video_encoder', 'export_video_sink_start', 'export_video_sink_finish',
   'export_video_sink_cancel', 'import_cancel', 'import_queue_list', 'report_audio_meter',
   'measure_conform_rms', 'bake_audio_fx', 'cancel_audio_fx', 'build_peaks_for_vconf',
   // audio-fx baker route (main-served: the baker holds the derived bake state)

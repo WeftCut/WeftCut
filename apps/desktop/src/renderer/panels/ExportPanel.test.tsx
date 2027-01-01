@@ -18,6 +18,7 @@ vi.mock("@/platform", async (importActual) => {
 import i18n from "../i18n";
 import { ExportPanel, failedState, type ExportState } from "./ExportPanel";
 import { DEFAULT_EXPORT_SETTINGS } from "../../shared/exportSettings";
+import type { ExportMemoryStep } from "../../shared/exportJob";
 import { decodeExportFault, faultDetail, type ExportFault } from "../../shared/exportFault";
 import { ALL_EXPORT_FAULTS, EXPORT_FAULT_FIXTURES } from "../../shared/testing/exportFaults";
 
@@ -250,6 +251,40 @@ describe("ExportPanel resource refusal", () => {
     render(<ExportPanel state={failure(over)} onClose={vi.fn()} onOpenSettings={vi.fn()} />);
     expect(screen.getByRole("alert").textContent).toMatch(/aren't enough resources available to finish exporting/);
     expect(actions().getByRole("button", { name: "Open settings" })).toBeTruthy();
+  });
+  // The export did not fit the host alone (ADR 0206): no Performance
+  // setting helps, so the settings button is not offered.
+  it("says the computer is short of memory and offers no settings for a refusal alone", () => {
+    const alone = `Error invoking remote method 'resources:plan-export': Error: resource-capacity-exceeded: {"alone":true,"availableMiB":1200,"kind":"blocked","reason":"budget-too-small","requestedMiB":2600,"revision":3,"workMiB":512}`;
+    render(<ExportPanel state={failure(alone)} onClose={vi.fn()} onOpenSettings={vi.fn()} />);
+    expect(screen.getByRole("alert").textContent).toMatch(/doesn't have enough free memory for this export/);
+    expect(actions().queryByRole("button", { name: "Open settings" })).toBeNull();
+    expect(actions().getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  });
+});
+
+// The steps admission took to fit the export (ADR 0206) are said while it
+// runs and when it is done, each in its own line.
+describe("ExportPanel memory steps", () => {
+  const job = (memory_steps?: ExportMemoryStep[]) =>
+    ({ job_id: "j", state: "running", phase: "encoding", filename: "final.mp4", output_path: OUTPUT, settings: DEFAULT_EXPORT_SETTINGS, memory_steps }) as unknown as NonNullable<ExportState["job"]>;
+  const running = (steps?: ExportMemoryStep[]): ExportState =>
+    ({ kind: "progress", progress: { progress: 0.5, currentTimeUs: 0, frame: 90, fps: 30, speed: 1 }, job: job(steps) });
+
+  it.each([
+    [["alone"], [/Preview stays paused/], [/Encoding with less memory/]],
+    [["low_memory_encoder"], [/Encoding with less memory/], [/Preview stays paused/]],
+    [["alone", "low_memory_encoder"], [/Preview stays paused/, /Encoding with less memory/], []],
+    [undefined, [], [/Preview stays paused/, /Encoding with less memory/]],
+  ] as [ExportMemoryStep[] | undefined, RegExp[], RegExp[]][])("a job that ran %j says exactly those steps", (steps, said, unsaid) => {
+    render(<ExportPanel state={running(steps)} onClose={vi.fn()} />);
+    for (const line of said) expect(screen.getByText(line)).toBeTruthy();
+    for (const line of unsaid) expect(screen.queryByText(line)).toBeNull();
+  });
+  it("still says them on the finished export, in zh-CN too", async () => {
+    await i18n.changeLanguage("zh-CN");
+    render(<ExportPanel state={{ ...COMPLETE, job: job(["low_memory_encoder"]) }} onClose={vi.fn()} />);
+    expect(screen.getByText(/低内存方式编码/)).toBeTruthy();
   });
 });
 

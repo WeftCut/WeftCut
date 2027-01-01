@@ -1902,6 +1902,9 @@ const zhCN: Resources = {
     holder_model: "本地模型",
     holder_export: "另一个导出任务",
     resource_budget: "即使减少缓冲，当前内存使用目标仍不足以完成此导出。请在设置的“性能”页调高“内存使用目标”后重试。导出质量未被更改。",
+    resource_host: "即使单独运行，这台电脑的空闲内存也不足以完成此导出。请关闭其他应用，或减小导出尺寸后重试。",
+    memory_alone: "预览保持暂停：这次导出需要用到预览占用的内存。",
+    memory_low_encoder: "正在以低内存方式编码：文件的压缩效率会比平时低。",
     resource_pressure: "当前可用内存不足。请关闭其他应用，或等待内存恢复后重试。",
 
     title: "导出",
@@ -1969,6 +1972,7 @@ const zhCN: Resources = {
       disk_full: "磁盘空间不足，无法完成导出。请释放空间或导出到其他磁盘。",
       resource_busy: "其他处理任务占用了此导出所需的内存。",
       resource_budget: "此导出所需的工作内存超出了内存使用目标的允许范围。",
+      resource_host: "此导出所需的内存超出了这台电脑的空闲内存。",
       export_failed: "导出失败，应用无法确定原因。",
     },
   },

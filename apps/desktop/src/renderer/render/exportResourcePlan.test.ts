@@ -3,7 +3,7 @@ import { buildExportResourcePlans, peakDecoderMiB, prepareExportResourcePlans } 
 import { EXPORT_FRAME_WINDOW, exportDecoderMiB, minimumExportFrames, type ExportResourceBlock } from '../../shared/export-resources';
 import type { MediaSummary, ProjectSummary } from '../ipc';
 import type { ExportDecodeRouting } from './exportDecodeRouting';
-import { hydrateResourceAllocation, resolveResourcePolicy, DEFAULT_RESOURCE_POLICY } from '../../shared/resource-policy';
+import { hydrateResourceAllocation, resolveResourcePolicy, resourceAllocation, DEFAULT_RESOURCE_POLICY } from '../../shared/resource-policy';
 import { thrownFault } from '../../shared/exportFaultError';
 
 describe('export working-set plans', () => {
@@ -83,7 +83,7 @@ describe('metadata preflight admission', () => {
       listener?.({ id: request.id, ...blocked });
       await new Promise<void>((resolve, reject) => { releaseHolder = resolve; queued.set(request.id, reject); });
       queued.delete(request.id);
-      return 0;
+      return { index: 0, alone: false, lean: false };
     });
     const estimateDecoder = vi.fn(async () => 300);
     // Releasing a queued request aborts main's wait, which rejects the invoke.
@@ -107,30 +107,44 @@ describe('metadata preflight admission', () => {
     expect(b.planExport).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ options: [64], nativeEncoder: false }));
     expect(b.estimateDecoder).not.toHaveBeenCalled();
     b.releaseHolder();
-    const plans = await pending;
+    const { plans } = await pending;
     expect(plans[0]!.frameWindows).toHaveProperty('m1');
     expect(b.estimateDecoder).toHaveBeenCalledOnce();
     // The metadata admission is returned once the sources are read.
     expect(b.release).toHaveBeenCalledOnce();
   });
 
-  it('an export that cannot fit even at its lower bound is refused before it queues', async () => {
-    // 1024 MiB target → 409 MiB of work; a 1080p source and a native 1080p
-    // encoder need more than that whatever the coded size and DPB turn out to be.
+  it('sizes the plans by the encoder that will run, and a second set by its low-memory form', async () => {
+    const answer = () => vi.stubGlobal('window', { api: { resources: {
+      planExport: vi.fn(async () => ({ index: 0, alone: false, lean: false })), estimateDecoder: vi.fn(async () => 300), release: vi.fn(), onExportWaiting: () => () => {} } } });
+    answer();
+    const native = { ...input(new AbortController().signal, () => {}), sinkPixFmt: 'yuv420p' as const };
+    const smallest = (plans: { memoryMiB: number }[]) => Math.min(...plans.map(p => p.memoryMiB));
+    const bare = await prepareExportResourcePlans(native);
+    expect(bare.lean).toBeUndefined();
+    const sized = await prepareExportResourcePlans({ ...native, encoder: { memoryMiB: 500, lowMemoryMiB: 200 } });
+    expect(smallest(sized.plans) - smallest(bare.plans)).toBe(500);
+    expect(smallest(sized.plans) - smallest(sized.lean!)).toBe(300);
+    expect(sized.lean!.map(p => p.frameWindows)).toEqual(sized.plans.map(p => p.frameWindows));
+    // An encoder with no low-memory form, or one that saves nothing, has no second set.
+    expect((await prepareExportResourcePlans({ ...native, encoder: { memoryMiB: 500, lowMemoryMiB: null } })).lean).toBeUndefined();
+    expect((await prepareExportResourcePlans({ ...native, encoder: { memoryMiB: 500, lowMemoryMiB: 500 } })).lean).toBeUndefined();
+  });
+
+  it('answers the plans of an export larger than the working allowance: admission decides how it runs', async () => {
+    // 1024 MiB target → 409 MiB of work, less than a 2 GiB encoder alone.
     hydrateResourceAllocation(resolveResourcePolicy({ ...DEFAULT_RESOURCE_POLICY, memory_mib: 1024 }));
     try {
-      const b = bridge();
-      const big = new Map([['m1', { id: 'm1', label: 'clip', path: '/media/clip.mp4', width: 1920, height: 1080 } as unknown as MediaSummary]]);
-      const big1080 = { ...input(new AbortController().signal, () => {}), media: big, routing: undefined, sinkPixFmt: 'yuv420p' as const, outputWidth: 1920, outputHeight: 1080,
-        summary: { ...summary, compositions: { root: { ...summary.compositions.root!, width: 1920, height: 1080 } } } as ProjectSummary };
-      await expect(prepareExportResourcePlans(big1080)).rejects.toThrow(/resource-capacity-exceeded/);
-      expect(b.planExport).not.toHaveBeenCalled();
+      vi.stubGlobal('window', { api: { resources: {
+        planExport: vi.fn(async () => ({ index: 0, alone: false, lean: false })), estimateDecoder: vi.fn(async () => 300), release: vi.fn(), onExportWaiting: () => () => {} } } });
+      const { plans } = await prepareExportResourcePlans({ ...input(new AbortController().signal, () => {}), sinkPixFmt: 'yuv420p' as const, encoder: { memoryMiB: 2048, lowMemoryMiB: null } });
+      expect(Math.min(...plans.map(p => p.memoryMiB))).toBeGreaterThan(resourceAllocation().work_mib);
     } finally { hydrateResourceAllocation(resolveResourcePolicy(DEFAULT_RESOURCE_POLICY)); }
   });
 
   it('a source whose decoder will not open fails as MediaUnreadable naming it; a refused admission keeps its own kind', async () => {
     const answer = (estimateDecoder: () => Promise<number>) => vi.stubGlobal('window', { api: { resources: {
-      planExport: vi.fn(async () => 0), estimateDecoder, release: vi.fn(), onExportWaiting: () => () => {} } } });
+      planExport: vi.fn(async () => ({ index: 0, alone: false, lean: false })), estimateDecoder, release: vi.fn(), onExportWaiting: () => () => {} } } });
     answer(async () => { throw new Error('Invalid data found when processing input'); });
     const failure = await prepareExportResourcePlans(input(new AbortController().signal, () => {})).then(() => null, (e: unknown) => e);
     expect(thrownFault(failure)).toEqual({ error: 'MediaUnreadable', stage: 'decode', media: [{ media_id: 'm1', label: 'clip', path: '/media/clip.mp4' }],

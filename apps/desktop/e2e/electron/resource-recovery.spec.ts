@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchApp, newProject, driveExport, invokeCmd, tmpDir, forceCloseApp, importAndPlaceMedia } from './helpers/driver'
 import { CLOSE_LIMIT_MS } from '../lib/process-cleanup.mjs'
+import { exportAloneReserveMiB } from '../../src/shared/resource-policy'
 
 const addon = fileURLToPath(new URL('../../native/index.js', import.meta.url))
 const media = fileURLToPath(new URL('../fixtures/media/test_1080p_30fps_6s.mp4', import.meta.url))
@@ -152,10 +153,18 @@ test('test cleanup bounds a blocked graceful quit', async () => {
   } finally { forceCloseApp(app) }
 })
 
-test('the minimum target rejects an unfit 1080p export and recovers after a settings edit', async ({}, testInfo) => {
+test('the minimum target rejects a 1080p export the host cannot hold alone and recovers after a settings edit', async ({}, testInfo) => {
   test.setTimeout(120_000)
   const { app, page } = await launchApp()
   try {
+    // The host has nothing to spare past its reserve, so the export cannot
+    // run alone either (ADR 0206) and the Memory target is what decides.
+    const availableMib = exportAloneReserveMiB(await app.evaluate(() => process.getBuiltinModule('os').totalmem()) / 1048576)
+    await app.evaluate((_electron, { addon, availableMib }) => {
+      const native = process.getBuiltinModule('module').createRequire(addon)(addon)
+      const real = native.resourcesMemory
+      native.resourcesMemory = async () => ({ ...await real(), availableMib })
+    }, { addon, availableMib })
     await newProject(page, { parentFolder: tmpDir('weftcut-minimum-target-'), name: 'Minimum target', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
     const imported = await importAndPlaceMedia(page, { mediaAbsPath: media })
     await page.evaluate(mediaId => (window as any).__weftcutTest.waitMediaExportReady({ mediaId }), imported.mediaId)

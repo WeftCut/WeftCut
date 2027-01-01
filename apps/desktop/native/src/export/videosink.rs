@@ -122,6 +122,9 @@ pub struct VideoSinkStartArgs {
     pub output_path: String,
     /// The export's admitted resource plan, resolved by main from the
     /// renderer's token. The sink borrows from it and claims nothing fresh.
+    /// Absent when the request only asks which encoder would run
+    /// (`export_video_encoder`); no plan has that id.
+    #[serde(default)]
     pub finalization_id: u32,
     /// rawvideo input format the renderer packs: "yuv420p" | "yuv420p10le" |
     /// "yuv422p" | "yuv422p10le". Defaults to yuv420p10le when the caller
@@ -153,6 +156,10 @@ pub struct VideoSinkStartArgs {
     /// from every renderer request (`src/main/index.ts`).
     #[serde(default)]
     pub e2e_failing_hardware_encoder: bool,
+    /// The plan was admitted for the low-memory encode
+    /// (`EncoderIntent::low_memory`).
+    #[serde(default)]
+    pub low_memory: bool,
 }
 
 fn default_sink_pix_fmt() -> String {
@@ -293,6 +300,7 @@ fn encoder_intent(args: &VideoSinkStartArgs) -> Result<EncoderIntent, EncodeUnav
         speed: Speed::parse(args.preset.as_deref())?,
         gop_frames: args.gop,
         container: OutputContainer::from_path(Path::new(&args.output_path))?,
+        low_memory: args.low_memory,
     })
 }
 
@@ -347,6 +355,62 @@ pub(crate) fn sink_cmd_args(
     a
 }
 
+/// What `export_video_encoder` answers.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoEncoderAnswer {
+    pub encoder: &'static str,
+    pub hardware: bool,
+    /// The encoder process's working memory, which the sink will claim.
+    #[serde(rename = "memoryMiB")]
+    pub memory_mib: u64,
+    /// What the low-memory encode of the same request would take; absent when
+    /// the codec has none, or when it would save nothing.
+    #[serde(rename = "lowMemoryMiB")]
+    pub low_memory_mib: Option<u64>,
+}
+
+/// The encoder a sink started with `args` would run, asked before the
+/// export's memory is admitted: the plan is sized for this encoder, and the
+/// sink then runs it (`EncoderRegistry::resolve_ahead`).
+pub async fn export_video_encoder(
+    registry: &EncoderRegistry,
+    args: VideoSinkStartArgs,
+    cancellation: &super::cancellation::ExportCancellation,
+) -> Result<VideoEncoderAnswer, String> {
+    cancellation.check().map_err(|e| e.to_string())?;
+    let intent = encoder_intent(&args).map_err(|error| unavailable(&error, &args))?;
+    let plan = registry
+        .resolve_ahead(intent)
+        .await
+        .map_err(|error| unavailable(&error, &args))?;
+    // A cancel does not wait out a second probe.
+    cancellation.check().map_err(|e| e.to_string())?;
+    let memory_mib = plan.memory_mib(args.width, args.height);
+    // A hardware encoder's frames are on the device; there is nothing for
+    // the low-memory encode to give back.
+    let low_memory_mib = if plan.acceleration == SelectedAcceleration::Hardware {
+        None
+    } else {
+        let low = EncoderIntent {
+            low_memory: true,
+            ..intent
+        };
+        registry
+            .resolve(low)
+            .await
+            .ok()
+            .map(|low| low.memory_mib(args.width, args.height))
+            .filter(|low| *low < memory_mib)
+    };
+    Ok(VideoEncoderAnswer {
+        encoder: plan.encoder_name,
+        hardware: plan.acceleration == SelectedAcceleration::Hardware,
+        memory_mib,
+        low_memory_mib,
+    })
+}
+
 #[cfg(test)]
 pub async fn export_video_sink_start(
     state: &VideoSinkState,
@@ -375,21 +439,7 @@ pub async fn export_video_sink_start_cancellable(
     cancellation.check().map_err(|e| e.to_string())?;
     // An active sink here is always stale (single-export invariant); reclaim it.
     reclaim_stale_sink(&state.0).await;
-    let resources = if args.output_path.is_empty() {
-        None
-    } else {
-        Some(tokio::select! {
-        _ = cancellation.cancelled() => return Err("export cancelled".into()),
-        permit = crate::resources::held_by(
-            crate::resources::Holder::new("export"),
-            crate::resources::interactive_export(
-                128 + (u64::from(args.width) * u64::from(args.height) * 32).div_ceil(1024 * 1024),
-                args.finalization_id,
-            ),
-        ) => permit?,
-        })
-    };
-
+    let mut resources = None;
     let mut child_opt: Option<SyncFfmpegChild> = None;
     let mut stdin_opt: Option<FfmpegStdin> = None;
     let mut stderr_temp: Option<std::process::ChildStderr> = None;
@@ -403,6 +453,19 @@ pub async fn export_video_sink_start_cancellable(
             .await
             .map_err(|error| unavailable(&error, &args))?;
         cancellation.check().map_err(|e| e.to_string())?;
+        // Claimed once the encoder is known: what it holds depends on which
+        // one runs. The export's plan was sized by the same figure
+        // (`export_video_encoder`).
+        resources = Some(tokio::select! {
+            _ = cancellation.cancelled() => return Err("export cancelled".into()),
+            permit = crate::resources::held_by(
+                crate::resources::Holder::new("export"),
+                crate::resources::interactive_export(
+                    plan.memory_mib(args.width, args.height),
+                    args.finalization_id,
+                ),
+            ) => permit?,
+        });
         selection = plan.selection.clone();
         info!(
             encoder = plan.encoder_name,
@@ -867,6 +930,74 @@ mod tests {
         );
     }
 
+    /// An export plan of the size the sink claims for `args`, sized the way
+    /// the export sizes its own (`export_video_encoder`).
+    async fn plan_for(registry: &EncoderRegistry, args: &VideoSinkStartArgs) -> u32 {
+        let plan = registry
+            .resolve_ahead(encoder_intent(args).expect("intent"))
+            .await
+            .expect("an encoder");
+        crate::resources::test_export_plan(plan.memory_mib(args.width, args.height))
+    }
+
+    // The answer the export's plan is sized by: the encoder the sink would
+    // run, what its process holds, and the low-memory form where the encoder
+    // has one that holds less.
+    #[tokio::test]
+    async fn the_encoder_question_answers_the_encoder_its_memory_and_the_low_memory_form() {
+        let live = super::super::cancellation::ExportCancellation::default();
+        let software = EncoderRegistry::passing(&["libx264"]);
+        let mut args = args_8bit("h264");
+        args.software = false;
+        let answer = export_video_encoder(&software, args, &live).await.expect("answer");
+        assert_eq!((answer.encoder, answer.hardware), ("libx264", false));
+        let low = answer.low_memory_mib.expect("libx264 has a low-memory form");
+        assert!(low < answer.memory_mib, "{answer:?}");
+        // The names the renderer reads (`VideoEncoderAnswer`, renderer/ipc).
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            serde_json::json!({ "encoder": "libx264", "hardware": false,
+                "memoryMiB": answer.memory_mib, "lowMemoryMiB": low })
+        );
+        // The sink claims the figure the answer gave.
+        let plan = software
+            .resolve(encoder_intent(&args_8bit("h264")).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(plan.memory_mib(1920, 1080), answer.memory_mib);
+
+        let hardware = EncoderRegistry::passing(&["h264_nvenc", "libx264"]);
+        let mut args = args_8bit("h264");
+        args.software = false;
+        let answer = export_video_encoder(&hardware, args, &live).await.expect("answer");
+        assert_eq!((answer.encoder, answer.hardware), ("h264_nvenc", true));
+        assert_eq!(answer.low_memory_mib, None, "a hardware encoder has none");
+
+        let intra = EncoderRegistry::passing(&["dnxhd"]);
+        let mut args = args_8bit("dnxhr");
+        args.pix_fmt = "yuv422p".into();
+        args.profile = Some("hq".into());
+        args.output_path = "C:/tmp/out.mov".into();
+        let answer = export_video_encoder(&intra, args, &live).await.expect("answer");
+        assert_eq!(answer.low_memory_mib, None, "an intra codec has none");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_export_is_not_asked_its_encoder() {
+        let cancelled = super::super::cancellation::ExportCancellation::default();
+        cancelled.cancel();
+        let registry = EncoderRegistry::passing(&["libx264"]);
+        let error = export_video_encoder(&registry, args_8bit("h264"), &cancelled)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "export cancelled");
+        assert_eq!(
+            registry.cached(encoder_intent(&args_8bit("h264")).unwrap()),
+            None,
+            "no probe ran"
+        );
+    }
+
     fn args_10bit() -> VideoSinkStartArgs {
         VideoSinkStartArgs {
             width: 1920,
@@ -888,6 +1019,7 @@ mod tests {
             finalization_id: 0,
             e2e_stalled_encoder_ms: None,
             e2e_failing_hardware_encoder: false,
+            low_memory: false,
         }
     }
 
@@ -912,6 +1044,7 @@ mod tests {
             finalization_id: 0,
             e2e_stalled_encoder_ms: None,
             e2e_failing_hardware_encoder: false,
+            low_memory: false,
         }
     }
 
@@ -1008,7 +1141,7 @@ mod tests {
             .join("encoder-log.mp4")
             .to_string_lossy()
             .into_owned();
-        let plan = crate::resources::test_export_plan(256);
+        let plan = plan_for(&registry, &args).await;
         args.finalization_id = plan;
         let started = export_video_sink_start(&state, &registry, &slot, args)
             .await
@@ -1076,16 +1209,12 @@ mod tests {
             .to_string_lossy()
             .into_owned();
         args.e2e_stalled_encoder_ms = Some(500);
-        let plan = crate::resources::test_export_plan(256);
+        let registry = EncoderRegistry::default();
+        let plan = plan_for(&registry, &args).await;
         args.finalization_id = plan;
-        export_video_sink_start(
-            &state,
-            &EncoderRegistry::default(),
-            &LogBusSlot::new(),
-            args,
-        )
-        .await
-        .expect("start");
+        export_video_sink_start(&state, &registry, &LogBusSlot::new(), args)
+            .await
+            .expect("start");
         let shared = state.0.lock().unwrap().as_ref().unwrap().shared.clone();
         // One 1080p frame, far larger than a pipe buffer.
         let error = video_sink_write(&state, vec![0; 1920 * 1080 * 3 / 2], 0)
@@ -1126,8 +1255,8 @@ mod tests {
         };
 
         let state = VideoSinkState::default();
-        let plan = crate::resources::test_export_plan(256);
         let mut args = start("hardware.mp4", false);
+        let plan = plan_for(&registry, &args).await;
         args.finalization_id = plan;
         let encoder = export_video_sink_start(&state, &registry, &LogBusSlot::new(), args)
             .await
@@ -1146,8 +1275,8 @@ mod tests {
         crate::resources::release_test_export_plan(plan);
 
         let state = VideoSinkState::default();
-        let plan = crate::resources::test_export_plan(256);
         let mut args = start("software.mp4", true);
+        let plan = plan_for(&registry, &args).await;
         args.finalization_id = plan;
         let encoder = export_video_sink_start(&state, &registry, &LogBusSlot::new(), args)
             .await
@@ -1176,8 +1305,8 @@ mod tests {
         };
 
         let state = VideoSinkState::default();
-        let plan = crate::resources::test_export_plan(256);
         let mut cancelled = run(workspace.path().join("cancelled.mp4"));
+        let plan = plan_for(&registry, &cancelled).await;
         cancelled.finalization_id = plan;
         let intent = encoder_intent(&cancelled).unwrap();
         export_video_sink_start(&state, &registry, &LogBusSlot::new(), cancelled)
@@ -1217,7 +1346,7 @@ mod tests {
         args.width = 64;
         args.height = 64;
         args.output_path = output.to_string_lossy().into_owned();
-        let plan = crate::resources::test_export_plan(256);
+        let plan = plan_for(registry, &args).await;
         args.finalization_id = plan;
         export_video_sink_start(&state, registry, &LogBusSlot::new(), args)
             .await
@@ -1316,14 +1445,11 @@ mod tests {
     // the end of the chain; without them FFmpeg refuses the software frames.
     #[test]
     fn sink_cmd_args_uploads_frames_for_a_vaapi_plan() {
-        let plan = EncoderPlan {
-            codec: VideoCodec::H264,
-            bit_depth: BitDepth::Eight,
-            encoder_name: "h264_vaapi",
-            acceleration: SelectedAcceleration::Hardware,
-            ffmpeg_args: vec!["-c:v".into(), "h264_vaapi".into()],
-            selection: None,
-        };
+        let plan = EncoderPlan::for_test(
+            "h264_vaapi",
+            BitDepth::Eight,
+            vec!["-c:v".into(), "h264_vaapi".into()],
+        );
         let argv = sink_cmd_args(&args_10bit(), &plan, 2);
         let s: Vec<String> = argv
             .iter()
@@ -1340,12 +1466,10 @@ mod tests {
     // registry plan is appended verbatim, with no sink-side reinterpretation.
     #[test]
     fn sink_cmd_args_joins_raw_input_to_the_resolved_plan() {
-        let plan = EncoderPlan {
-            codec: VideoCodec::Hevc,
-            bit_depth: BitDepth::Ten,
-            encoder_name: "libx265",
-            acceleration: SelectedAcceleration::Software,
-            ffmpeg_args: vec![
+        let plan = EncoderPlan::for_test(
+            "libx265",
+            BitDepth::Ten,
+            vec![
                 "-c:v".into(),
                 "libx265".into(),
                 "-profile:v".into(),
@@ -1355,8 +1479,7 @@ mod tests {
                 "-tag:v".into(),
                 "hvc1".into(),
             ],
-            selection: None,
-        };
+        );
         let argv = sink_cmd_args(&args_10bit(), &plan, 2);
         let s: Vec<String> = argv
             .iter()
@@ -1419,6 +1542,7 @@ mod tests {
                 finalization_id: 0,
                 e2e_stalled_encoder_ms: None,
                 e2e_failing_hardware_encoder: false,
+                low_memory: false,
             },
         )
         .await

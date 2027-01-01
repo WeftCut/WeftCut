@@ -202,7 +202,11 @@ Native code classifies its own failures where the typed error still exists
 
 A mux failure on a volume with room, and anything else without a kind, stays
 plain text and reads `ExportFailed`. The sink's start answers the encoder it
-runs, and the job record names it as `encoder`.
+runs, and the job record names it as `encoder`. The steps admission took to
+fit the export's memory (running alone, the low-memory encoder;
+[performance-settings.md](performance-settings.md#export-working-set)) are
+the job's `memory_steps`, and the panel says each in a line while the export
+runs and when it is done.
 
 Media is checked twice. At the start gate (`main/exportJobs.ts`), before a
 job exists, main settles the original file of every item the export reads (`poolFiles`, ADR
@@ -224,7 +228,9 @@ sentence for the kind in the UI language, then `detail`; for faults the start
 gate refused together, one such entry per fault, in the gate's order, under
 the first fault's summary. A resource refusal
 (`ResourceBusy`, `ResourceBudget`) says what to wait for or which
-Performance setting to raise. A stalled encoder (`EncoderFailed` at stage
+Performance setting to raise; a `ResourceBudget` with `host` (the export did
+not fit this computer even alone, ADR 0206) says to close other applications
+or export smaller, and offers no settings button. A stalled encoder (`EncoderFailed` at stage
 `stalled`: an ffmpeg child its progress watchdog stopped;
 [architecture.md](architecture.md#3-ffmpeg-never-composites)) reads "The
 encoder stopped responding" and suggests exporting again with **Video

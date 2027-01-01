@@ -70,7 +70,7 @@ Retry; telemetry failure never blocks editing.
 | Workspace copy | Separate serial queue, one thread / 8 MiB; does not wait for transcode slots or the preparation lane. |
 | Interactive | On-demand frames, audio effects, audio export, mux. Waits time out after 15 s; renderer requests fail promptly. |
 | User compute | Transcription audio slice/normalize and description frame sampling (`resources::user_compute`). Ignores the background cap and the playback gate; still blocked by memory pressure, a finishing export, or a full CPU/memory budget. While it waits no new background claim is admitted; running derivatives are never interrupted (a killed proxy has no resume). Waits at most 60 s (`USER_COMPUTE_WAIT`; interactive's 15 s fails routinely behind a transcode or a mux), then fails with `resource-capacity-exceeded:` naming the rule (`memory` / `finalization` / `budget`, also the queued job's reason). 128 MiB; frame sampling holds one admission across all its frames. |
-| Export admission | The whole export working set at once, after a 64 MiB metadata preflight admitted the same way ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)). Waits with no deadline until admitted or cancelled (the job reads `queued` with the holders); only a set larger than the working allowance refuses at once. While it waits no new background claim is admitted; running derivatives keep their leases. |
+| Export admission | The whole export working set at once, after a 64 MiB metadata preflight admitted the same way ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)). Waits with no deadline until admitted or cancelled (the job reads `queued` with the holders). A set larger than the working allowance steps down before it is refused (below). While it waits no new background claim is admitted; running derivatives keep their leases. |
 | Export finalization | Stream-copy tail reserved before encoding and lent to production; runs ahead of new compute; ordinary process-tree pressure does not block it, critical host memory does ([ADR 0104](adr/0104-export-finalization-retains-admission-and-encoded-files.md)). |
 
 Resident decoders keep memory leases and per-session thread caps but no
@@ -86,10 +86,42 @@ WebCodecs export reserves a fixed per-source window before opening a decoder:
 4 bytes/pixel of coded size (8 for the 10-bit lane). Pending packets, live
 pictures and async copies share the 24 credits; consumption returns them.
 Planning blocks split at source activation on the output frame grid, so
-sequential clips never hold simultaneous decoder windows. The 1 GiB memory
-floor does not guarantee 1080p export: it projects to 409 MiB of work, while a
-1080p/8-bit window (381 MiB) plus the composition worker (128 MiB) needs 509 MiB.
-Refusal reports recovery options; it never lowers output quality.
+sequential clips never hold simultaneous decoder windows.
+
+The encoder's share is what the encoder that will run holds
+(`encoder_memory_mib`, `native/src/export/encoder_registry.rs`): the renderer
+asks the registry which encoder the export gets before it sizes the plans, and
+the sink claims the same figure once it has resolved it. The figures are
+measured per encoder kind, bit depth and speed
+([notes](notes/export-encoder-memory-2027-01.md)): at 4K about 0.25 GiB for
+VideoToolbox, 0.85 GiB for NVENC, 2.1 GiB for libx264 and 3.9 GiB for 10-bit
+libx265.
+
+A working set the working allowance cannot hold steps down before it is
+refused ([ADR 0206](adr/0206-an-export-steps-down-before-it-is-refused.md);
+`main/exportAdmission.ts`). In order:
+
+| Step | Sized against | Output |
+| --- | --- | --- |
+| As asked | the working allowance | as asked |
+| Alone | the host's available memory now, less a reserve of RAM / 8 (1–4 GiB) | as asked |
+| Low-memory encoder | the working allowance | same codec, size and rate control; compresses less well |
+| Low-memory encoder, alone | as Alone | as above |
+
+An export alone holds a lease larger than the ledger, so no fresh claim is
+admitted until it ends and preview stays suspended whatever **Preview during
+export** says. App pressure does not refuse it; critical host memory does;
+running background work whose memory would make the difference is waited for
+(`queued`, with the holders). It
+may exceed the Memory target, also one set by hand: the reserve is what
+protects the host. The low-memory encoder is the codec's software encoder
+without look-ahead (`-tune zerolatency` for libx264 and libx265,
+`-lag-in-frames 0` on libaom for AV1); hardware encoders, ProRes and DNxHR
+have none. The job lists the steps it took as `memory_steps`, and the export
+panel says them. A refusal after the last step names the limit that refused:
+the Memory target when the steps alone were not available (host memory
+unknown), else the host (`ResourceBudget` with `host`), whose fix is a smaller
+frame or closing other applications.
 
 Export suspends preview and releases its idle decoder leases before
 preparation; waiting for the worker to start instead can deadlock encoder

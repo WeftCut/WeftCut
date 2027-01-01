@@ -16,7 +16,7 @@ import { failedState, type ExportState } from '../panels/ExportPanel';
  * job is active when it runs, and each job is reported terminal once: main
  * may answer before its status event arrives, and by then the next job can be
  * active. */
-export function createExportJobController(deps: Omit<Parameters<typeof createExportRunner>[0], 'publish' | 'cancel' | 'onEncoder'> & {
+export function createExportJobController(deps: Omit<Parameters<typeof createExportRunner>[0], 'publish' | 'cancel' | 'onEncoder' | 'onMemorySteps'> & {
   onBegin: (request: ExportRun) => void;
   /** Every job record main publishes, as it arrives (never batched into a render). */
   onJob?: (job: ExportJob) => void;
@@ -52,6 +52,9 @@ export function createExportJobController(deps: Omit<Parameters<typeof createExp
     publish: () => invoke<string>('export_job_publish', args(active!)),
     onEncoder: encoder => {
       if (active && !ended.has(active.job_id)) void invoke('export_job_update', { ...args(active), update: { encoder } }).catch(reportError);
+    },
+    onMemorySteps: memory_steps => {
+      if (active && !ended.has(active.job_id)) void invoke('export_job_update', { ...args(active), update: { memory_steps } }).catch(reportError);
     },
     onState: next => {
       state = next; display();

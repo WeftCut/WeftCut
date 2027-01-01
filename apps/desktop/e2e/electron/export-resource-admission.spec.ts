@@ -8,7 +8,9 @@ import { launchApp, newProject, driveExport, importAndPlaceMedia, invokeCmd, tmp
 import { exportDecoderMiB, EXPORT_FRAME_WINDOW } from '../../src/shared/export-resources'
 import { mergeSettings } from '../../src/shared/exportSettings'
 import { exportTerminal, type ExportJob } from '../../src/shared/exportJob'
+import { exportAloneReserveMiB } from '../../src/shared/resource-policy'
 
+const addon = fileURLToPath(new URL('../../native/index.js', import.meta.url))
 const MEDIA = process.env.WEFTCUT_TEST_MEDIA || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/media')
 
 test('resource rejection explains recovery and opens performance settings without changing the budget', async ({}, testInfo) => {
@@ -481,4 +483,83 @@ test('background export keeps review available and preserves output across Previ
       await app.close()
     }
   }
+})
+
+// ADR 0206. The working allowance of the smallest Memory target holds no
+// 1080p export, so every run here is past it. What the host can spare is the
+// spec's to say: the memory reading main takes before an export alone.
+test('an export past the working allowance runs alone, then with the low-memory encoder, and is refused only when neither fits', async () => {
+  test.setTimeout(420_000)
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, { parentFolder: tmpDir('weftcut-steps-'), name: 'Steps', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
+    const media = await importAndPlaceMedia(page, { mediaAbsPath: path.join(MEDIA, 'test_1080p_30fps_6s.mp4') })
+    await page.evaluate(mediaId => (window as any).__weftcutTest.waitMediaExportReady({ mediaId }), media.mediaId)
+    await invokeCmd(page, 'app_settings_set', { patch: { resource_policy: { memory_mib: 1024 } } })
+    const reserve = exportAloneReserveMiB(await app.evaluate(() => process.getBuiltinModule('os').totalmem()) / 1048576)
+    const spare = (mib: number) => app.evaluate((_electron, { addon, availableMib }) => {
+      const native = process.getBuiltinModule('module').createRequire(addon)(addon)
+      const real = ((globalThis as any).__hostMemory ??= native.resourcesMemory)
+      native.resourcesMemory = async () => ({ ...await real(), availableMib })
+    }, { addon, availableMib: mib + reserve })
+    await app.evaluate(({ ipcMain }) => {
+      const plan = ipcMain._invokeHandlers.get('resources:plan-export')!
+      const asked: { options: number[]; lean?: number[] }[] = []
+      ;(globalThis as any).__plansAsked = asked
+      ipcMain._invokeHandlers.set('resources:plan-export', (event: any, request: any) => {
+        asked.push({ options: request.options, lean: request.lean })
+        return plan(event, request)
+      })
+    })
+    const outDir = tmpDir('weftcut-steps-out-')
+    const run = async (name: string) => {
+      const output = path.join(outDir, name)
+      const { job_id } = await invokeCmd<ExportJob>(page, 'export_job_start', {
+        output_path: output, on_conflict: 'fail',
+        settings: mergeSettings({ encoderEngine: 'native', hwAccel: 'software', includeAudio: false }),
+      })
+      const status = () => invokeCmd<ExportJob>(page, 'export_job_status', { job_id })
+      await expect.poll(async () => exportTerminal((await status()).state), { timeout: 170_000 }).toBe(true)
+      return { job: await status(), output }
+    }
+    const stream = (file: string) => {
+      const probe = spawnSync(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-count_frames',
+        '-show_entries', 'stream=has_b_frames,nb_read_frames,width,height', '-of', 'json', file], { encoding: 'utf8' })
+      if (probe.status !== 0) throw new Error(`ffprobe failed on ${file}: ${probe.error?.message ?? probe.stderr}`)
+      return JSON.parse(probe.stdout).streams[0] as { has_b_frames: number; nb_read_frames: string; width: number; height: number }
+    }
+    const panel = page.locator('.export-progress-panel')
+
+    // Nothing to spare: no step fits, and the refusal names the host.
+    await spare(0)
+    const refused = await run('refused.mp4')
+    expect(refused.job.state).toBe('failed')
+    expect(refused.job.error).toMatchObject({ error: 'ResourceBudget', host: true })
+    expect(refused.job.memory_steps).toBeUndefined()
+    await expect(panel.locator('.export-progress-status')).toContainText("doesn't have enough free memory")
+    await expect(panel.getByRole('button', { name: 'Open settings', exact: true })).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    const { options, lean } = (await app.evaluate(() => (globalThis as any).__plansAsked as { options: number[]; lean?: number[] }[])).at(-1)!
+    expect(lean, 'a software encoder has a low-memory form').toBeDefined()
+    expect(Math.min(...lean!)).toBeLessThan(Math.min(...options))
+
+    // Room for the export as asked: it runs alone and the file is unchanged.
+    await spare(Math.max(...options))
+    const alone = await run('alone.mp4')
+    expect(alone.job.state, JSON.stringify(alone.job.error)).toBe('completed')
+    expect(alone.job.memory_steps).toEqual(['alone'])
+    await expect(panel).toContainText('Preview stays paused')
+    await panel.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    const asAsked = stream(alone.output)
+    expect(asAsked).toMatchObject({ width: 1920, height: 1080, nb_read_frames: '180' })
+    expect(asAsked.has_b_frames, 'the default encode reorders frames').toBeGreaterThan(0)
+
+    // Room for the low-memory plans only: same picture, no reordered frames.
+    await spare(Math.min(...lean!))
+    const low = await run('low.mp4')
+    expect(low.job.state, JSON.stringify(low.job.error)).toBe('completed')
+    expect(low.job.memory_steps).toEqual(['alone', 'low_memory_encoder'])
+    await expect(panel).toContainText('Encoding with less memory')
+    expect(stream(low.output)).toMatchObject({ width: 1920, height: 1080, nb_read_frames: '180', has_b_frames: 0 })
+  } finally { await app.close() }
 })

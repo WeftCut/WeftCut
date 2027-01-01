@@ -12,7 +12,10 @@ import {
   exportProjectAudioOnly,
   exportVideoSinkCancel,
   exportVideoSinkFinish,
+  exportVideoEncoder,
   exportVideoSinkStart,
+  type VideoEncoderAnswer,
+  type VideoSinkStartArgs,
   MEDIA_JOB_EVENTS,
   muxExport,
   EXPORT_MUX_WAIT,
@@ -29,7 +32,7 @@ import { runExport, type RunExportResult } from "../render/worker/runExport";
 import { referencedVideoMediaIds } from "../render/activeVideoLayers";
 import { classifyWebcodecsDecodability } from "../render/decoder/probeSourceDecodable";
 import { resolveDecode } from "../render/decodeRoute";
-import { resolveEncodeTarget, type EncodeTarget } from "../render/encodeTarget";
+import { resolveEncodeTarget, type EncodeTarget, type NativeTarget } from "../render/encodeTarget";
 import {
   cannotDraw,
   drawNeeds,
@@ -76,7 +79,7 @@ import { rootCompositionOf, useProjectStore } from "../state/projectStore";
 
 import type { TFunction } from 'i18next';
 import { EXPORT_AUDIO_MIX_MIB, type ExportResourceBlock } from "../../shared/export-resources";
-import type { ExportRun } from '../../shared/exportJob';
+import type { ExportMemoryStep, ExportRun } from '../../shared/exportJob';
 /// The media a fault names, as the project store knows it.
 function faultMedia(id: string): FaultMedia {
   const m = useProjectStore.getState().mediaById.get(id);
@@ -154,6 +157,9 @@ export function createExportRunner(deps: {
   capability?: () => Promise<RendererCapability>;
   /// The video encoder the export runs, once chosen, for the job record.
   onEncoder?: (encoder: FaultEncoder) => void;
+  /// The export did not fit beside the editor and stepped down to fit
+  /// (`ExportJob.memory_steps`).
+  onMemorySteps?: (steps: ExportMemoryStep[]) => void;
 }) {
   const { proxyStateRef, decodeProbeMemo, t } = deps;
   const render = deps.render ?? runExport;
@@ -321,7 +327,7 @@ export function createExportRunner(deps: {
       for (const t of times) {
         if (signal.aborted) throw new Error("render cancelled");
         const range = { startUs: t, endUs: t + frameUs };
-        const plans = await prepareExportResourcePlans({
+        const { plans } = await prepareExportResourcePlans({
           summary, media: useProjectStore.getState().mediaById, routing: gate.decodeRouting, ...range,
           bitDepth: 8, sinkPixFmt: null, outputWidth: comp.width, outputHeight: comp.height, signal,
         });
@@ -649,15 +655,92 @@ export function createExportRunner(deps: {
         codec: settings.codec, bit_depth: settings.bitDepth, width: dims.width, height: dims.height,
       });
 
+      /// The native sink's request, less the admitted plan it starts under.
+      const sinkRequest = (native: NativeTarget): Omit<VideoSinkStartArgs, "finalizationToken" | "lowMemory"> => ({
+        width: dims.width,
+        height: dims.height,
+        fpsNum,
+        fpsDen,
+        codec: settings.codec,
+        pixFmt: native.pixFmt,
+        bitrate: computeBitrate(settings, dims.width, dims.height, outFps),
+        cbr: settings.rateMode === "cbr",
+        // Peak/buffer ride the same *Applies predicates the dialog shows the
+        // fields under, so what the encoder receives is exactly what the user
+        // could see and edit — an inert-but-persisted value (a VBR peak left
+        // behind after switching to CBR) never leaks into the argv.
+        ...(maxBitrateApplies(settings) && settings.maxBitrate != null
+          ? { maxBitrate: settings.maxBitrate }
+          : {}),
+        ...(bufferSizeApplies(settings) && settings.bufferSize != null
+          ? { bufferSize: settings.bufferSize }
+          : {}),
+        gop: gopFrames(settings.keyframeIntervalSec, outFps),
+        software:
+          settings.hwAccel === "software" || settings.rateMode === "quality",
+        ...(settings.rateMode === "quality" && !isIntermediateCodec(settings.codec)
+          ? { crf: settings.crf ?? defaultCrf(settings.codec) }
+          : {}),
+        preset: settings.preset,
+        ...(settings.codec === "prores" ? { profile: settings.proresProfile } : {}),
+        ...(settings.codec === "dnxhr" ? { profile: settings.dnxhrProfile } : {}),
+        outputPath: tempVideoPath,
+      });
+      /// The native encoder cannot run. Under `auto`, on a combination
+      /// WebCodecs can take (8-bit, non-intermediate), the user may consent to
+      /// that encoder instead — never a silent swap. True when the export
+      /// goes on, on WebCodecs; false when it has ended (failed, declined or
+      /// cancelled). Pinned-native, 10-bit and intermediate-codec failures
+      /// keep the native fault.
+      const nativeEncoderFailed = async (e: unknown): Promise<boolean> => {
+        if (exportController.signal.aborted) { setExportState(null); return false; }
+        const msg = e instanceof Error ? e.message : String(e);
+        const nativeFault = decodeExportFault(e, videoEncode(), "native encoder start");
+        console.error("[weftcut/pixi] video sink start failed:", e);
+        const canFallBack =
+          !agent && settings.rateMode !== "quality" && settings.encoderEngine === "auto" &&
+          !isIntermediateCodec(settings.codec) &&
+          settings.bitDepth === 8;
+        if (isResourceCapacityError(msg) || !canFallBack || !window.confirm(t("export_dialog.native_unavailable_fallback"))) {
+          fail(nativeFault);
+          return false;
+        }
+        const fallbackOk = await smokeEncode(
+          settings.codec as WebCodecsCodecId,
+          dims.width,
+          dims.height,
+          outFps,
+        );
+        // Neither engine can write it: the native start's words stay the detail.
+        if (!fallbackOk) {
+          fail({ error: "EncoderUnavailable", engine: null, codec: settings.codec, bit_depth: settings.bitDepth, ...(nativeFault.detail ? { detail: nativeFault.detail } : {}) });
+          return false;
+        }
+        target = {
+          engine: "webcodecs",
+          workerCodec: settings.codec as WebCodecsCodecId,
+        };
+        nativeSink = false;
+        sinkTarget = null;
+        return true;
+      };
+
       setExportState({ kind: "preparing", labels: [t("export.plan_resources")], message: t("export.plan_resources"), onCancel });
+      // Which native encoder will run, asked before the plan: what it holds
+      // depends on the encoder, so the plan is sized for that one.
+      let encoderMemory: VideoEncoderAnswer | undefined;
+      if (sinkTarget) {
+        try { encoderMemory = await exportVideoEncoder(sinkRequest(sinkTarget)); }
+        catch (e) { if (!await nativeEncoderFailed(e)) return; }
+      }
       const resourcePlans = await prepareExportResourcePlans({
         summary, media: useProjectStore.getState().mediaById,
         routing: decodeRouting, ...exportRange, bitDepth: compositeBitDepth(settings), sinkPixFmt: sinkTarget?.pixFmt ?? null,
         outputWidth: dims.width, outputHeight: dims.height, signal: exportController.signal, waiting: onQueued,
-        audio: settings.audio.include,
+        audio: settings.audio.include, ...(sinkTarget && encoderMemory ? { encoder: encoderMemory } : {}),
       });
 
-      const finalizationReservation = await admitExportResources(resourcePlans, nativeSink, exportController.signal, onQueued);
+      const finalizationReservation = await admitExportResources(resourcePlans.plans, nativeSink, exportController.signal, onQueued, resourcePlans.lean);
       releaseFinalization = finalizationReservation.release;
       if (queued) setExportState({ kind: "preparing", labels: [], onCancel });
 
@@ -686,76 +769,18 @@ export function createExportRunner(deps: {
         try {
           sinkEncoder = await exportVideoSinkStart({
             finalizationToken: finalizationReservation.token,
-            width: dims.width,
-            height: dims.height,
-            fpsNum,
-            fpsDen,
-            codec: settings.codec,
-            pixFmt: sinkTarget.pixFmt,
-            bitrate: computeBitrate(settings, dims.width, dims.height, outFps),
-            cbr: settings.rateMode === "cbr",
-            // Peak/buffer ride the same *Applies predicates the dialog shows the
-            // fields under, so what the encoder receives is exactly what the user
-            // could see and edit — an inert-but-persisted value (a VBR peak left
-            // behind after switching to CBR) never leaks into the argv.
-            ...(maxBitrateApplies(settings) && settings.maxBitrate != null
-              ? { maxBitrate: settings.maxBitrate }
-              : {}),
-            ...(bufferSizeApplies(settings) && settings.bufferSize != null
-              ? { bufferSize: settings.bufferSize }
-              : {}),
-            gop: gopFrames(settings.keyframeIntervalSec, outFps),
-            software:
-              settings.hwAccel === "software" || settings.rateMode === "quality",
-            ...(settings.rateMode === "quality" && !isIntermediateCodec(settings.codec)
-              ? { crf: settings.crf ?? defaultCrf(settings.codec) }
-              : {}),
-            preset: settings.preset,
-            ...(settings.codec === "prores" ? { profile: settings.proresProfile } : {}),
-            ...(settings.codec === "dnxhr" ? { profile: settings.dnxhrProfile } : {}),
-            outputPath: tempVideoPath,
+            ...sinkRequest(sinkTarget),
+            ...(finalizationReservation.lean ? { lowMemory: true } : {}),
           });
         } catch (e) {
-          if (exportController.signal.aborted) { setExportState(null); return; }
-          const msg = e instanceof Error ? e.message : String(e);
-          const nativeFault = decodeExportFault(e, videoEncode(), "native encoder start");
-          console.error("[weftcut/pixi] video sink start failed:", e);
-          // Native encoder unavailable under `auto`, on a combo WebCodecs can
-          // actually take (8-bit, non-intermediate): offer an explicit-consent
-          // fallback instead of hard-erroring — never a silent encoder swap.
-          // Pinned-native / 10-bit / intermediate-codec failures, and a
-          // declined dialog, keep the original hard error.
-          const canFallBack =
-            !agent && settings.rateMode !== "quality" && settings.encoderEngine === "auto" &&
-            !isIntermediateCodec(settings.codec) &&
-            settings.bitDepth === 8;
-          if (
-            !isResourceCapacityError(msg) && canFallBack &&
-            window.confirm(t("export_dialog.native_unavailable_fallback"))
-          ) {
-            const fallbackOk = await smokeEncode(
-              settings.codec as WebCodecsCodecId,
-              dims.width,
-              dims.height,
-              outFps,
-            );
-            // Neither engine can write it: the native start's words stay the detail.
-            if (!fallbackOk) {
-              fail({ error: "EncoderUnavailable", engine: null, codec: settings.codec, bit_depth: settings.bitDepth, ...(nativeFault.detail ? { detail: nativeFault.detail } : {}) });
-              return;
-            }
-            target = {
-              engine: "webcodecs",
-              workerCodec: settings.codec as WebCodecsCodecId,
-            };
-            nativeSink = false;
-            sinkTarget = null;
-          } else {
-            fail(nativeFault);
-            return;
-          }
+          if (!await nativeEncoderFailed(e)) return;
         }
       }
+      // Said once the encoder runs: a WebCodecs fallback from the low-memory
+      // step encodes as usual.
+      const memorySteps = [...(finalizationReservation.alone ? ["alone" as const] : []),
+        ...(finalizationReservation.lean && nativeSink ? ["low_memory_encoder" as const] : [])];
+      if (memorySteps.length) deps.onMemorySteps?.(memorySteps);
       deps.onEncoder?.(videoEncode().encoder!);
       // `target`/`nativeSink` are final past this point (the only reassignment
       // is the fallback retry above) — safe to read `target` while building the
@@ -820,7 +845,8 @@ export function createExportRunner(deps: {
         await writeFile(tempVideoPath, new Uint8Array(data), { append: true });
       };
 
-      if (background) resumePreview();
+      // An export admitted alone holds the memory the preview would take.
+      if (background && !finalizationReservation.alone) resumePreview();
       onProgress(0, 1);
       let result: RunExportResult;
       try {
