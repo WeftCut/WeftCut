@@ -2122,6 +2122,7 @@ const enUS = {
     resource_host: "This computer doesn't have enough free memory for this export, even running alone. Close other applications, or export at a smaller size, then retry.",
     memory_alone: "Preview stays paused: this export needs the memory it would use.",
     memory_low_encoder: "Encoding with less memory: the file compresses less well than usual.",
+    memory_low_encoder_done: "Encoded with less memory: the file compresses less well than usual.",
     resource_pressure: "Available memory is low. Close other applications or wait for memory to recover, then retry.",
 
     title: "Export",

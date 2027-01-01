@@ -566,7 +566,8 @@ test('an export past the working allowance runs alone, then with the low-memory 
     const alone = await run('alone.mp4')
     expect(alone.job.state, JSON.stringify(alone.job.error)).toBe('completed')
     expect(alone.job.memory_steps).toEqual(['alone'])
-    await expect(panel).toContainText('Preview stays paused')
+    // Preview is back and the file is as asked: the finished panel has nothing to add.
+    await expect(panel).not.toContainText('Preview stays paused')
     await panel.getByRole('button', { name: 'Dismiss', exact: true }).click()
     const asAsked = stream(alone.output)
     expect(asAsked).toMatchObject({ width: 1920, height: 1080, nb_read_frames: '180' })
@@ -577,7 +578,7 @@ test('an export past the working allowance runs alone, then with the low-memory 
     const low = await run('low.mp4')
     expect(low.job.state, JSON.stringify(low.job.error)).toBe('completed')
     expect(low.job.memory_steps).toEqual(['alone', 'low_memory_encoder'])
-    await expect(panel).toContainText('Encoding with less memory')
+    await expect(panel).toContainText('Encoded with less memory')
     expect(stream(low.output)).toMatchObject({ width: 1920, height: 1080, nb_read_frames: '180', has_b_frames: 0 })
   } finally { await app.close() }
 })

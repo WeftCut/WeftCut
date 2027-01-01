@@ -124,7 +124,8 @@ makes an export hold more. The low-memory encoder is the codec's software encode
 without look-ahead (`-tune zerolatency` for libx264 and libx265,
 `-lag-in-frames 0` on libaom for AV1); hardware encoders, ProRes and DNxHR
 have none. The job lists the steps it took as `memory_steps`, and the export
-panel says them. A refusal after the last step names the limit that refused:
+panel says them while it runs (the finished export keeps the low-memory
+encoder's line). A refusal after the last step names the limit that refused:
 the Memory target when the steps alone were not available (host memory
 unknown), else the host (`ResourceBudget` with `host`), whose fix is a smaller
 frame or closing other applications.

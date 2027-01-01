@@ -187,8 +187,8 @@ export function ExportPanel({
             {stalled && <p className="export-progress-detail">{t(retryable ? "export.retry_hint" : "export.encoder_stalled_hint")}</p>}
           </div>
         )}
-        {memorySteps.includes("alone") && <p className="export-progress-detail">{t("export.memory_alone")}</p>}
-        {memorySteps.includes("low_memory_encoder") && <p className="export-progress-detail">{t("export.memory_low_encoder")}</p>}
+        {memorySteps.includes("alone") && state.kind !== "complete" && <p className="export-progress-detail">{t("export.memory_alone")}</p>}
+        {memorySteps.includes("low_memory_encoder") && <p className="export-progress-detail">{t(state.kind === "complete" ? "export.memory_low_encoder_done" : "export.memory_low_encoder")}</p>}
         {filename && (
           <div className="export-destination">
             <p className="export-output-name">{filename}</p>

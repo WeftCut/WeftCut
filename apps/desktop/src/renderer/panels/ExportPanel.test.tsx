@@ -264,7 +264,8 @@ describe("ExportPanel resource refusal", () => {
 });
 
 // The steps admission took to fit the export (ADR 0206) are said while it
-// runs and when it is done, each in its own line.
+// runs, each in its own line. The finished export keeps the one that changed
+// the file.
 describe("ExportPanel memory steps", () => {
   const job = (memory_steps?: ExportMemoryStep[]) =>
     ({ job_id: "j", state: "running", phase: "encoding", filename: "final.mp4", output_path: OUTPUT, settings: DEFAULT_EXPORT_SETTINGS, memory_steps }) as unknown as NonNullable<ExportState["job"]>;
@@ -281,10 +282,16 @@ describe("ExportPanel memory steps", () => {
     for (const line of said) expect(screen.getByText(line)).toBeTruthy();
     for (const line of unsaid) expect(screen.queryByText(line)).toBeNull();
   });
-  it("still says them on the finished export, in zh-CN too", async () => {
+  it("the finished export says how the file was encoded, not that preview was paused", () => {
+    render(<ExportPanel state={{ ...COMPLETE, job: job(["alone", "low_memory_encoder"]) }} onClose={vi.fn()} />);
+    expect(screen.getByText(/Encoded with less memory/)).toBeTruthy();
+    expect(screen.queryByText(/Preview stays paused/)).toBeNull();
+    expect(screen.queryByText(/Encoding with less memory/)).toBeNull();
+  });
+  it("says it in zh-CN too", async () => {
     await i18n.changeLanguage("zh-CN");
     render(<ExportPanel state={{ ...COMPLETE, job: job(["low_memory_encoder"]) }} onClose={vi.fn()} />);
-    expect(screen.getByText(/低内存方式编码/)).toBeTruthy();
+    expect(screen.getByText(/已以低内存方式编码/)).toBeTruthy();
   });
 });
 

@@ -209,8 +209,9 @@ plain text and reads `ExportFailed`. The sink's start answers the encoder it
 runs, and the job record names it as `encoder`. The steps admission took to
 fit the export's memory (running alone, the low-memory encoder;
 [performance-settings.md](performance-settings.md#export-working-set)) are
-the job's `memory_steps`, and the panel says each in a line while the export
-runs and when it is done.
+the job's `memory_steps`. The panel says each in a line while the export
+runs; the finished export keeps the line for the low-memory encoder, the step
+that changed the file.
 
 Media is checked twice. At the start gate (`main/exportJobs.ts`), before a
 job exists, main settles the original file of every item the export reads (`poolFiles`, ADR

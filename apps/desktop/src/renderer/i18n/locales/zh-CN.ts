@@ -1905,6 +1905,7 @@ const zhCN: Resources = {
     resource_host: "即使单独运行，这台电脑的空闲内存也不足以完成此导出。请关闭其他应用，或减小导出尺寸后重试。",
     memory_alone: "预览保持暂停：这次导出需要用到预览占用的内存。",
     memory_low_encoder: "正在以低内存方式编码：文件的压缩效率会比平时低。",
+    memory_low_encoder_done: "已以低内存方式编码：文件的压缩效率比平时低。",
     resource_pressure: "当前可用内存不足。请关闭其他应用，或等待内存恢复后重试。",
 
     title: "导出",
