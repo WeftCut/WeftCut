@@ -33,6 +33,9 @@ test('host memory telemetry admits runtime archive extraction under default reso
     const status = await page.evaluate(() => window.api.resources.status())
     await testInfo.attach('memory-telemetry', { body: JSON.stringify(status), contentType: 'application/json' })
     expect(status.available_memory_mib).toBeGreaterThan(0)
+    // The kernel's own verdict reaches the status on macOS; no other system gives one.
+    if (process.platform === 'darwin') expect(['normal', 'warning', 'critical']).toContain(status.host_pressure)
+    else expect(status.host_pressure).toBeUndefined()
     await expect.poll(async () => (await page.evaluate(() => window.api.resources.status())).pressure).toBe('normal')
     // Archive extraction is deliberately main-only. Call the native backend
     // in main, sharing the same process-wide governor as the download queue.

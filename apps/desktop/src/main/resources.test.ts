@@ -84,3 +84,44 @@ it('re-evaluates fresh app usage against a changed memory target', () => {
   expect(pressure.update(2500, 2304, 2048)).toBe(true);
   expect(pressure.update(null, 4096, null)).toBe(false);
 });
+
+it('is critical while the system says so, whatever the page counts read', () => {
+  const pressure = createMemoryPressure();
+  expect(pressure.update(510, 2304, 6000, 'critical')).toBe(true);
+  expect(pressure.critical()).toBe(true);
+  expect(pressure.hostPressure()).toBe('critical');
+  // The verdict ends with the next one: it has no threshold to recover past.
+  expect(pressure.update(510, 2304, 6000, 'normal')).toBe(false);
+  expect(pressure.critical()).toBe(false);
+});
+
+it('reports a system warning without refusing anything', () => {
+  const pressure = createMemoryPressure();
+  expect(pressure.update(510, 2304, 6000, 'warning')).toBe(false);
+  expect(pressure.critical()).toBe(false);
+  expect(pressure.hostPressure()).toBe('warning');
+});
+
+it('keeps scarce available memory critical under a normal system verdict', () => {
+  const pressure = createMemoryPressure();
+  expect(pressure.update(510, 2304, 200, 'normal')).toBe(true);
+  expect(pressure.critical()).toBe(true);
+});
+
+it('holds the last system verdict over a missing sample and drops it when stale', () => {
+  let at = 0;
+  const pressure = createMemoryPressure(() => at);
+  pressure.update(510, 2304, 6000, 'critical');
+  at = MEMORY_SAMPLE_TTL_MS - 1;
+  expect(pressure.update(510, 2304, 6000, null)).toBe(true);
+  at = MEMORY_SAMPLE_TTL_MS;
+  expect(pressure.update(510, 2304, 6000, null)).toBe(false);
+  expect(pressure.critical()).toBe(false);
+  expect(pressure.hostPressure()).toBeNull();
+});
+
+it('takes a level it does not know for no verdict', () => {
+  const pressure = createMemoryPressure();
+  expect(pressure.update(510, 2304, 6000, 'urgent')).toBe(false);
+  expect(pressure.hostPressure()).toBeNull();
+});

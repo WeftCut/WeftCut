@@ -103,12 +103,17 @@ export function rendererResourceShare(): number { return rendererShare; }
  *  (`resources::HolderUse`): the work's kind (a derivative job's name,
  *  `export`, `editor`, `model`, …) and the media it works on. */
 export interface ResourceHolder { kind: string; media_id?: string; mib: number; threads: number }
+/** What the operating system says of the host's memory, where it says
+ *  anything: the macOS kernel's pressure level. */
+export type HostPressure = 'normal' | 'warning' | 'critical';
 export interface ResourceStatus {
   /** What holds the reserved budget, largest first. */
   holders?: ResourceHolder[];
   memory_mib: number | null;
   /** Host RAM available for use, including reclaimable pages. */
   available_memory_mib?: number;
+  /** Absent where the system gives no verdict, and while none is fresh. */
+  host_pressure?: HostPressure;
   memory_scope: 'electron' | 'process-tree' | 'unavailable';
   pressure: 'normal' | 'constrained';
   active: number;

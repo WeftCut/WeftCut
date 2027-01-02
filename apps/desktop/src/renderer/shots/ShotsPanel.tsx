@@ -64,8 +64,7 @@ import {
   openComposition,
   useCompositionAnchorStore,
 } from "../state/compositionAnchorStore";
-import { jumpToTimeUs } from "../state/navigation";
-import { focusedRootUs } from "../state/playheadProjection";
+import { jumpFocusedLocalUs } from "../state/navigation";
 import {
   compositionOrRoot,
   useGroupOrdinals,
@@ -1198,16 +1197,15 @@ function useShotSubject(): {
   return { layer, composition };
 }
 
-/// Park the film on a shot's start, in the composition the CLIP lives in: enter
-/// that timeline first — a seek means nothing on another one — then project its
-/// local start up through the anchor the open just gave it. A clip inside a
-/// Group therefore seeks on the Group's clock, not the root's. The two steps
-/// the Marker Panel's rows already take.
+/// Park the playhead on a shot's start, in the composition the CLIP lives in:
+/// enter that timeline first — a seek means nothing on another one — then seek
+/// its local start. A clip inside a Group therefore seeks on the Group's clock,
+/// not the root's. The two steps the Marker Panel's rows already take.
 function activateShotRow(compositionId: string, tStartUs: number): void {
   if (compositionId !== focusedCompositionId() && !openComposition(compositionId, null)) {
     return;
   }
-  jumpToTimeUs(focusedRootUs(tStartUs));
+  jumpFocusedLocalUs(tStartUs);
 }
 
 export function ShotsPanel() {

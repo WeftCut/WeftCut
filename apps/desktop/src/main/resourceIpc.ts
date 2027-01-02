@@ -106,10 +106,11 @@ export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceS
   let sampling = false;
   let lastDiagnostic = 0;
   const publishMemory = (memory?: ResourceMemorySample) => {
-    const constrained = pressure.update(memory?.processMib ?? null, resourceAllocation().memory_mib, memory?.availableMib);
+    const constrained = pressure.update(memory?.processMib ?? null, resourceAllocation().memory_mib, memory?.availableMib, memory?.hostPressure);
     const readings = pressure.readings();
     noteProcessMemory(readings.processMib, memory?.processes);
     status = { ...resourceSnapshot(), memory_mib: readings.processMib, available_memory_mib: readings.availableMib ?? undefined,
+      host_pressure: pressure.hostPressure() ?? undefined,
       memory_scope: readings.processMib === null ? 'unavailable' : 'process-tree', pressure: constrained ? 'constrained' : 'normal' };
     if (Date.now() - lastDiagnostic >= 10_000) {
       lastDiagnostic = Date.now();

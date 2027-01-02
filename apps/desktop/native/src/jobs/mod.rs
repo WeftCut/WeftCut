@@ -1474,6 +1474,7 @@ mod tests {
             color_range: None,
             color_primaries: None,
             color_transfer: None,
+            level: None,
         });
         let quick = cache.quick_proxy(&media.file_hash_blake3, media.proxy_recipe());
         std::fs::write(&quick, include_bytes!("../../../fixtures/media/tiny.mp4")).unwrap();

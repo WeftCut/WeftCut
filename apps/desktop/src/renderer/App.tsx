@@ -45,7 +45,8 @@ import {
 } from "./state/rangeStore";
 import {
   focusedPlayheadUs,
-  focusedRootUs,
+  seekFocusedLocalUs,
+  stepFocusedPlayhead,
 } from "./state/playheadProjection";
 import {
   playheadTimeUs,
@@ -774,45 +775,34 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     focusNextPanel: () => workspaceController?.focusNextPanel(),
     focusPreviousPanel: () => workspaceController?.focusPreviousPanel(),
     toggleMaximizePanel: () => workspaceController?.toggleMaximize(),
-    // Playhead movement. `seekTo` clamps to [0, lastFrameAnchorUs] and the
-    // clock's setPosition snap (clock.ts) absorbs sub-frame drift, so the
-    // second-jumps below can hand it a raw delta.
+    // Playhead movement, on the timeline holding the keyboard
+    // (`stepFocusedPlayhead` says which clock that is). Every seek clamps to
+    // [0, lastFrameAnchorUs] and the clock's setPosition snap (clock.ts)
+    // absorbs sub-frame drift, so the second-jumps below can hand it a raw
+    // delta.
     //
     // Frame stepping relies on neither: it moves the frame INDEX and asks the
     // grid for that frame's time (`adjacentFrameBoundaryUs`, the derivation
     // trim also uses), so N steps land on frame N exactly. Adding a rounded
     // frame duration instead would land off-grid at fractional rates and only
     // look right because the snap corrects it.
-    // Root time in, root time out: one lattice project-wide (ADR 0052 §5), so
-    // stepping a frame on the film's clock steps a frame on every composition's.
     seekFrameBack: () => {
       const fps = comp;
-      void seekTo(
-        adjacentFrameBoundaryUs(
-          playheadTimeUs(),
-          -1,
-          fps?.fps_num ?? 30,
-          fps?.fps_den ?? 1,
-        ),
+      stepFocusedPlayhead((us) =>
+        adjacentFrameBoundaryUs(us, -1, fps?.fps_num ?? 30, fps?.fps_den ?? 1),
       );
     },
     seekFrameForward: () => {
       const fps = comp;
-      void seekTo(
-        adjacentFrameBoundaryUs(
-          playheadTimeUs(),
-          1,
-          fps?.fps_num ?? 30,
-          fps?.fps_den ?? 1,
-        ),
+      stepFocusedPlayhead((us) =>
+        adjacentFrameBoundaryUs(us, 1, fps?.fps_num ?? 30, fps?.fps_den ?? 1),
       );
     },
-    // A second is a second on every clock — root time throughout.
     seekSecondBack: () => {
-      void seekTo(playheadTimeUs() - 1_000_000);
+      stepFocusedPlayhead((us) => us - 1_000_000);
     },
     seekSecondForward: () => {
-      void seekTo(playheadTimeUs() + 1_000_000);
+      stepFocusedPlayhead((us) => us + 1_000_000);
     },
     // Edit-point navigation lives in state/navigation.ts (module-level
     // verbs) so the palette and future agent surfaces share it.
@@ -836,13 +826,13 @@ export function App({ onCloseProject, onWorkspaceReady, onProjectReplaced }: App
     seekNextChangedRange: () => walkChangedRange(1),
     playChangedRange,
     toggleConfirmChangedRange,
-    // The ends of the timeline the keyboard is IN, projected up: standing in a
-    // Group, Home is that Group's first frame, not the film's.
+    // The ends of the timeline the keyboard is IN: standing in a Group, Home is
+    // that Group's first frame, not the film's.
     seekStart: () => {
-      void seekTo(focusedRootUs(0));
+      seekFocusedLocalUs(0);
     },
     seekEnd: () => {
-      void seekTo(focusedRootUs(comp?.duration_us ?? 0));
+      seekFocusedLocalUs(comp?.duration_us ?? 0);
     },
     // In/out marking bridges the playhead's frame-ANCHOR convention to the
     // range's start-inclusive / end-EXCLUSIVE one. Both translations go
