@@ -12,7 +12,7 @@ import type { UnavailableMotif } from '../shared/motifs/projectMotifs';
 import { snapFrameRound } from './state/snap';
 import { enterClock, rootAt, ROOT_CLOCK, type CompositionClock } from '../renderer/render/compositionClock';
 import { resolveExportRequest, resolveExportOptions, EXPORT_COMPATIBILITY, ExportValidationError } from '../shared/exportValidation';
-import { exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
+import { EXPORT_MEMORY_STEPS, exportTerminal, exportWire, type ExportCanceller, type ExportJob, type ExportRun } from '../shared/exportJob';
 import { QUIT_EXPORT_DRAIN_MS } from '../shared/tuning';
 import { decodeExportFault, faultJobCode, faultMessage, faultOptions, faultsData, faultsMessage, faultsOf, isExportFault, type ExportFault, type FaultEncoder, type FaultOf } from '../shared/exportFault';
 import { describeFault } from './mcp/faultText';
@@ -592,12 +592,16 @@ export class ExportJobs {
   }
   /** The renderer's report on its job. A failure arrives as `fault` (its kind
    *  and subjects) and `code` when its failure point names one; never as words. */
-  async update(id: string, token: string, update: Partial<Omit<ExportJob, 'error' | 'encoder'>> & { fault?: unknown; code?: string; encoder?: unknown }) {
+  async update(id: string, token: string, update: Partial<Omit<ExportJob, 'error' | 'encoder' | 'memory_steps'>> & { fault?: unknown; code?: string; encoder?: unknown; memory_steps?: unknown }) {
     const j = this.owned(id, token);
     if (isFaultEncoder(update.encoder)) {
       const { engine, name, hardware } = update.encoder;
       j.view.encoder = { engine, name, hardware };
       if (!update.state) this.notify(j);
+    }
+    if (Array.isArray(update.memory_steps)) {
+      const steps = EXPORT_MEMORY_STEPS.filter(step => (update.memory_steps as unknown[]).includes(step));
+      if (steps.length) { j.view.memory_steps = steps; if (!update.state) this.notify(j); }
     }
     if (typeof update.progress === 'number' && Number.isFinite(update.progress)) j.view.progress = Math.max(0, Math.min(1, update.progress));
     if (typeof update.duration_us === 'number') j.view.duration_us = update.duration_us;

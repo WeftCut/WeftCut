@@ -199,7 +199,12 @@ pub(crate) enum RateControl {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum RateControlKind {
+    /// A target bitrate with nothing holding it.
     Bitrate,
+    /// A target bitrate under a peak. Its own capability, as constant bitrate
+    /// is: SVT-AV1 takes a target but neither a peak nor a constant rate.
+    BitratePeak,
+    BitrateConstant,
     ConstantQuality,
     ProresProfile,
     DnxhrProfile,
@@ -208,6 +213,13 @@ enum RateControlKind {
 impl RateControl {
     fn kind(self) -> RateControlKind {
         match self {
+            Self::Bitrate {
+                mode: BitrateMode::Constant,
+                ..
+            } => RateControlKind::BitrateConstant,
+            Self::Bitrate {
+                max_bps: Some(_), ..
+            } => RateControlKind::BitratePeak,
             Self::Bitrate { .. } => RateControlKind::Bitrate,
             Self::ConstantQuality { .. } => RateControlKind::ConstantQuality,
             Self::ProresProfile(_) => RateControlKind::ProresProfile,
@@ -283,6 +295,9 @@ pub(crate) struct EncoderIntent {
     pub speed: Speed,
     pub gop_frames: u64,
     pub container: OutputContainer,
+    /// Encode with `AdapterId::low_memory_args`: the export was admitted on
+    /// the rung that trades compression for memory (ADR 0206).
+    pub low_memory: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -305,6 +320,11 @@ pub(crate) struct EncoderPlan {
     /// The registry's cached choice this plan came from; `None` for a probe's
     /// own plan. An encode that fails with it withdraws it.
     pub selection: Option<Selection>,
+    adapter: AdapterId,
+    speed: Speed,
+    /// The low-memory arguments are in `ffmpeg_args`. False for an adapter
+    /// that has none, whatever the intent asked.
+    pub low_memory: bool,
 }
 
 /// Tags the frames bt709/limited (raw frames carry no colour metadata) so every
@@ -315,7 +335,50 @@ const COLOR_TAG_FILTER: &str =
 /// The render node hardware decode opens too (`jobs::hwaccel`).
 const VAAPI_DEVICE: &str = "/dev/dri/renderD128";
 
+#[cfg(test)]
 impl EncoderPlan {
+    /// A plan with hand-written arguments, for tests of what is built around
+    /// one.
+    pub(crate) fn for_test(
+        encoder_name: &'static str,
+        bit_depth: BitDepth,
+        ffmpeg_args: Vec<OsString>,
+    ) -> Self {
+        let adapter = *tests::ALL_ADAPTERS
+            .iter()
+            .find(|adapter| adapter.name() == encoder_name)
+            .unwrap();
+        Self {
+            codec: adapter.codec(),
+            bit_depth,
+            encoder_name,
+            acceleration: if adapter.is_hardware() {
+                SelectedAcceleration::Hardware
+            } else {
+                SelectedAcceleration::Software
+            },
+            ffmpeg_args,
+            selection: None,
+            adapter,
+            speed: Speed::Medium,
+            low_memory: false,
+        }
+    }
+}
+
+impl EncoderPlan {
+    /// The encoder process's working memory for frames of this size, in MiB.
+    pub(crate) fn memory_mib(&self, width: u32, height: u32) -> u64 {
+        encoder_memory_mib(
+            self.adapter,
+            self.bit_depth,
+            self.speed,
+            self.low_memory,
+            width,
+            height,
+        )
+    }
+
     /// Global arguments that must come before the first `-i`.
     pub(crate) fn device_args(&self) -> &'static [&'static str] {
         if self.is_vaapi() {
@@ -574,6 +637,18 @@ impl AdapterId {
             VideoCodec::Hevc | VideoCodec::Av1 => true,
         }
     }
+
+    /// Arguments that make the encoder hold the fewest frames: no look-ahead
+    /// and no B-frames, so each frame leaves before the next is taken. The
+    /// file is larger at the same quality, or lower in quality at the same
+    /// bitrate. Empty for an encoder outside `low_memory_adapters`.
+    fn low_memory_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Libx264 | Self::Libx265 => &["-tune", "zerolatency"],
+            Self::LibaomAv1 => &["-lag-in-frames", "0"],
+            _ => &[],
+        }
+    }
 }
 
 const H264_SOFTWARE: &[AdapterId] = &[AdapterId::Libx264];
@@ -592,12 +667,77 @@ fn software_adapters(codec: VideoCodec) -> &'static [AdapterId] {
     }
 }
 
+/// Working memory of the sink's encoder process, in MiB: what it holds apart
+/// from the frames, plus a number of bytes per pixel of the picture that
+/// stands for the frames it keeps (look-ahead, B-frames, references, one per
+/// thread). The figures are the measured peaks of the bundled builds at four
+/// threads, the most a task is given, plus a tenth
+/// (docs/notes/export-encoder-memory-2027-01.md). An adapter never measured
+/// takes the figure of the nearest one that was: the other hardware families
+/// take NVENC's, the largest hardware one.
+fn encoder_memory_mib(
+    adapter: AdapterId,
+    bit_depth: BitDepth,
+    speed: Speed,
+    low_memory: bool,
+    width: u32,
+    height: u32,
+) -> u64 {
+    use AdapterId::*;
+    let ten = bit_depth == BitDepth::Ten;
+    let by_speed = |fast: u64, medium: u64, slow: u64| match speed {
+        Speed::Fast => fast,
+        Speed::Medium => medium,
+        Speed::Slow => slow,
+    };
+    let (base, per_pixel): (u64, u64) = match adapter {
+        Libx264 if low_memory => (24, 76),
+        Libx264 => (68, by_speed(221, 258, 294)),
+        Libx265 if low_memory && ten => (180, 239),
+        Libx265 if low_memory => (163, 150),
+        Libx265 if ten => (359, by_speed(390, 448, 477)),
+        Libx265 => (306, by_speed(234, 271, 289)),
+        LibaomAv1 if low_memory && ten => (33, 168),
+        LibaomAv1 if low_memory => (33, 86),
+        LibaomAv1 if ten => (59, by_speed(422, 422, 468)),
+        LibaomAv1 if speed == Speed::Slow => (151, 239),
+        LibaomAv1 => (59, 226),
+        LibsvtAv1 if ten => (213, by_speed(503, 503, 887)),
+        LibsvtAv1 => (188, by_speed(334, 343, 605)),
+        ProresKs => (110, 131),
+        Dnxhd => (96, 211),
+        H264VideoToolbox | HevcVideoToolbox if ten => (58, 56),
+        H264VideoToolbox | HevcVideoToolbox => (58, 24),
+        H264Nvenc | H264Qsv | H264Amf | H264Vaapi => (273, 73),
+        HevcNvenc | HevcQsv | HevcAmf | HevcVaapi | Av1Nvenc | Av1Qsv | Av1Amf | Av1Vaapi => {
+            (218, if ten { 147 } else { 92 })
+        }
+    };
+    let pixels = u64::from(width) * u64::from(height);
+    base + (pixels * per_pixel).div_ceil(1024 * 1024)
+}
+
+/// The encoders of the low-memory rung: software ones that can run holding
+/// a frame or two (`AdapterId::low_memory_args`). AV1's is libaom: SVT-AV1
+/// gives up its frames only in its low-delay structure, which refuses VBR.
+/// The intra codecs hold no frames between pictures and have none.
+fn low_memory_adapters(codec: VideoCodec) -> &'static [AdapterId] {
+    match codec {
+        VideoCodec::H264 => &[AdapterId::Libx264],
+        VideoCodec::Hevc => &[AdapterId::Libx265],
+        VideoCodec::Av1 => &[AdapterId::LibaomAv1],
+        VideoCodec::Prores | VideoCodec::Dnxhr => &[],
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct CapabilityKey {
     codec: VideoCodec,
     bit_depth: BitDepth,
     acceleration: Acceleration,
     rate_control: RateControlKind,
+    /// The low-memory encode has its own candidates (`low_memory_adapters`).
+    low_memory: bool,
 }
 
 impl From<EncoderIntent> for CapabilityKey {
@@ -607,6 +747,7 @@ impl From<EncoderIntent> for CapabilityKey {
             bit_depth: intent.bit_depth,
             acceleration: intent.acceleration,
             rate_control: intent.rate_control.kind(),
+            low_memory: intent.low_memory,
         }
     }
 }
@@ -759,6 +900,9 @@ pub(crate) struct EncoderRegistry {
     platform: Platform,
     probe: Arc<dyn CapabilityProbe>,
     selections: Selections,
+    /// An uncached choice `resolve_ahead` answered, kept for the encode it was
+    /// asked for.
+    ahead: Mutex<Option<(CapabilityKey, AdapterId)>>,
 }
 
 impl Default for EncoderRegistry {
@@ -767,6 +911,7 @@ impl Default for EncoderRegistry {
             platform: Platform::current(),
             probe: Arc::new(FfmpegCapabilityProbe),
             selections: Selections::default(),
+            ahead: Mutex::default(),
         }
     }
 }
@@ -786,6 +931,7 @@ impl EncoderRegistry {
                 bit_depth,
                 acceleration: Acceleration::Automatic,
                 rate_control: RateControlKind::Bitrate,
+                low_memory: false,
             };
             for adapter in candidate_adapters(self.platform, key)
                 .into_iter()
@@ -817,8 +963,14 @@ impl EncoderRegistry {
         validate_intent(intent)?;
         let key = CapabilityKey::from(intent);
 
+        let ahead = {
+            let mut ahead = self.ahead.lock().unwrap();
+            ahead
+                .take_if(|(asked, _)| *asked == key)
+                .map(|(_, adapter)| adapter)
+        };
         let cached = self.selections.lock().unwrap().get(&key).copied();
-        let adapter = match cached {
+        let adapter = match ahead.or(cached) {
             Some(adapter) => adapter,
             None => match self.select(key).await {
                 Selected::Cacheable(adapter) => *self
@@ -844,6 +996,24 @@ impl EncoderRegistry {
             key,
             adapter,
         });
+        Ok(plan)
+    }
+
+    /// `resolve`, asked before the export's memory is admitted so the plan can
+    /// be sized for the encoder that will run. The encode's own `resolve`
+    /// then answers the same adapter: a choice too uncertain to cache (a
+    /// preferred adapter's probe timed out) is kept for that one call, not
+    /// probed a second time with a possibly different answer.
+    pub(crate) async fn resolve_ahead(
+        &self,
+        intent: EncoderIntent,
+    ) -> Result<EncoderPlan, EncodeUnavailable> {
+        self.ahead.lock().unwrap().take();
+        let plan = self.resolve(intent).await?;
+        let key = CapabilityKey::from(intent);
+        if self.selections.lock().unwrap().get(&key) != Some(&plan.adapter) {
+            *self.ahead.lock().unwrap() = Some((key, plan.adapter));
+        }
         Ok(plan)
     }
 
@@ -917,6 +1087,7 @@ impl EncoderRegistry {
             platform,
             probe,
             selections: Selections::default(),
+            ahead: Mutex::default(),
         }
     }
 
@@ -968,9 +1139,21 @@ pub async fn hardware_encoder_diagnostics() -> napi::Result<String> {
 }
 
 fn candidate_adapters(platform: Platform, key: CapabilityKey) -> Vec<AdapterId> {
+    if key.low_memory {
+        return low_memory_adapters(key.codec)
+            .iter()
+            .copied()
+            .filter(|adapter| adapter.supports_bit_depth(key.bit_depth))
+            .collect();
+    }
     let mut candidates = Vec::new();
     let may_use_hardware = key.acceleration == Acceleration::Automatic
-        && key.rate_control == RateControlKind::Bitrate
+        && matches!(
+            key.rate_control,
+            RateControlKind::Bitrate
+                | RateControlKind::BitratePeak
+                | RateControlKind::BitrateConstant
+        )
         && matches!(
             key.codec,
             VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Av1
@@ -1202,6 +1385,9 @@ fn build_plan(intent: EncoderIntent, adapter: AdapterId) -> Result<EncoderPlan, 
         },
         ffmpeg_args: args,
         selection: None,
+        adapter,
+        speed: intent.speed,
+        low_memory: intent.low_memory && !adapter.low_memory_args().is_empty(),
     })
 }
 
@@ -1245,6 +1431,9 @@ fn append_delivery_args(args: &mut Vec<OsString>, intent: EncoderIntent, adapter
             ]);
         }
         _ => {}
+    }
+    if intent.low_memory {
+        args.extend(adapter.low_memory_args().iter().map(OsString::from));
     }
 
     match (intent.bit_depth, adapter) {
@@ -1315,12 +1504,23 @@ fn probe_intent(adapter: AdapterId, capability: CapabilityKey) -> EncoderIntent 
                 }
             },
         },
+        // The probe runs the shape its capability names: an encoder that
+        // takes a target bitrate may still refuse a peak or a constant rate.
         RateControlKind::Bitrate => RateControl::Bitrate {
             target_bps: 1_000_000,
             mode: BitrateMode::Variable,
-            // A capability probe asks "can this encoder run at all", so it uses
-            // the least-constrained shape — a peak/buffer would narrow what the
-            // probe proves without narrowing what the cache key covers.
+            max_bps: None,
+            buffer_bits: None,
+        },
+        RateControlKind::BitratePeak => RateControl::Bitrate {
+            target_bps: 1_000_000,
+            mode: BitrateMode::Variable,
+            max_bps: Some(2_000_000),
+            buffer_bits: None,
+        },
+        RateControlKind::BitrateConstant => RateControl::Bitrate {
+            target_bps: 1_000_000,
+            mode: BitrateMode::Constant,
             max_bps: None,
             buffer_bits: None,
         },
@@ -1341,6 +1541,7 @@ fn probe_intent(adapter: AdapterId, capability: CapabilityKey) -> EncoderIntent 
         } else {
             OutputContainer::Matroska
         },
+        low_memory: capability.low_memory,
     }
 }
 
@@ -1372,6 +1573,7 @@ mod tests {
 
     pub(super) struct FakeProbe {
         supported: StdMutex<HashSet<&'static str>>,
+        refused: StdMutex<HashSet<(&'static str, RateControlKind)>>,
         timing_out: StdMutex<HashSet<&'static str>>,
         calls: StdMutex<Vec<&'static str>>,
     }
@@ -1380,9 +1582,19 @@ mod tests {
         pub(super) fn new(supported: &[&'static str]) -> Self {
             Self {
                 supported: StdMutex::new(supported.iter().copied().collect()),
+                refused: StdMutex::new(HashSet::new()),
                 timing_out: StdMutex::new(HashSet::new()),
                 calls: StdMutex::new(Vec::new()),
             }
+        }
+
+        /// An installed adapter that cannot run one kind of rate control.
+        fn refusing(self, adapter: &'static str, kinds: &[RateControlKind]) -> Self {
+            self.refused
+                .lock()
+                .unwrap()
+                .extend(kinds.iter().map(|kind| (adapter, *kind)));
+            self
         }
 
         fn timing_out(self, adapters: &[&'static str]) -> Self {
@@ -1412,9 +1624,17 @@ mod tests {
         async fn probe(
             &self,
             adapter: AdapterId,
-            _capability: CapabilityKey,
+            capability: CapabilityKey,
         ) -> Result<(), ProbeFailure> {
             self.calls.lock().unwrap().push(adapter.name());
+            if self
+                .refused
+                .lock()
+                .unwrap()
+                .contains(&(adapter.name(), capability.rate_control))
+            {
+                return Err("rate control not supported".into());
+            }
             if self.timing_out.lock().unwrap().contains(adapter.name()) {
                 Err(ProbeFailure {
                     reason: "probe timed out".into(),
@@ -1446,6 +1666,7 @@ mod tests {
             speed: Speed::Medium,
             gop_frames: 30,
             container: OutputContainer::Mp4,
+            low_memory: false,
         }
     }
 
@@ -1487,6 +1708,81 @@ mod tests {
                 "{adapter:?}: {chain}"
             );
         }
+    }
+
+    // A probe's answer is cached for the rate control it ran, so it runs the
+    // shape that capability names: a peak as a peak, a constant rate as one.
+    #[test]
+    fn a_probe_runs_the_rate_control_its_capability_names() {
+        let args = |rate_control| {
+            let key = CapabilityKey {
+                codec: VideoCodec::Av1,
+                bit_depth: BitDepth::Eight,
+                acceleration: Acceleration::Software,
+                rate_control,
+                low_memory: false,
+            };
+            let intent = probe_intent(AdapterId::LibsvtAv1, key);
+            assert_eq!(intent.rate_control.kind(), rate_control);
+            strings(
+                &build_plan(intent, AdapterId::LibsvtAv1)
+                    .unwrap()
+                    .ffmpeg_args,
+            )
+        };
+        let has = |args: &[String], flag: &str| args.iter().any(|a| a == flag);
+        let plain = args(RateControlKind::Bitrate);
+        assert!(
+            !has(&plain, "-maxrate") && !has(&plain, "-minrate"),
+            "{plain:?}"
+        );
+        let peak = args(RateControlKind::BitratePeak);
+        assert!(
+            has(&peak, "-maxrate") && !has(&peak, "-minrate"),
+            "{peak:?}"
+        );
+        let constant = args(RateControlKind::BitrateConstant);
+        assert!(
+            has(&constant, "-maxrate") && has(&constant, "-minrate"),
+            "{constant:?}"
+        );
+    }
+
+    // SVT-AV1 takes a target bitrate but neither a peak nor a constant rate.
+    // Such a request goes to the next encoder that can hold it, and leaves
+    // the choice for a plain target as it was.
+    #[tokio::test]
+    async fn av1_with_a_peak_or_a_constant_rate_takes_the_encoder_that_can_hold_it() {
+        let probe = Arc::new(FakeProbe::new(&["libsvtav1", "libaom-av1"]).refusing(
+            "libsvtav1",
+            &[
+                RateControlKind::BitratePeak,
+                RateControlKind::BitrateConstant,
+            ],
+        ));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let chosen = |mode, max_bps| {
+            let registry = &registry;
+            async move {
+                let intent = EncoderIntent {
+                    rate_control: RateControl::Bitrate {
+                        target_bps: 8_000_000,
+                        mode,
+                        max_bps,
+                        buffer_bits: None,
+                    },
+                    ..delivery_intent(VideoCodec::Av1, BitDepth::Eight, Acceleration::Software)
+                };
+                registry.resolve(intent).await.unwrap().encoder_name
+            }
+        };
+        assert_eq!(chosen(BitrateMode::Variable, None).await, "libsvtav1");
+        assert_eq!(
+            chosen(BitrateMode::Variable, Some(12_000_000)).await,
+            "libaom-av1"
+        );
+        assert_eq!(chosen(BitrateMode::Constant, None).await, "libaom-av1");
+        assert_eq!(chosen(BitrateMode::Variable, None).await, "libsvtav1");
     }
 
     #[test]
@@ -1593,6 +1889,209 @@ mod tests {
             "h264_nvenc"
         );
         assert_eq!(registry.cached(intent), Some("h264_nvenc"));
+    }
+
+    // The plan is sized for the encoder `resolve_ahead` names, so the encode
+    // that follows must get the same one: an uncached choice is answered once
+    // more without a second probe, then forgotten.
+    #[tokio::test]
+    async fn a_choice_asked_ahead_is_the_one_the_encode_gets_even_uncached() {
+        let probe = Arc::new(FakeProbe::new(&["libx264"]).timing_out(&["h264_nvenc"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+
+        let ahead = registry.resolve_ahead(intent).await.unwrap();
+        assert_eq!(ahead.encoder_name, "libx264");
+        assert_eq!(registry.cached(intent), None);
+        let probes = probe.calls().len();
+        // The hardware adapter answers now; the encode still gets what its
+        // plan was sized for.
+        probe.answer_in_time("h264_nvenc");
+        probe.support("h264_nvenc");
+        assert_eq!(
+            registry.resolve(intent).await.unwrap().encoder_name,
+            "libx264"
+        );
+        assert_eq!(probe.calls().len(), probes, "no second probe");
+        assert_eq!(
+            registry.resolve(intent).await.unwrap().encoder_name,
+            "h264_nvenc",
+            "kept for one encode only"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_choice_asked_ahead_and_never_used_does_not_outlive_the_next_question() {
+        let probe = Arc::new(FakeProbe::new(&["libx264"]).timing_out(&["h264_nvenc"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+        let other = delivery_intent(VideoCodec::Hevc, BitDepth::Eight, Acceleration::Automatic);
+
+        assert_eq!(
+            registry.resolve_ahead(intent).await.unwrap().encoder_name,
+            "libx264"
+        );
+        // The export was cancelled before its encode; another asks.
+        probe.answer_in_time("h264_nvenc");
+        probe.support("h264_nvenc");
+        probe.support("libx265");
+        registry.resolve_ahead(other).await.unwrap();
+        assert_eq!(
+            registry.resolve(intent).await.unwrap().encoder_name,
+            "h264_nvenc"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cached_choice_asked_ahead_keeps_nothing_aside() {
+        let probe = Arc::new(FakeProbe::new(&["h264_nvenc", "libx264"]));
+        let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
+        let intent = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic);
+
+        let plan = registry.resolve_ahead(intent).await.unwrap();
+        assert_eq!(registry.cached(intent), Some("h264_nvenc"));
+        // Withdrawn by a failed encode: the next resolve probes again.
+        plan.selection.as_ref().unwrap().withdraw();
+        probe.withdraw_support("h264_nvenc");
+        assert_eq!(
+            registry.resolve(intent).await.unwrap().encoder_name,
+            "libx264"
+        );
+    }
+
+    #[test]
+    fn low_memory_arguments_apply_only_to_adapters_that_hold_frames() {
+        let low = |adapter: AdapterId, bit_depth| {
+            let mut intent = delivery_intent(adapter.codec(), bit_depth, Acceleration::Automatic);
+            intent.low_memory = true;
+            build_plan(intent, adapter).unwrap()
+        };
+        let x264 = low(AdapterId::Libx264, BitDepth::Eight);
+        assert!(x264.low_memory);
+        assert!(has_pair(
+            &strings(&x264.ffmpeg_args),
+            "-tune",
+            "zerolatency"
+        ));
+        let x265 = low(AdapterId::Libx265, BitDepth::Ten);
+        assert!(has_pair(
+            &strings(&x265.ffmpeg_args),
+            "-tune",
+            "zerolatency"
+        ));
+        let aom = low(AdapterId::LibaomAv1, BitDepth::Eight);
+        assert!(has_pair(&strings(&aom.ffmpeg_args), "-lag-in-frames", "0"));
+        // Asked of an encoder with nothing to give up, the plan is the usual
+        // one and says so.
+        let nvenc = low(AdapterId::H264Nvenc, BitDepth::Eight);
+        let usual = build_plan(
+            delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Automatic),
+            AdapterId::H264Nvenc,
+        )
+        .unwrap();
+        assert!(!nvenc.low_memory);
+        assert_eq!(nvenc.ffmpeg_args, usual.ffmpeg_args);
+        // Unasked, no adapter gets them.
+        let plain = build_plan(
+            delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software),
+            AdapterId::Libx264,
+        )
+        .unwrap();
+        assert!(!plain.low_memory);
+        assert!(!strings(&plain.ffmpeg_args).iter().any(|a| a == "-tune"));
+    }
+
+    pub(super) const ALL_ADAPTERS: &[AdapterId] = &[
+        AdapterId::H264Nvenc,
+        AdapterId::HevcNvenc,
+        AdapterId::Av1Nvenc,
+        AdapterId::H264Qsv,
+        AdapterId::HevcQsv,
+        AdapterId::Av1Qsv,
+        AdapterId::H264Amf,
+        AdapterId::HevcAmf,
+        AdapterId::Av1Amf,
+        AdapterId::H264VideoToolbox,
+        AdapterId::HevcVideoToolbox,
+        AdapterId::H264Vaapi,
+        AdapterId::HevcVaapi,
+        AdapterId::Av1Vaapi,
+        AdapterId::Libx264,
+        AdapterId::Libx265,
+        AdapterId::LibsvtAv1,
+        AdapterId::LibaomAv1,
+        AdapterId::ProresKs,
+        AdapterId::Dnxhd,
+    ];
+
+    // What the estimate must keep true whatever its figures are: more pixels,
+    // more bits or a slower preset never need less, and the low-memory form
+    // of an encoder that has one needs less than its usual form.
+    #[test]
+    fn encoder_memory_orders_by_size_depth_speed_and_form() {
+        let sizes = [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)];
+        for &adapter in ALL_ADAPTERS {
+            for depth in [BitDepth::Eight, BitDepth::Ten] {
+                if !adapter.supports_bit_depth(depth) {
+                    continue;
+                }
+                for speed in [Speed::Fast, Speed::Medium, Speed::Slow] {
+                    let of = |low, (w, h)| encoder_memory_mib(adapter, depth, speed, low, w, h);
+                    for pair in sizes.windows(2) {
+                        assert!(
+                            of(false, pair[0]) < of(false, pair[1]),
+                            "{} grows with the frame",
+                            adapter.name()
+                        );
+                    }
+                    for &size in &sizes {
+                        if !adapter.low_memory_args().is_empty() {
+                            assert!(
+                                of(true, size) < of(false, size),
+                                "{} low-memory form is smaller",
+                                adapter.name()
+                            );
+                        }
+                        if depth == BitDepth::Ten && adapter.supports_bit_depth(BitDepth::Eight) {
+                            assert!(
+                                encoder_memory_mib(
+                                    adapter,
+                                    BitDepth::Eight,
+                                    speed,
+                                    false,
+                                    size.0,
+                                    size.1
+                                ) <= of(false, size),
+                                "{} ten-bit needs no less",
+                                adapter.name()
+                            );
+                        }
+                    }
+                }
+                for &(w, h) in &sizes {
+                    let of = |speed| encoder_memory_mib(adapter, depth, speed, false, w, h);
+                    assert!(of(Speed::Fast) <= of(Speed::Medium));
+                    assert!(of(Speed::Medium) <= of(Speed::Slow));
+                }
+            }
+        }
+    }
+
+    // A hardware encoder keeps its frames on the device: the process holds
+    // less than the software encoder of the same codec.
+    #[test]
+    fn a_hardware_encoder_process_needs_less_than_the_software_one() {
+        for (hardware, software) in [
+            (AdapterId::H264Nvenc, AdapterId::Libx264),
+            (AdapterId::HevcNvenc, AdapterId::Libx265),
+            (AdapterId::H264VideoToolbox, AdapterId::Libx264),
+            (AdapterId::Av1Vaapi, AdapterId::LibsvtAv1),
+        ] {
+            let of = |adapter| {
+                encoder_memory_mib(adapter, BitDepth::Eight, Speed::Medium, false, 3840, 2160)
+            };
+            assert!(of(hardware) < of(software));
+        }
     }
 
     // A failed encode withdraws the choice it used; the next export probes
@@ -1813,16 +2312,20 @@ mod tests {
     async fn cached_selection_rebuilds_the_plan_for_each_intent() {
         let probe = Arc::new(FakeProbe::new(&["libx264"]));
         let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
-        let mut first = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software);
-        first.speed = Speed::Fast;
-        let mut second = first;
-        second.speed = Speed::Slow;
-        second.rate_control = RateControl::Bitrate {
-            target_bps: 4_000_000,
+        // Two requests of one capability: the rate control's shape is part
+        // of it, its numbers are not.
+        let constant = |target_bps| RateControl::Bitrate {
+            target_bps,
             mode: BitrateMode::Constant,
             max_bps: None,
             buffer_bits: None,
         };
+        let mut first = delivery_intent(VideoCodec::H264, BitDepth::Eight, Acceleration::Software);
+        first.speed = Speed::Fast;
+        first.rate_control = constant(8_000_000);
+        let mut second = first;
+        second.speed = Speed::Slow;
+        second.rate_control = constant(4_000_000);
 
         let first_plan = registry.resolve(first).await.unwrap();
         let second_plan = registry.resolve(second).await.unwrap();
@@ -1846,6 +2349,7 @@ mod tests {
             speed: Speed::Medium,
             gop_frames: 30,
             container: OutputContainer::Mov,
+            low_memory: false,
         };
 
         let plan = registry.resolve(intent).await.unwrap();
@@ -1868,6 +2372,7 @@ mod tests {
             speed: Speed::Medium,
             gop_frames: 30,
             container: OutputContainer::Mov,
+            low_memory: false,
         };
 
         let error = registry.resolve(intent).await.unwrap_err();

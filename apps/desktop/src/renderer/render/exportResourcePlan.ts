@@ -1,5 +1,4 @@
-import { resourceAllocation } from '../../shared/resource-policy';
-import { resourceBlockError, type ExportResourceBlock } from '../../shared/export-resources';
+import type { ExportResourceBlock } from '../../shared/export-resources';
 import type { MediaSummary, ProjectSummary } from '../ipc';
 import { takesTenBitLane, type ExportDecodeRouting } from './exportDecodeRouting';
 import { rootCompositionOf } from '../ipc/compositions';
@@ -12,7 +11,7 @@ import { forEachLayerInTime, instanceKey } from './compositionWalk';
 import { motifLayersToBake } from './exportBake';
 import { admitExportMetadata, exportBufferBytes } from './resourceClient';
 import { openFailure } from './exportMediaFaults';
-import { EXPORT_AUDIO_MIX_MIB, exportReadbackFrames, sinkBytesPerPixel, type SinkPixFmt, EXPORT_FRAME_WINDOW, EXPORT_MIN_FRAMES, exportDecoderMiB, minimumExportFrames, type ExportResourcePlan } from '../../shared/export-resources';
+import { EXPORT_AUDIO_MIX_MIB, exportReadbackFrames, sinkBytesPerPixel, type SinkPixFmt, EXPORT_FRAME_WINDOW, exportDecoderMiB, minimumExportFrames, type ExportResourcePlan } from '../../shared/export-resources';
 
 export interface ExportSourceDemand { width: number; height: number; tenBit: boolean; minimumFrames: number; nativeMiB?: number }
 export interface ExportActiveDemand { key: string; mediaId: string; start: number; end: number }
@@ -73,11 +72,14 @@ export async function prepareExportResourcePlans(input: {
   startUs: number; endUs: number; bitDepth: 8|10;
   /** The native sink's frame layout; null when WebCodecs encodes. */
   sinkPixFmt: SinkPixFmt | null;
+  /** The native encoder's working memory (`exportVideoEncoder`): as the
+   * export asked for it, and with its low-memory arguments when it has them. */
+  encoder?: { memoryMiB: number; lowMemoryMiB: number | null };
   outputWidth: number; outputHeight: number; signal: AbortSignal;
   /** The export mixes audio under this plan (`EXPORT_AUDIO_MIX_MIB`). */
   audio?: boolean;
   waiting?: (block: ExportResourceBlock) => void;
-}): Promise<ExportResourcePlan[]> {
+}): Promise<{ plans: ExportResourcePlan[]; lean?: ExportResourcePlan[] }> {
   const comp=rootCompositionOf(input.summary);
   const clips=selectActiveVideoLayers(input.summary,input.startUs,input.endUs-1).map(l => ({
     key:exportHandleKey(l.mediaId,l.srcInUs,l.tStartUs,l.rate), mediaId:l.mediaId,
@@ -102,33 +104,13 @@ export async function prepareExportResourcePlans(input: {
   });
   const motifFrameBytes=peakDecoderMiB(motifSpans,motifBytes);
   const motifBufferBytes=hasMotifs?Math.max(motifFrameBytes,pixels,Math.floor(exportBufferBytes()/2)):0;
-  /** The plans for `sources`; refuses at once when even the smallest exceeds
-   * the working-memory allowance, which no wait can change. */
-  const plansFor=(sources: Record<string,ExportSourceDemand>): ExportResourcePlan[] => {
-    const plans=buildExportResourcePlans({ sources,clips,motifBufferBytes,captureMiB,motifFrameBytes,readbackFrames,readbackFrameBytes,
-      workerMiB:Math.ceil(64+(pixels*8+motifBufferBytes)/1048576),
-      encoderMiB:input.sinkPixFmt?128+Math.ceil(input.outputWidth*input.outputHeight*32/1048576):0,
+  const plansWith=(sources: Record<string,ExportSourceDemand>, encoderMiB: number): ExportResourcePlan[] =>
+    buildExportResourcePlans({ sources,clips,motifBufferBytes,captureMiB,motifFrameBytes,readbackFrames,readbackFrameBytes,
+      workerMiB:Math.ceil(64+(pixels*8+motifBufferBytes)/1048576), encoderMiB,
       ...(input.audio ? { audioMiB: EXPORT_AUDIO_MIX_MIB } : {}),
     });
-    const minimum=Math.min(...plans.map(p => p.memoryMiB)), work=resourceAllocation().work_mib;
-    if (minimum>work) throw resourceBlockError({kind:'blocked',reason:'budget-too-small',requestedMiB:minimum,availableMiB:work,workMiB:work,revision:0});
-    return plans;
-  };
   const ids=new Set(clips.map(c => c.mediaId));
-  // Before queuing: a lower bound from what the project already knows (coded
-  // dimensions are never below display ones, a DPB holds at least one
-  // picture, a native decoder's own estimate at least nothing). An export
-  // that cannot fit even so is refused now, not after a wait for memory or
-  // for a holder that would end in the same refusal.
-  const floor: Record<string,ExportSourceDemand>={};
-  for (const id of ids) {
-    const media=input.media.get(id); if (!media) throw new Error(`Missing export source: ${id}`);
-    const tenBit=input.bitDepth===10 && takesTenBitLane(media);
-    floor[id]=input.routing?.routes[id]?.engine==='native'
-      ? {width:0,height:0,tenBit,minimumFrames:EXPORT_MIN_FRAMES,nativeMiB:0}
-      : {width:media.width ?? 0,height:media.height ?? 0,tenBit,minimumFrames:EXPORT_MIN_FRAMES};
-  }
-  plansFor(floor);
+  for (const id of ids) if (!input.media.has(id)) throw new Error(`Missing export source: ${id}`);
   const sources: Record<string,ExportSourceDemand>={};
   const releaseMetadata = ids.size ? await admitExportMetadata(input.signal, input.waiting ?? (() => {})) : () => {};
   try {
@@ -156,5 +138,7 @@ export async function prepareExportResourcePlans(input: {
   }
   } finally { releaseMetadata(); }
   input.signal.throwIfAborted();
-  return plansFor(sources);
+  const lean=input.encoder?.lowMemoryMiB;
+  return { plans: plansWith(sources, input.encoder?.memoryMiB ?? 0),
+    ...(lean != null && lean < input.encoder!.memoryMiB ? { lean: plansWith(sources, lean) } : {}) };
 }

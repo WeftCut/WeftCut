@@ -262,7 +262,7 @@ export interface MotifColdStartResult { files: number; bytes: number }
 export interface WeftcutApi {
   diagnostics: import('./diagnostics').DiagnosticsApi
   resources: {
-    planExport(request: import('./export-resources').ExportPlanRequest): Promise<number>;
+    planExport(request: import('./export-resources').ExportPlanRequest): Promise<import('./export-resources').ExportRung>;
     estimateDecoder(path: string): Promise<number>;
     onExportWaiting(cb: (event: import('./export-resources').ExportResourceBlock & { id: string }) => void): () => void;
     acquire(request: { id: string; memoryMiB: number; threads: number; finalizationToken?: string }): Promise<void>;

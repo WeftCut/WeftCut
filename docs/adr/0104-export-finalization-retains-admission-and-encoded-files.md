@@ -98,3 +98,11 @@ a proxy build running beside the admitted export held that slot for minutes, and
 the 15 s bound failed the export into `awaiting_retry`. It now waits ahead of
 every fresh claim (`finalization_waiting`) until the slot frees or the export is
 cancelled; only critical host memory refuses it.
+
+## Note (2027-01-01): a working set over the allowance steps down first
+
+"`budget-too-small` still refuses at once" now holds only after the steps of
+[ADR 0206](0206-an-export-steps-down-before-it-is-refused.md): the export
+alone against the host's free memory, then the low-memory encoder. The
+encoder's share of the plan is the figure of the encoder that will run, asked
+before the plans are sized, and the sink claims that figure.

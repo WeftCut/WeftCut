@@ -8,8 +8,37 @@ import { launchApp, newProject, driveExport, importAndPlaceMedia, invokeCmd, tmp
 import { exportDecoderMiB, EXPORT_FRAME_WINDOW } from '../../src/shared/export-resources'
 import { mergeSettings } from '../../src/shared/exportSettings'
 import { exportTerminal, type ExportJob } from '../../src/shared/exportJob'
+import { exportAloneReserveMiB } from '../../src/shared/resource-policy'
 
+const addon = fileURLToPath(new URL('../../native/index.js', import.meta.url))
 const MEDIA = process.env.WEFTCUT_TEST_MEDIA || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/media')
+
+type Admission = { options: number[]; lean?: number[]; rung: { index: number; alone: boolean; lean: boolean } }
+/** What main was offered for each export admission and how it answered, in order. */
+async function recordAdmissions(app: Awaited<ReturnType<typeof launchApp>>['app']): Promise<() => Promise<Admission[]>> {
+  await app.evaluate(({ ipcMain }) => {
+    const plan = ipcMain._invokeHandlers.get('resources:plan-export')!
+    const admissions: unknown[] = []
+    ;(globalThis as any).__exportAdmissions = admissions
+    ipcMain._invokeHandlers.set('resources:plan-export', async (event: any, request: any) => {
+      const rung = await plan(event, request)
+      admissions.push({ options: request.options, lean: request.lean, rung })
+      return rung
+    })
+  })
+  return () => app.evaluate(() => (globalThis as any).__exportAdmissions as Admission[])
+}
+/** The admission of the working set the export ran with, held to the rule
+ * whatever encoder this host runs: a plan within the working allowance, or
+ * the smallest one alone (ADR 0206). */
+function workingAdmission(admissions: Admission[], planMiB: number, workMiB: number): Admission & { offered: number[] } {
+  const found = admissions.find(({ options, lean, rung }) => (rung.lean ? lean! : options)[rung.index] === planMiB)
+  expect(found, 'no admission matches the plan the export ran with').toBeDefined()
+  const offered = found!.rung.lean ? found!.lean! : found!.options
+  if (found!.rung.alone) expect(planMiB).toBe(Math.min(...offered))
+  else expect(planMiB).toBeLessThanOrEqual(workMiB)
+  return { ...found!, offered }
+}
 
 test('resource rejection explains recovery and opens performance settings without changing the budget', async ({}, testInfo) => {
   const { app, page } = await launchApp({ locale: 'zh-CN' })
@@ -52,6 +81,7 @@ for (const memoryMiB of [2304, 4096]) test(`bounded WebCodecs 10-bit export drai
     await newProject(page, { parentFolder: tmpDir('weftcut-bounded10-project-'), name: 'Bounded 10-bit', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
     await invokeCmd(page, 'app_settings_set', { patch: { resource_policy: { memory_mib: memoryMiB } } })
     const { resource_allocation: { work_mib: workMiB } } = await invokeCmd<{ resource_allocation: { work_mib: number } }>(page, 'app_settings_get')
+    const admissions = await recordAdmissions(app)
     const output = path.join(tmpDir('weftcut-bounded10-output-'), 'export.mp4')
     const result = await driveExport(page, {
       mediaAbsPath: path.join(MEDIA, 'test_1080p_gradient10_h264.mp4'), outputAbsPath: output,
@@ -60,13 +90,16 @@ for (const memoryMiB of [2304, 4096]) test(`bounded WebCodecs 10-bit export drai
     expect(result.done.ok, result.done.error).toBe(true)
     const perf = await page.evaluate(() => (window as any).__weftcutExportPerf)
     await testInfo.attach('export-performance', { body: JSON.stringify(perf), contentType: 'application/json' })
-    expect(perf.resourcePlan.memoryMiB).toBeLessThanOrEqual(workMiB)
+    const working = workingAdmission(await admissions(), perf.resourcePlan.memoryMiB, workMiB)
+    await testInfo.attach('export-admissions', { body: JSON.stringify({ workMiB, working }), contentType: 'application/json' })
     // The decoder holds the frame window its admitted plan gave it: the full
-    // window when the target fits it, a reduced one at the smaller target.
+    // window with the fullest plan, a reduced one with any other. The smaller
+    // target never holds the fullest plan.
     const admittedWindow = perf.resourcePlan.frameWindows[perf.sources[0].mediaId]
     expect(perf.sources[0].buffer.capacityFrames).toBe(admittedWindow)
-    if (memoryMiB === 2304) expect(admittedWindow).toBeLessThan(EXPORT_FRAME_WINDOW)
-    else expect(admittedWindow).toBe(EXPORT_FRAME_WINDOW)
+    if (memoryMiB === 2304) expect(working.rung.index).toBeGreaterThan(0)
+    if (working.rung.index === 0) expect(admittedWindow).toBe(EXPORT_FRAME_WINDOW)
+    else expect(admittedWindow).toBeLessThan(EXPORT_FRAME_WINDOW)
     expect(perf.nativeHandles).toBe(0)
     expect(perf.totalFrames).toBe(30)
     expect(perf.sources[0].buffer.peakFrames).toBeLessThanOrEqual(perf.sources[0].buffer.capacityFrames)
@@ -260,7 +293,7 @@ for (const { label, memory, stepUs, clips, expectedFrames } of [
 })
 
 
-test('Motif and video export reduces in-flight frames to fit the 2304 MiB memory target', async ({}, testInfo) => {
+test('Motif and video export reduces in-flight frames at a 2304 MiB memory target', async ({}, testInfo) => {
   test.setTimeout(180_000)
   const { app, page } = await launchApp()
   try {
@@ -270,17 +303,7 @@ test('Motif and video export reduces in-flight frames to fit the 2304 MiB memory
     await invokeCmd(page, 'trim_layer', { layerId: source.layerId, edge: 'out', newTUs: 2_000_000 })
     await page.evaluate(id => (window as any).__weftcutTest.waitMediaExportReady({ mediaId: id }), source.mediaId)
     const { resource_allocation: { work_mib: workMiB } } = await invokeCmd<{ resource_allocation: { work_mib: number } }>(page, 'app_settings_get')
-    // What main was offered and which plan it admitted, largest first.
-    await app.evaluate(({ ipcMain }) => {
-      const plan = ipcMain._invokeHandlers.get('resources:plan-export')!
-      const admissions: { options: number[]; index: number }[] = []
-      ;(globalThis as any).__motifBudgetAdmissions = admissions
-      ipcMain._invokeHandlers.set('resources:plan-export', async (event: any, request: any) => {
-        const index = await plan(event, request)
-        admissions.push({ options: request.options, index })
-        return index
-      })
-    })
+    const admissions = await recordAdmissions(app)
     const output = path.join(tmpDir('weftcut-motif-budget-out-'), 'out.mp4')
     // A frame-sized Motif: its capture buffers are what push the full plan
     // past the target.
@@ -290,12 +313,9 @@ test('Motif and video export reduces in-flight frames to fit the 2304 MiB memory
     const perf = await page.evaluate(() => (window as any).__weftcutExportPerf)
     await testInfo.attach('export-performance', { body: JSON.stringify(perf), contentType: 'application/json' })
     expect(perf.totalFrames).toBe(60)
-    const admissions = await app.evaluate(() => (globalThis as any).__motifBudgetAdmissions as { options: number[]; index: number }[])
-    await testInfo.attach('export-admissions', { body: JSON.stringify({ workMiB, admissions }), contentType: 'application/json' })
-    const working = admissions.find(admission => admission.options[admission.index] === perf.resourcePlan.memoryMiB)
-    expect(working, 'no admission matches the plan the export ran with').toBeDefined()
-    expect(working!.index, 'the full plan fitted, so nothing was reduced').toBeGreaterThan(0)
-    expect(perf.resourcePlan.memoryMiB).toBeLessThanOrEqual(workMiB)
+    const working = workingAdmission(await admissions(), perf.resourcePlan.memoryMiB, workMiB)
+    await testInfo.attach('export-admissions', { body: JSON.stringify({ workMiB, working }), contentType: 'application/json' })
+    expect(working.rung.index, 'the full plan was taken, so nothing was reduced').toBeGreaterThan(0)
     expect(perf.motif.framesRead).toBe(60)
     expect(perf.motif.peakBytes).toBeLessThanOrEqual(perf.resourcePlan.motifBufferBytes)
   } finally { await app.close() }
@@ -481,4 +501,119 @@ test('background export keeps review available and preserves output across Previ
       await app.close()
     }
   }
+})
+
+// ADR 0206. The working allowance of the smallest Memory target holds no
+// 1080p export, so every run here is past it. What the host can spare is the
+// spec's to say: the memory reading main takes before an export alone.
+test('an export past the working allowance runs alone, then with the low-memory encoder, and is refused only when neither fits', async () => {
+  test.setTimeout(420_000)
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, { parentFolder: tmpDir('weftcut-steps-'), name: 'Steps', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
+    const media = await importAndPlaceMedia(page, { mediaAbsPath: path.join(MEDIA, 'test_1080p_30fps_6s.mp4') })
+    await page.evaluate(mediaId => (window as any).__weftcutTest.waitMediaExportReady({ mediaId }), media.mediaId)
+    await invokeCmd(page, 'app_settings_set', { patch: { resource_policy: { memory_mib: 1024 } } })
+    const reserve = exportAloneReserveMiB(await app.evaluate(() => process.getBuiltinModule('os').totalmem()) / 1048576)
+    const spare = (mib: number) => app.evaluate((_electron, { addon, availableMib }) => {
+      const native = process.getBuiltinModule('module').createRequire(addon)(addon)
+      const real = ((globalThis as any).__hostMemory ??= native.resourcesMemory)
+      native.resourcesMemory = async () => ({ ...await real(), availableMib })
+    }, { addon, availableMib: mib + reserve })
+    await app.evaluate(({ ipcMain }) => {
+      const plan = ipcMain._invokeHandlers.get('resources:plan-export')!
+      const asked: { options: number[]; lean?: number[] }[] = []
+      ;(globalThis as any).__plansAsked = asked
+      ipcMain._invokeHandlers.set('resources:plan-export', (event: any, request: any) => {
+        asked.push({ options: request.options, lean: request.lean })
+        return plan(event, request)
+      })
+    })
+    const outDir = tmpDir('weftcut-steps-out-')
+    const run = async (name: string) => {
+      const output = path.join(outDir, name)
+      const { job_id } = await invokeCmd<ExportJob>(page, 'export_job_start', {
+        output_path: output, on_conflict: 'fail',
+        settings: mergeSettings({ encoderEngine: 'native', hwAccel: 'software', includeAudio: false }),
+      })
+      const status = () => invokeCmd<ExportJob>(page, 'export_job_status', { job_id })
+      await expect.poll(async () => exportTerminal((await status()).state), { timeout: 170_000 }).toBe(true)
+      return { job: await status(), output }
+    }
+    const stream = (file: string) => {
+      const probe = spawnSync(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-count_frames',
+        '-show_entries', 'stream=has_b_frames,nb_read_frames,width,height', '-of', 'json', file], { encoding: 'utf8' })
+      if (probe.status !== 0) throw new Error(`ffprobe failed on ${file}: ${probe.error?.message ?? probe.stderr}`)
+      return JSON.parse(probe.stdout).streams[0] as { has_b_frames: number; nb_read_frames: string; width: number; height: number }
+    }
+    const panel = page.locator('.export-progress-panel')
+
+    // Nothing to spare: no step fits, and the refusal names the host.
+    await spare(0)
+    const refused = await run('refused.mp4')
+    expect(refused.job.state).toBe('failed')
+    expect(refused.job.error).toMatchObject({ error: 'ResourceBudget', host: true })
+    expect(refused.job.memory_steps).toBeUndefined()
+    await expect(panel.locator('.export-progress-status')).toContainText("doesn't have enough free memory")
+    await expect(panel.getByRole('button', { name: 'Open settings', exact: true })).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    const { options, lean } = (await app.evaluate(() => (globalThis as any).__plansAsked as { options: number[]; lean?: number[] }[])).at(-1)!
+    expect(lean, 'a software encoder has a low-memory form').toBeDefined()
+    expect(Math.min(...lean!)).toBeLessThan(Math.min(...options))
+
+    // Room for the export as asked: it runs alone and the file is unchanged.
+    await spare(Math.min(...options))
+    const alone = await run('alone.mp4')
+    expect(alone.job.state, JSON.stringify(alone.job.error)).toBe('completed')
+    expect(alone.job.memory_steps).toEqual(['alone'])
+    // Preview is back and the file is as asked: the finished panel has nothing to add.
+    await expect(panel).not.toContainText('Preview stays paused')
+    await panel.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    const asAsked = stream(alone.output)
+    expect(asAsked).toMatchObject({ width: 1920, height: 1080, nb_read_frames: '180' })
+    expect(asAsked.has_b_frames, 'the default encode reorders frames').toBeGreaterThan(0)
+
+    // Room for the low-memory plans only: same picture, no reordered frames.
+    await spare(Math.min(...lean!))
+    const low = await run('low.mp4')
+    expect(low.job.state, JSON.stringify(low.job.error)).toBe('completed')
+    expect(low.job.memory_steps).toEqual(['alone', 'low_memory_encoder'])
+    await expect(panel).toContainText('Encoded with less memory')
+    expect(stream(low.output)).toMatchObject({ width: 1920, height: 1080, nb_read_frames: '180', has_b_frames: 0 })
+  } finally { await app.close() }
+})
+
+test('an export the editor\'s leases keep out of the working allowance runs alone instead of waiting for them', async () => {
+  test.setTimeout(240_000)
+  const { app, page } = await launchApp()
+  try {
+    await newProject(page, { parentFolder: tmpDir('weftcut-editor-held-'), name: 'Editor held', canvas: { width: 1920, height: 1080, fpsNum: 30, fpsDen: 1 } })
+    const media = await importAndPlaceMedia(page, { mediaAbsPath: path.join(MEDIA, 'test_1080p_30fps_6s.mp4') })
+    await page.evaluate(mediaId => (window as any).__weftcutTest.waitMediaExportReady({ mediaId }), media.mediaId)
+    await invokeCmd(page, 'app_settings_set', { patch: { resource_policy: { memory_mib: 4096 } } })
+    const { resource_allocation: { work_mib: workMiB } } = await invokeCmd<{ resource_allocation: { work_mib: number } }>(page, 'app_settings_get')
+    // A host with room, so only the ledger decides.
+    const reserve = exportAloneReserveMiB(await app.evaluate(() => process.getBuiltinModule('os').totalmem()) / 1048576)
+    await app.evaluate((_electron, { addon, availableMib }) => {
+      const native = process.getBuiltinModule('module').createRequire(addon)(addon)
+      const real = native.resourcesMemory
+      native.resourcesMemory = async () => ({ ...await real(), availableMib })
+    }, { addon, availableMib: reserve + 8192 })
+    const admissions = await recordAdmissions(app)
+    // A window's own lease, as a preview holds for the pictures it shows: it
+    // stays for as long as the export would wait. What it leaves serves the
+    // export's small claims before admission, not a 1080p working set.
+    await page.evaluate(memoryMiB => (window as any).api.resources.acquire({ id: 'editor-held', memoryMiB, threads: 0 }), workMiB - 512)
+    const output = path.join(tmpDir('weftcut-editor-held-out-'), 'out.mp4')
+    const { job_id } = await invokeCmd<ExportJob>(page, 'export_job_start', {
+      output_path: output, on_conflict: 'fail', settings: mergeSettings({ encoderEngine: 'native', includeAudio: false }),
+    })
+    const status = () => invokeCmd<ExportJob>(page, 'export_job_status', { job_id })
+    await expect.poll(async () => exportTerminal((await status()).state), { timeout: 170_000 }).toBe(true)
+    const job = await status()
+    expect(job.state, JSON.stringify(job.error)).toBe('completed')
+    expect(job.memory_steps).toEqual(['alone'])
+    const working = (await admissions()).find(admission => admission.rung.alone)!
+    expect(Math.min(...working.options), 'the export fits the allowance when the editor holds nothing').toBeLessThanOrEqual(workMiB)
+  } finally { await app.close() }
 })

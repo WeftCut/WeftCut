@@ -128,9 +128,13 @@ export function ExportPanel({
   const retryable = !cancelling && state.kind === "error" && !!state.onRetry;
   const fault = state.kind === "error" ? state.fault : undefined;
   const resourceError = fault?.error === "ResourceBusy" || fault?.error === "ResourceBudget";
+  // No Performance setting helps an export the host cannot hold alone.
+  const settingsHelp = resourceError && !(fault?.error === "ResourceBudget" && fault.host);
+  const memorySteps = state.kind === "error" ? [] : state.job?.memory_steps ?? [];
   // Only a reduced plan's refusal says no smaller plan helps; one claim over
   // the allowance keeps the generic headline.
-  const resourceMessage = fault?.error === "ResourceBudget" && fault.plan_reduced ? "export.resource_budget"
+  const resourceMessage = fault?.error === "ResourceBudget" && fault.host ? "export.resource_host"
+    : fault?.error === "ResourceBudget" && fault.plan_reduced ? "export.resource_budget"
     : fault?.error === "ResourceBusy" && fault.reason !== "busy" ? "export.resource_pressure" : "export.resource_unavailable";
   // A finalization retry repeats only the steps that do not encode, so it
   // keeps its own hint; otherwise the stall hint names the software encoder.
@@ -183,6 +187,8 @@ export function ExportPanel({
             {stalled && <p className="export-progress-detail">{t(retryable ? "export.retry_hint" : "export.encoder_stalled_hint")}</p>}
           </div>
         )}
+        {memorySteps.includes("alone") && state.kind !== "complete" && <p className="export-progress-detail">{t("export.memory_alone")}</p>}
+        {memorySteps.includes("low_memory_encoder") && <p className="export-progress-detail">{t(state.kind === "complete" ? "export.memory_low_encoder_done" : "export.memory_low_encoder")}</p>}
         {filename && (
           <div className="export-destination">
             <p className="export-output-name">{filename}</p>
@@ -220,7 +226,7 @@ export function ExportPanel({
             <Button variant="secondary" size="lg" onClick={state.onCancel}>{t("export.preparing_cancel")}</Button>
           )}
           {dismissable && !retryable && (
-            <Button variant={state.kind === "complete" && !onReveal && !onPlay || state.kind === "error" && !(resourceError && onOpenSettings) && !softwareRetry ? "default" : "secondary"}
+            <Button variant={state.kind === "complete" && !onReveal && !onPlay || state.kind === "error" && !(settingsHelp && onOpenSettings) && !softwareRetry ? "default" : "secondary"}
               size="lg" onClick={onClose}>{t("export.dismiss")}</Button>
           )}
           {state.kind === "complete" && onPlay && (
@@ -235,7 +241,7 @@ export function ExportPanel({
             <Button variant="default" size="lg" disabled={pendingAction}
               onClick={() => { void runAction(() => onRetrySoftware!(state.job!.job_id)); }}>{t("export.retry_software")}</Button>
           )}
-          {resourceError && onOpenSettings && (
+          {settingsHelp && onOpenSettings && (
             <Button variant={retryable ? "secondary" : "default"} size="lg" disabled={pendingAction} onClick={onOpenSettings}>{t("export.open_settings")}</Button>
           )}
           {state.kind === "error" && state.onRetry && (

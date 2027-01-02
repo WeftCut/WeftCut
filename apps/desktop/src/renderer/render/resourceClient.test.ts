@@ -77,3 +77,14 @@ it('does not wait for a claim larger than the entire allowance', async () => {
   await expect(acquireExportResources(0xffff_ffff)).rejects.toBe(busy);
   expect(acquire).toHaveBeenCalledOnce();
 });
+
+// An export alone holds a plan past the allowance (ADR 0206); its children
+// borrow from it and wait for a sibling's teardown like any other.
+it('waits for a borrowed claim larger than the entire allowance', async () => {
+  acquire.mockRejectedValueOnce(busy).mockResolvedValue(undefined);
+  const verdict = acquireExportResources(0xffff_ffff, 0, 'plan').then(value => ({ value }), error => ({ error }));
+  await vi.advanceTimersByTimeAsync(250);
+  expect(await verdict).not.toHaveProperty('error');
+  expect(acquire).toHaveBeenCalledTimes(2);
+  expect(acquire.mock.calls[1]?.[0]).toMatchObject({ memoryMiB: 0xffff_ffff, finalizationToken: 'plan' });
+});

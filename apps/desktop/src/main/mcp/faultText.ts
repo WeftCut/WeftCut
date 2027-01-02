@@ -90,14 +90,25 @@ function budgetFault(needed: number, allowed: number): Fault {
   }
 }
 
+/** An export no rung admitted (ADR 0206): too large for what this computer
+ *  can spare even alone and with the low-memory encoder. No setting helps. */
+function hostBudgetFault(needed: number, spare: number): Fault {
+  return {
+    error: 'ResourceBudget', code: 'invalid_request',
+    data: { needed_mib: needed, allowed_mib: spare, host: true, retry_after_s: null },
+    message: `this export needs ${needed} MiB of working memory however it is run and this computer can spare ${spare} MiB now, so it cannot run — export at a smaller size, or ask the user to close other applications first`,
+  }
+}
+
 const BUDGET_SENTENCE = /Requested (\d+) MiB working memory exceeds the (\d+) MiB allowance/
 
 function resourceFault(after: string): Fault {
   const body = after.trim()
   if (body.startsWith('{')) {
     try {
-      const b = JSON.parse(body) as { reason?: string; requestedMiB?: number; availableMiB?: number; workMiB?: number; holders?: ResourceHolder[] }
+      const b = JSON.parse(body) as { reason?: string; requestedMiB?: number; availableMiB?: number; workMiB?: number; alone?: boolean; holders?: ResourceHolder[] }
       const reason = typeof b.reason === 'string' ? b.reason : 'busy'
+      if (reason === 'budget-too-small' && b.alone === true && typeof b.requestedMiB === 'number' && typeof b.availableMiB === 'number') return hostBudgetFault(b.requestedMiB, b.availableMiB)
       if (reason === 'budget-too-small' && typeof b.requestedMiB === 'number' && typeof b.workMiB === 'number') return budgetFault(b.requestedMiB, b.workMiB)
       const holders = Array.isArray(b.holders) ? b.holders : []
       const why = reason === 'busy' && holders.length ? `held by ${holdersPhrase(holders)} — retry when that finishes` : REASON_TEXT[reason] ?? REASON_TEXT.busy

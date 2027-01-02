@@ -160,7 +160,7 @@ export const SLICE_INJECTED_READS: ReadonlySet<string> = new Set([
  *  are classified anyway because this manifest's value is completeness, and a
  *  channel nobody listed is a channel nobody checked. */
 export const PURE_NATIVE: ReadonlySet<string> = new Set([
-  'ping', 'mux_export', 'export_video_sink_start', 'export_video_sink_finish', 'export_video_sink_cancel',
+  'ping', 'mux_export', 'export_video_encoder', 'export_video_sink_start', 'export_video_sink_finish', 'export_video_sink_cancel',
   'import_cancel', 'import_queue_list', 'report_audio_meter',
   'measure_conform_rms', 'bake_audio_fx', 'cancel_audio_fx', 'build_peaks_for_vconf',
 ])

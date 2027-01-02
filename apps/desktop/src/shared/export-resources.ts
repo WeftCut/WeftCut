@@ -15,9 +15,17 @@ export interface ExportResourceBlock {
   requestedMiB: number; availableMiB: number; workMiB: number; revision: number;
   /** What held the budget when admission refused, largest first. */
   holders?: ResourceHolder[];
+  /** The export was asked to run alone: `availableMiB` is what the host could
+   * spare, not what the working allowance had free. */
+  alone?: boolean;
 }
 export type ExportAdmission = ExportResourceBlock | { kind: 'admitted'; id: number; index: number };
-export interface ExportPlanRequest { id: string; options: number[]; nativeEncoder: boolean }
+/** `options` are the plans' sizes, fullest first; `lean` the sizes of the same
+ * export's plans with the low-memory encoder, when it has one. */
+export interface ExportPlanRequest { id: string; options: number[]; lean?: number[]; nativeEncoder: boolean }
+/** The rung an export was admitted on (`main/exportAdmission.ts`): `index`
+ * into `options`, or into `lean` when `lean` is set. */
+export interface ExportRung { index: number; alone: boolean; lean: boolean }
 export const resourceBlockError = (block: ExportResourceBlock) =>
   new Error(`resource-capacity-exceeded: ${JSON.stringify(block)}`);
 export function resourceFailureReason(error: unknown): ResourceWaitReason | undefined {
@@ -61,10 +69,6 @@ export const EXPORT_PRIVATE_FRAMES = 16;
 export function exportDecoderMiB(width: number, height: number, tenBit: boolean, frames: number): number {
   return Math.ceil(64 + width * height * (tenBit ? 8 : 4) * (frames + EXPORT_PRIVATE_FRAMES) / 1048576);
 }
-
-/** The fewest frames `minimumExportFrames` answers: a one-picture DPB plus
- * the eight-picture headroom. */
-export const EXPORT_MIN_FRAMES = 9;
 
 /** AVC Annex A DPB bound + the existing eight-picture pipeline headroom.
  * Unknown codecs/levels keep the shipping 24 credits. Private/reference surface

@@ -13,7 +13,7 @@ export interface ResourceMemorySample {
 }
 interface NativeResources {
   resourcesConfigure(json: string): void;
-  resourcesPlanExport(options: string, nativeEncoder: boolean): string;
+  resourcesPlanExport(options: string, nativeEncoder: boolean, aloneMiB?: number): string;
   resourcesWaitForChange(revision: number): Promise<void>;
   resourcesExportWaiting(entered: boolean): void;
   resourcesReserve(threads: number, memoryMiB: number, finalizationId?: number): number;
@@ -37,8 +37,10 @@ export function configureResources(allocation: ResourceAllocation): void {
 export function decoderResourceMiB(path: string): number {
   return (createRequire(import.meta.url)('@weftcut/native-decode') as { decodeMemoryMib(path: string): number }).decodeMemoryMib(path);
 }
-export function tryExportPlan(options: number[], nativeEncoder: boolean): import('../shared/export-resources').ExportAdmission {
-  return JSON.parse(getNative().resourcesPlanExport(JSON.stringify(options), nativeEncoder));
+/** `aloneMiB`: admit past the working allowance, against this much host
+ * memory (`resources/export_plan.rs` `reserve_export`). */
+export function tryExportPlan(options: number[], nativeEncoder: boolean, aloneMiB?: number): import('../shared/export-resources').ExportAdmission {
+  return JSON.parse(getNative().resourcesPlanExport(JSON.stringify(options), nativeEncoder, aloneMiB));
 }
 export function waitForResourceChange(revision: number): Promise<void> { return getNative().resourcesWaitForChange(revision); }
 export function releaseResourceId(id: number): void { getNative().resourcesRelease(id); }
