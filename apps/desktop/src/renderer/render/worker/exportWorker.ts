@@ -36,7 +36,7 @@ import { PackYuvPlanar } from "../yuv/PackYuvPlanar";
 import { webgpuDeviceOf } from "../webgpuDevice";
 import { loadFontsIntoFaceSet, syncFaces } from "../fonts/loadFontsIntoFaceSet";
 import { initEval } from "@/eval";
-import { MotifFrameInbox, closeMotifPacket } from "./motifStream";
+import { KeptMotifFrames, MotifFrameInbox } from "./motifStream";
 import { paceSystemTicker } from "../pixiSystemTicker";
 import { SinkFrameStream } from "./sinkFrameStream";
 import { cannotDraw, cannotDrawMessage, capabilityOf, drawNeeds, rendererNameOf } from "../rendererCapability";
@@ -402,6 +402,7 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
   // 6. Bounded decode producer + consuming compositor/encoder. Planning chunks
   // do not join producers: a GOP can extend far beyond the current chunk.
   cancelDecode = () => exportPool.dispose();
+  const keptMotifFrames = new KeptMotifFrames();
   try {
     for (let chunkStart = 0; chunkStart < totalFrames;) {
       if (cancelled) {
@@ -545,10 +546,13 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
 
         const motifWaitT0 = performance.now();
         const motifPacket = req.motifStream ? await motifInbox.take(i) : null;
-        if (motifPacket) compositor.setMotifFrames(motifPacket.frames);
         waitMs += performance.now() - motifWaitT0;
         const compT0 = performance.now();
         try {
+          if (motifPacket) {
+            keptMotifFrames.bind(motifPacket);
+            compositor.setMotifFrames(motifPacket.frames);
+          }
           compositor.setAnchorTime(tUs);
           compositor.compositeFrame(tUs);
 
@@ -620,7 +624,7 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
         } finally {
           if (motifPacket) {
             compositor.setMotifFrames({});
-            closeMotifPacket(motifPacket);
+            keptMotifFrames.settle(motifPacket);
             post({ type: "motif:consumed", index: i });
           }
         }
@@ -755,6 +759,7 @@ async function runExport(req: Extract<ExportRequest, { type: "start" }>) {
 
   } finally {
     cancelDecode = null;
+    keptMotifFrames.dispose();
     motifInbox.dispose();
     cleanup({ encoder, compositor, pool: exportPool, app, pack, compositeRT });
   }
