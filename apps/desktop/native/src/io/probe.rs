@@ -379,6 +379,7 @@ enum RawStream {
         color_range: Option<String>,
         color_primaries: Option<String>,
         color_transfer: Option<String>,
+        level: Option<i64>,
         #[serde(default)]
         disposition: RawDisposition,
         #[serde(default)]
@@ -523,6 +524,7 @@ impl RawProbe {
                     color_range,
                     color_primaries,
                     color_transfer,
+                    level,
                     disposition: _,
                     tags: _,
                 } if video.is_none() => {
@@ -542,6 +544,9 @@ impl RawProbe {
                         color_range: clean_color(color_range),
                         color_primaries: clean_color(color_primaries),
                         color_transfer: clean_color(color_transfer),
+                        // ffprobe prints -99 for an unknown level and 0 or
+                        // less for codecs that have none.
+                        level: level.and_then(|l| u32::try_from(l).ok()).filter(|l| *l > 0),
                     });
                 }
                 RawStream::Audio {
@@ -749,6 +754,7 @@ mod tests {
                 color_range: None,
                 color_primaries: None,
                 color_transfer: None,
+                level: None,
             }),
             audio: None,
             ..Default::default()
@@ -1103,6 +1109,27 @@ mod tests {
             detect_kind(Path::new("/x/clip.mp4"), &meta),
             MediaKind::Video
         );
+    }
+
+    /// A declared level reaches the metadata as ffprobe prints it. Unknown
+    /// (-99) and absent both read as none.
+    #[test]
+    fn stream_level_is_kept_only_when_declared() {
+        let level = |field: &str| {
+            let json = format!(
+                r#"{{
+                "format": {{ "format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "10.0" }},
+                "streams": [{{ "codec_type": "video", "codec_name": "h264",
+                  "width": 1920, "height": 1080, "pix_fmt": "yuv420p",
+                  "r_frame_rate": "30/1", "duration": "10.0"{field} }}]
+            }}"#
+            );
+            meta_from_probe_json(&json).video.unwrap().level
+        };
+        assert_eq!(level(r#", "level": 51"#), Some(51));
+        assert_eq!(level(r#", "level": -99"#), None);
+        assert_eq!(level(r#", "level": 0"#), None);
+        assert_eq!(level(""), None);
     }
 
     /// Motion-JPEG video (e.g. .avi capture): codec mjpeg like a still JPEG,

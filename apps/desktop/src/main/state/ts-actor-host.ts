@@ -29,6 +29,7 @@ import { REVIEW_CHANGED_EVENT, type ReviewActivityArgs, type ReviewActivityView,
 import { markStructure } from './playbackComparison'
 import { runHybrid, type ComputeNapi, type HybridDeps } from './hybrids'
 import { recoverInterruptedImports } from './importRecovery'
+import { fillMediaLevels } from './mediaLevels'
 import { captureImportSession, createMediaImporter, untilAborted, type MediaImporter } from './mediaImport'
 import type { ImportCopies } from './importCopies'
 import { createPoolFiles, type PoolFiles, type PoolFilesFs } from './poolFiles'
@@ -524,10 +525,16 @@ export function createTsActorHost(deps: TsActorHostDeps): TsActorHost {
   let recovery: Promise<void> = Promise.resolve()
   const enqueueDerivatives = (project: import('./model').Project): void => {
     enqueuePreparedDerivatives(project)
+    const holds = async (item: import('./model').MediaItem): Promise<boolean> => (await poolFiles.settle(item)) === 'present'
     recovery = recoverInterruptedImports(hybridDeps, (mediaId, error) => {
       deps.emitLog?.({ level: 'error', category: { kind: 'Import' }, source: { kind: 'System' },
         message: `Import recovery failed: ${String(error)}`, details: { media_id: mediaId } })
-    }, async (item) => (await poolFiles.settle(item)) === 'present').catch(error => { console.warn('[media] import recovery stopped', error) })
+    }, holds).catch(error => { console.warn('[media] import recovery stopped', error) })
+    // After the recovery, so an item it has just hashed is probed for its
+    // level in the same open; a pack does not wait for this.
+    void recovery
+      .then(() => fillMediaLevels(hybridDeps, (mediaId, error) => { console.warn('[media] level probe failed', mediaId, error) }, holds))
+      .catch(error => { console.warn('[media] level fill stopped', error) })
   }
   // Open-time relink self-heal: content identity comes from the same BLAKE3
   // napi the import hash pass uses; the report lands as a status-log row.
