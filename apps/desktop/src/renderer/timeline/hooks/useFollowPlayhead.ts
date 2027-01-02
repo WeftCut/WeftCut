@@ -109,7 +109,7 @@ export function useFollowPlayhead(opts: {
       // this hook publishes its own writes below.
       const scrollLeftPx = timelineScrollLeftPx(compositionId);
       const seeks = playheadSeekCount();
-      // A user seek outranks a moved view: `jumpToTimeUs` seeks AND scrolls.
+      // A user seek outranks a moved view: `jumpFocusedLocalUs` seeks AND scrolls.
       const viewMoved = seeks === follow.seeks && scrollLeftPx !== follow.scrollLeftPx;
       if (seeks !== follow.seeks) follow.yielded = false;
       else if (viewMoved) follow.yielded = true;

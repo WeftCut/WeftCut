@@ -133,15 +133,6 @@ export function playheadLocalUs(compositionId: string | null): number | null {
   return localPlayheadIn(compositionId, anchorFrameOf(compositionId));
 }
 
-/// Root time `rootUs` on `compositionId`'s clock, window ignored — the reading
-/// for a time that is not the playhead (scrolling a Panel to a moment, say).
-/// Falls through unchanged for an orphan: nothing places it, so no root time has
-/// a reading on its axis.
-export function localClockUsOf(compositionId: string | null, rootUs: number): number {
-  const frame = anchorFrameOf(compositionId);
-  return frame === null ? rootUs : localClockUs(frame, rootUs);
-}
-
 /// What an EDIT at the playhead uses: the one moment on `compositionId`'s clock,
 /// window ignored. A composition's clock runs whether or not its placement shows
 /// it (`localClockUs`), so "insert here", "split here" and "what is this
@@ -198,13 +189,28 @@ export function rootUsOf(compositionId: string | null, localUs: number): number 
   return frame === null ? null : localToRootIn(frame, localUs);
 }
 
-/// The moment at which the editing target reads `localUs` — what a surface
-/// speaking the focused timeline's clock (the transport timecode, Home/End)
-/// hands to a root-time seek. Falls through unchanged for an orphan, whose seek
-/// `seekLocalUs` refuses anyway.
-export function focusedRootUs(localUs: number): number {
-  const frame = anchorFrameOf(focusedId());
-  return frame === null ? localUs : localToRootIn(frame, localUs);
+/// Move the one moment so the timeline holding the keyboard reads `localUs` —
+/// the seek of every surface that speaks the focused timeline's clock (Home/End,
+/// edit and marker jumps, a panel's Go To). A time read off that timeline never
+/// goes to a root-time seek directly: an orphan has no root time, and handing
+/// one its own time moves the film instead of its Panel.
+export function seekFocusedLocalUs(localUs: number): void {
+  seekLocalUs(focusedId(), localUs);
+}
+
+/// Move the playhead of the timeline holding the keyboard by `step`, which maps
+/// where it stands to where it goes (a frame, a second). A placed timeline steps
+/// on the film's clock: root time in, root time out, one lattice project-wide
+/// (ADR 0052 §5). An orphan has no film clock, so it steps on its own axis and
+/// the film stays where it is.
+export function stepFocusedPlayhead(step: (us: number) => number): void {
+  const compositionId = focusedId();
+  const frame = anchorFrameOf(compositionId);
+  if (frame === null) {
+    seekIn(compositionId, null, step(playheadClockUsIn(compositionId, null)));
+    return;
+  }
+  seekToClamped(step(playheadTimeUs()));
 }
 
 /// Move the one moment so `compositionId` reads `localUs` — a scrub, a ruler
