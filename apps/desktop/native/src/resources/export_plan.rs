@@ -41,7 +41,12 @@ impl Governor {
         // its memory is back waits for it instead of being told it is too
         // large.
         let returning: u64 = match alone {
-            Some(_) => s.leases.values().filter(|c| c.background).map(|c| c.mib).sum(),
+            Some(_) => s
+                .leases
+                .values()
+                .filter(|c| c.background)
+                .map(|c| c.mib)
+                .sum(),
             None => 0,
         };
         let reason = if minimum > limit.saturating_add(returning) {
@@ -329,7 +334,9 @@ pub async fn resources_wait_for_change(revision: u32) {
 mod tests {
     use super::*;
     fn plan(g: &Governor, options: &[u64]) -> u32 {
-        g.reserve_export(options, true, None)["id"].as_u64().unwrap() as u32
+        g.reserve_export(options, true, None)["id"]
+            .as_u64()
+            .unwrap() as u32
     }
     #[test]
     fn chooses_a_plan_and_children_do_not_double_charge() {
@@ -616,13 +623,7 @@ mod tests {
             "another export waits for the ledger"
         );
         let child = g
-            .reserve_for(
-                Claim {
-                    mib: fits,
-                    ..fresh
-                },
-                Some(id),
-            )
+            .reserve_for(Claim { mib: fits, ..fresh }, Some(id))
             .expect("its own work borrows the whole plan");
         g.release(child);
         g.release(id);

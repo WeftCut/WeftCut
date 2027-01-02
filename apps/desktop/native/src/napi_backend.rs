@@ -1180,14 +1180,12 @@ impl Backend {
                     args: crate::export::videosink::VideoSinkStartArgs,
                 }
                 let a: A = serde_json::from_str(args).map_err(|e| e.to_string())?;
-                ser(
-                    crate::export::videosink::export_video_encoder(
-                        &self.encoder_registry,
-                        a.args,
-                        &self.export_cancel,
-                    )
-                    .await,
+                ser(crate::export::videosink::export_video_encoder(
+                    &self.encoder_registry,
+                    a.args,
+                    &self.export_cancel,
                 )
+                .await)
             }
             #[cfg(feature = "export")]
             "export_video_sink_finish" => {

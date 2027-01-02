@@ -1724,15 +1724,28 @@ mod tests {
             };
             let intent = probe_intent(AdapterId::LibsvtAv1, key);
             assert_eq!(intent.rate_control.kind(), rate_control);
-            strings(&build_plan(intent, AdapterId::LibsvtAv1).unwrap().ffmpeg_args)
+            strings(
+                &build_plan(intent, AdapterId::LibsvtAv1)
+                    .unwrap()
+                    .ffmpeg_args,
+            )
         };
         let has = |args: &[String], flag: &str| args.iter().any(|a| a == flag);
         let plain = args(RateControlKind::Bitrate);
-        assert!(!has(&plain, "-maxrate") && !has(&plain, "-minrate"), "{plain:?}");
+        assert!(
+            !has(&plain, "-maxrate") && !has(&plain, "-minrate"),
+            "{plain:?}"
+        );
         let peak = args(RateControlKind::BitratePeak);
-        assert!(has(&peak, "-maxrate") && !has(&peak, "-minrate"), "{peak:?}");
+        assert!(
+            has(&peak, "-maxrate") && !has(&peak, "-minrate"),
+            "{peak:?}"
+        );
         let constant = args(RateControlKind::BitrateConstant);
-        assert!(has(&constant, "-maxrate") && has(&constant, "-minrate"), "{constant:?}");
+        assert!(
+            has(&constant, "-maxrate") && has(&constant, "-minrate"),
+            "{constant:?}"
+        );
     }
 
     // SVT-AV1 takes a target bitrate but neither a peak nor a constant rate.
@@ -1742,7 +1755,10 @@ mod tests {
     async fn av1_with_a_peak_or_a_constant_rate_takes_the_encoder_that_can_hold_it() {
         let probe = Arc::new(FakeProbe::new(&["libsvtav1", "libaom-av1"]).refusing(
             "libsvtav1",
-            &[RateControlKind::BitratePeak, RateControlKind::BitrateConstant],
+            &[
+                RateControlKind::BitratePeak,
+                RateControlKind::BitrateConstant,
+            ],
         ));
         let registry = EncoderRegistry::with_probe(Platform::Linux, probe.clone());
         let chosen = |mode, max_bps| {
@@ -1952,9 +1968,17 @@ mod tests {
         };
         let x264 = low(AdapterId::Libx264, BitDepth::Eight);
         assert!(x264.low_memory);
-        assert!(has_pair(&strings(&x264.ffmpeg_args), "-tune", "zerolatency"));
+        assert!(has_pair(
+            &strings(&x264.ffmpeg_args),
+            "-tune",
+            "zerolatency"
+        ));
         let x265 = low(AdapterId::Libx265, BitDepth::Ten);
-        assert!(has_pair(&strings(&x265.ffmpeg_args), "-tune", "zerolatency"));
+        assert!(has_pair(
+            &strings(&x265.ffmpeg_args),
+            "-tune",
+            "zerolatency"
+        ));
         let aom = low(AdapterId::LibaomAv1, BitDepth::Eight);
         assert!(has_pair(&strings(&aom.ffmpeg_args), "-lag-in-frames", "0"));
         // Asked of an encoder with nothing to give up, the plan is the usual
@@ -2030,8 +2054,14 @@ mod tests {
                         }
                         if depth == BitDepth::Ten && adapter.supports_bit_depth(BitDepth::Eight) {
                             assert!(
-                                encoder_memory_mib(adapter, BitDepth::Eight, speed, false, size.0, size.1)
-                                    <= of(false, size),
+                                encoder_memory_mib(
+                                    adapter,
+                                    BitDepth::Eight,
+                                    speed,
+                                    false,
+                                    size.0,
+                                    size.1
+                                ) <= of(false, size),
                                 "{} ten-bit needs no less",
                                 adapter.name()
                             );

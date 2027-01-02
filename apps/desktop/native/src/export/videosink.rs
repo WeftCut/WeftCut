@@ -949,9 +949,13 @@ mod tests {
         let software = EncoderRegistry::passing(&["libx264"]);
         let mut args = args_8bit("h264");
         args.software = false;
-        let answer = export_video_encoder(&software, args, &live).await.expect("answer");
+        let answer = export_video_encoder(&software, args, &live)
+            .await
+            .expect("answer");
         assert_eq!((answer.encoder, answer.hardware), ("libx264", false));
-        let low = answer.low_memory_mib.expect("libx264 has a low-memory form");
+        let low = answer
+            .low_memory_mib
+            .expect("libx264 has a low-memory form");
         assert!(low < answer.memory_mib, "{answer:?}");
         // The names the renderer reads (`VideoEncoderAnswer`, renderer/ipc).
         assert_eq!(
@@ -969,7 +973,9 @@ mod tests {
         let hardware = EncoderRegistry::passing(&["h264_nvenc", "libx264"]);
         let mut args = args_8bit("h264");
         args.software = false;
-        let answer = export_video_encoder(&hardware, args, &live).await.expect("answer");
+        let answer = export_video_encoder(&hardware, args, &live)
+            .await
+            .expect("answer");
         assert_eq!((answer.encoder, answer.hardware), ("h264_nvenc", true));
         assert_eq!(answer.low_memory_mib, None, "a hardware encoder has none");
 
@@ -978,7 +984,9 @@ mod tests {
         args.pix_fmt = "yuv422p".into();
         args.profile = Some("hq".into());
         args.output_path = "C:/tmp/out.mov".into();
-        let answer = export_video_encoder(&intra, args, &live).await.expect("answer");
+        let answer = export_video_encoder(&intra, args, &live)
+            .await
+            .expect("answer");
         assert_eq!(answer.low_memory_mib, None, "an intra codec has none");
     }
 
