@@ -10,6 +10,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import os from 'node:os'
 import type { NativeDecode } from '@weftcut/native-decode'
+import { loadFailureReasons } from './nativeAddonLoad'
 
 export interface NativeDecodeComponent {
   backend: NativeDecode | null
@@ -47,7 +48,7 @@ export function loadNativeDecodeWith(
     }
   } catch (e) {
     if (dllDir) process.env.PATH = prevPath
-    return { backend: null, reason: e instanceof Error ? e.message : String(e), version: null, lanes: [] }
+    return { backend: null, reason: loadFailureReasons(e).join('; '), version: null, lanes: [] }
   }
 }
 
