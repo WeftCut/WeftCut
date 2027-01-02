@@ -148,6 +148,26 @@ export function applySetMediaHash(pool: Record<string, MediaItem>, id: Uuid, has
   return { ...pool, [id]: { ...item, file_hash_blake3: hash } }
 }
 
+/** Whether `item` is a video whose probe predates levels: the key is absent,
+ *  where a probe that found no level leaves null. */
+export function lacksLevel(item: MediaItem): boolean {
+  return item.kind === 'Video' && item.metadata.video != null && !Object.hasOwn(item.metadata.video, 'level')
+}
+
+/** fill_media_levels — record each level on its item where the item
+ *  `lacksLevel`; a recorded level is never replaced, and an id the pool does
+ *  not hold is ignored. Answers `pool` itself when nothing was filled. */
+export function applyFillMediaLevels(pool: Record<string, MediaItem>, levels: Record<string, number | null>): Record<string, MediaItem> {
+  let next = pool
+  for (const [id, level] of Object.entries(levels)) {
+    const item = pool[id]
+    if (!item || !lacksLevel(item)) continue
+    if (next === pool) next = { ...pool }
+    next[id] = { ...item, metadata: { ...item.metadata, video: { ...item.metadata.video, level } } }
+  }
+  return next
+}
+
 /** Layer ids referencing this media, in composition-then-track-then-layer
  *  order, across EVERY composition — a Group's clip pins its media too.
  *  VideoClip/Audio/ImageOverlay only. */

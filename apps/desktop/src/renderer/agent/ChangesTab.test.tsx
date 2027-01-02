@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), jump: vi.fn(), reveal: vi.fn(
 vi.mock('@/bridge/ipc', () => ({ invoke: mocks.invoke }))
 vi.mock('@/bridge/events', () => ({ listen: vi.fn(async (name: string, fn: (e: { payload: unknown }) => void) => { mocks.listeners.set(name, fn); return () => { mocks.listeners.delete(name) } }) }))
 vi.mock('../state/navigation', async (importActual) => ({
-  ...await importActual<typeof import('../state/navigation')>(), jumpToTimeUs: mocks.jump, revealLayerWithoutSeek: mocks.reveal,
+  ...await importActual<typeof import('../state/navigation')>(), jumpFocusedLocalUs: mocks.jump, revealLayerWithoutSeek: mocks.reveal,
 }))
 vi.mock('../settings/AgentSection', () => ({ AgentSection: () => null }))
 import { AgentPanel } from './AgentPanel'

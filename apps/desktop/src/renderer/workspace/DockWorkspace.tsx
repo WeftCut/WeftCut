@@ -91,7 +91,7 @@ import {
   syncOpenCompositions,
   useAnchorPath,
 } from "../state/compositionAnchorStore";
-import { jumpToTimeUs } from "../state/navigation";
+import { jumpFocusedLocalUs } from "../state/navigation";
 import { setTool, useActiveTool } from "../state/toolStore";
 import { useCursorAnchor } from "../timeline/contextMenuAnchor";
 import { closeContextMenuOn, Menu, MenuItem, SubMenu } from "../menu/Menu";
@@ -405,7 +405,7 @@ function CaptionDockPanel() {
           // reveal it in Timeline — synchronizing caption navigation with
           // timeline context (mirrors the Playhead Panel's explicit Go To).
           contracts.onSelectLayer(layerId);
-          jumpToTimeUs(startUs);
+          jumpFocusedLocalUs(startUs);
           contracts.onRevealTrack(trackId, layerId);
         }}
       />
@@ -455,7 +455,7 @@ function PlayheadDockPanel() {
         onGoTo={(layerId, trackId, startUs) => {
           // Explicit navigation: seek the playhead and scroll into view.
           contracts.onSelectLayer(layerId);
-          jumpToTimeUs(startUs);
+          jumpFocusedLocalUs(startUs);
           contracts.onRevealTrack(trackId, layerId);
         }}
         onRename={async (layerId, nextLabel) => {

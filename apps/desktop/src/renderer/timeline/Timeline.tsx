@@ -151,7 +151,6 @@ import { TimeMarkOverlay } from "./TimeMarkOverlay";
 import { TimelineBladeMark } from "./TimelineBladeMark";
 import { bladeCutLayerIds } from "./bladeCut";
 import {
-  localClockUsOf,
   playheadClockUs,
   rootUsOf,
   seekLocalUs,
@@ -165,7 +164,7 @@ import {
 import { setTimelineScrollLeftPx } from "../state/timelineScrollStore";
 import {
   collapseReveal,
-  registerScrollToTime,
+  registerScrollToPlayhead,
   revealTrackInPlace,
 } from "../state/navigation";
 import { useProjectStore } from "../state/projectStore";
@@ -374,7 +373,7 @@ export const Timeline = memo(function Timeline({
   // (Ctrl/Alt zoom, bare/Shift scroll), not on listener order.
   useWheelScroll(rootRef, shellRef);
 
-  // Horizontal scroll-to-time for palette jumps.
+  // Horizontal scroll to the playhead for "go to" jumps.
   // pxPerSec is React state; the registered closure reads it through a ref
   // so registration happens once per mount.
   const pxPerSecForScrollRef = useRef(pxPerSec);
@@ -383,13 +382,13 @@ export const Timeline = memo(function Timeline({
   }, [pxPerSec]);
   useEffect(
     () =>
-      registerScrollToTime((tUs) => {
+      registerScrollToPlayhead(() => {
         const root = rootRef.current;
         if (!root) return;
-        // ROOT time in: the caller parks the film, and this Panel scrolls to
-        // wherever that moment sits on its own axis.
+        // This Panel's own reading of the playhead: an orphan's parked
+        // position has no root time to be read from.
         const x =
-          (localClockUsOf(compositionId, tUs) / 1_000_000) *
+          (playheadClockUs(compositionId) / 1_000_000) *
           pxPerSecForScrollRef.current;
         const viewport = root.clientWidth - headerColumnPx();
         // Center the target time in the lane area (the first headerColumnPx()

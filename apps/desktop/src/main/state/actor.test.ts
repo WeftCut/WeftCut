@@ -1880,6 +1880,53 @@ describe('media-pool mutations dispatch', () => {
     const r = a.dispatch('set_media_hash', { media: '00000000-0000-0000-0000-0000000000ff', file_hash_blake3: 'x' })
     expect(!r.ok && r.error.error).toBe('MediaNotFound')
   })
+  describe('fill_media_levels', () => {
+    const OLD = '00000000-0000-0000-0000-0000000000ab'
+    /** A video as a build before levels stored it: a video stream, no `level` key. */
+    function actorWithOldVideo() {
+      const a = actorWithMedia()
+      a.dispatch('add_media_item', { media: { ...mediaItemTemplate(OLD, 'Video', 4_000_000),
+        metadata: { duration_us: 4_000_000, video: { width: 1920, height: 1080, codec: 'h264' } } } })
+      return a
+    }
+    const video = (a: ReturnType<typeof actorWithMedia>, id: string) => a.snapshot().media_pool[id]?.metadata.video
+
+    it('records a level on an item that has none, without a history entry', () => {
+      const a = actorWithOldVideo()
+      const len = a.historyStatus().len
+      const events: string[] = []
+      a.subscribe((e) => events.push(e.summary))
+      expect(a.dispatch('fill_media_levels', { levels: { [OLD]: 51 } }).ok).toBe(true)
+      expect(video(a, OLD)).toEqual({ width: 1920, height: 1080, codec: 'h264', level: 51 })
+      expect(a.historyStatus().len).toBe(len)
+      expect(events).toEqual(['Recorded media levels'])
+    })
+    it('keeps a level already recorded, a null one included, and says nothing', () => {
+      const a = actorWithOldVideo()
+      a.dispatch('fill_media_levels', { levels: { [OLD]: null } })
+      expect(video(a, OLD)).toMatchObject({ level: null })
+      const events: string[] = []
+      a.subscribe((e) => events.push(e.summary))
+      expect(a.dispatch('fill_media_levels', { levels: { [OLD]: 40 } }).ok).toBe(true)
+      expect(video(a, OLD)).toMatchObject({ level: null })
+      expect(events).toEqual([])
+    })
+    it('passes over an item with no video stream and an id the pool does not hold', () => {
+      const a = actorWithOldVideo()
+      const before = a.snapshot().media_pool
+      expect(a.dispatch('fill_media_levels', { levels: { [MID]: 51, '00000000-0000-0000-0000-0000000000ff': 51 } }).ok).toBe(true)
+      expect(a.snapshot().media_pool).toBe(before)
+    })
+    it('reaches an item a forced removal dropped, so undo brings it back with its level', () => {
+      const a = actorWithOldVideo()
+      a.dispatch('add_layer', { track: root(a.snapshot()).tracks[0].id, kind: 'video', media: OLD, src_in_us: 0, src_out_us: 4_000_000, t_start_us: 0, t_end_us: 4_000_000 })
+      a.dispatch('remove_media', { media: OLD, force: true })
+      a.dispatch('fill_media_levels', { levels: { [OLD]: 51 } })
+      expect(a.snapshot().media_pool[OLD]).toBeUndefined()
+      a.dispatch('undo', {})
+      expect(video(a, OLD)).toMatchObject({ level: 51 })
+    })
+  })
   it('metadata.modified_at takes the commit timestamp on a recorded edit, and an unrecorded write leaves it', () => {
     const a = actorWithMedia()
     const born = a.snapshot().metadata.modified_at

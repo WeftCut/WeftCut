@@ -219,6 +219,15 @@ keyed on final content, and the workspace copy runs in parallel.
 `metadata.duration_us` is normalized content duration (container start offset
 removed); source windows use this domain.
 
+`metadata.video.level` is the stream's declared level as ffprobe prints it
+(H.264 `51` is 5.1), `null` when the stream declares none. It is the one
+optional field whose absence carries meaning, so `parseProject` gives it no
+default: a video with no `level` key was imported before levels were probed.
+After an open each such file that still holds its bytes is probed once, in the
+background, and the levels land in one unrecorded write (`fill_media_levels`,
+`state/mediaLevels.ts`), saved like a landed derivative. A probe that finds no
+level writes `null`, so a project pays for this on one open.
+
 ### Decode route
 
 `decode_route` is the **persisted** record of where preview and export read

@@ -12,12 +12,11 @@ import { logEmit } from "../ipc";
 import { resolveAccelerator } from "../shortcuts/match";
 import { useEffectiveBindings } from "../shortcuts/bindings-context";
 import {
+  jumpFocusedLocalUs,
   jumpToLayer,
-  jumpToTimeUs,
   revealInMediaPool,
   revealLayerWithoutSeek,
 } from "../state/navigation";
-import { focusedRootUs } from "../state/playheadProjection";
 import { useOpenComposition } from "../state/projectStore";
 import { openComposition, focusedCompositionId } from "../state/compositionAnchorStore";
 import { GROUP_ORDER, rankEntries, type RankedResult } from "./matcher";
@@ -161,9 +160,8 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
           return;
         }
         // The marker's time is on ITS composition's clock, and that
-        // composition is open by now — so the moment to park the film on is
-        // that time projected up through the anchor the open gave it.
-        jumpToTimeUs(focusedRootUs(p.tUs));
+        // composition is open by now.
+        jumpFocusedLocalUs(p.tUs);
         onClose();
         return;
       case "description":
@@ -183,7 +181,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
         // no instant of the timeline now open, and a wrong seek is worse than
         // none when the selection already landed.
         if (p.compositionId === focusedCompositionId()) {
-          jumpToTimeUs(focusedRootUs(p.tStartUs));
+          jumpFocusedLocalUs(p.tStartUs);
         }
         onClose();
         return;

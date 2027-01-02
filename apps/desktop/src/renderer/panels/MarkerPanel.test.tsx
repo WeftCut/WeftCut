@@ -13,7 +13,7 @@ import { formatTimecode } from '../frames';
 vi.mock("../state/navigation", async (importActual) => ({
   ...(await importActual<typeof import("../state/navigation")>()),
   jumpToLayer: vi.fn(() => true),
-  jumpToTimeUs: vi.fn(),
+  jumpFocusedLocalUs: vi.fn(),
 }));
 
 const marker = vi.hoisted(() => ({
@@ -29,7 +29,7 @@ vi.mock("../ipc", async (importActual) => ({
 }));
 
 import "../i18n"; // side effect: init global i18next (en-US fallback)
-import { jumpToLayer, jumpToTimeUs } from "../state/navigation";
+import { jumpFocusedLocalUs, jumpToLayer } from "../state/navigation";
 import {
   focusedCompositionId,
   openComposition,
@@ -200,7 +200,7 @@ describe("MarkerPanel", () => {
     );
     expect(openedTimelines).toEqual(["g1"]);
     expect(focusedCompositionId()).toBe("g1");
-    expect(jumpToTimeUs).toHaveBeenCalledWith(4_000_000);
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(4_000_000);
   });
 
   it("seeks a marker of the timeline already in focus without re-entering it", () => {
@@ -212,7 +212,7 @@ describe("MarkerPanel", () => {
     );
     expect(openedTimelines).toEqual([]);
     expect(focusedCompositionId()).toBe(ROOT_ID);
-    expect(jumpToTimeUs).toHaveBeenCalledWith(1_000_000);
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(1_000_000);
   });
 
   it("shows a hibernating marker under Hibernating and nowhere else, at a position in the footage", () => {
@@ -242,7 +242,7 @@ describe("MarkerPanel", () => {
       }),
     );
     expect(jumpToLayer).toHaveBeenCalledWith("l1");
-    expect(jumpToTimeUs).not.toHaveBeenCalled();
+    expect(jumpFocusedLocalUs).not.toHaveBeenCalled();
   });
 
   it("offers Detach on a hibernating row — the one exit from hibernation", () => {
