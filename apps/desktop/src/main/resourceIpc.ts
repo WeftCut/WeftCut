@@ -2,7 +2,8 @@ import { admitExport } from './exportAdmission';
 import type { ExportPlanRequest } from '../shared/export-resources';
 import { tryExportPlan, waitForResourceChange, releaseResourceId, decoderResourceMiB, queueExport } from './resources';
 import { app, BrowserWindow, ipcMain } from 'electron';
-import { resourceAllocation } from '../shared/resource-policy';
+import os from 'node:os';
+import { exportAloneReserveMiB, resourceAllocation } from '../shared/resource-policy';
 import { documentOwner } from './frameCarrier/documentOwner';
 import type { ResourceStatus } from '../shared/resource-policy';
 import { reserveResources, createMemoryPressure, MEMORY_SAMPLE_TTL_MS, resourceSnapshot, setResourceActivity, processTreeMemory, noteProcessMemory, type ResourceMemorySample } from './resources';
@@ -53,27 +54,35 @@ export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceS
     if (typeof path !== 'string' || !path) throw new Error('Invalid decoder path');
     return decoderResourceMiB(path);
   });
+  const planSizes = (sizes: unknown): sizes is number[] => Array.isArray(sizes) && sizes.length > 0 && sizes.length <= 8
+    && sizes.every(n => Number.isSafeInteger(n) && n >= 64 && n <= 0xffff_ffff);
+  /** What an export alone may take: the host's available memory now, less
+   * the reserve it leaves free. A fresh reading, not the sampler's last:
+   * the export has just closed the preview's decoders. */
+  const exportSpare = async (): Promise<number | null> => {
+    const available = (await processTreeMemory().catch(() => null))?.availableMib;
+    return typeof available === 'number' && Number.isFinite(available) ? available - exportAloneReserveMiB(os.totalmem() / 1048576) : null;
+  };
   ipcMain.handle('resources:plan-export', async (event, request: ExportPlanRequest) => {
     const owner = ownerFor(event.sender);
     if (!request || typeof request.id !== 'string' || !request.id || request.id.length > 128
       || owner.releases.has(request.id) || owner.pending.has(request.id)
-      || typeof request.nativeEncoder !== 'boolean' || !Array.isArray(request.options)
-      || !request.options.length || request.options.length > 8
-      || request.options.some(n => !Number.isSafeInteger(n) || n < 64 || n > 0xffff_ffff)) throw new Error('Invalid export resource plans');
+      || typeof request.nativeEncoder !== 'boolean' || !planSizes(request.options)
+      || request.lean !== undefined && !planSizes(request.lean)) throw new Error('Invalid export resource plans');
     if (owner.pending.size >= 32) throw new Error('resource-capacity-exceeded: Too many queued exports');
     exportResources?.prepare(event.sender);
     const controller = new AbortController();
     owner.pending.set(request.id, controller);
     try {
       const admitted = await admitExport(request, {
-        tryPlan: tryExportPlan, wait: waitForResourceChange, release: releaseResourceId, queue: queueExport,
+        tryPlan: tryExportPlan, spare: exportSpare, wait: waitForResourceChange, release: releaseResourceId, queue: queueExport,
         waiting: block => { if (!event.sender.isDestroyed()) event.sender.send('resources:export-waiting', { id: request.id, ...block }); },
       }, controller.signal);
       if (controller.signal.aborted) { releaseResourceId(admitted.id); controller.signal.throwIfAborted(); }
       const tokens = finalizationOwners.get(event.sender.id) ?? new Map<string, number>();
       tokens.set(request.id, admitted.id); finalizationOwners.set(event.sender.id, tokens);
       owner.releases.set(request.id, () => { exportResources?.retire(event.sender, admitted.id); releaseResourceId(admitted.id); });
-      return admitted.index;
+      return { index: admitted.index, alone: admitted.alone, lean: admitted.lean };
     } finally { owner.pending.delete(request.id); }
   });
   ipcMain.handle('resources:acquire', (event, request: { id: string; memoryMiB: number; threads: number; finalizationToken?: string }) => {
@@ -97,10 +106,11 @@ export function installResourceIpc(onDiagnostic?: (snapshot: { status: ResourceS
   let sampling = false;
   let lastDiagnostic = 0;
   const publishMemory = (memory?: ResourceMemorySample) => {
-    const constrained = pressure.update(memory?.processMib ?? null, resourceAllocation().memory_mib, memory?.availableMib);
+    const constrained = pressure.update(memory?.processMib ?? null, resourceAllocation().memory_mib, memory?.availableMib, memory?.hostPressure);
     const readings = pressure.readings();
     noteProcessMemory(readings.processMib, memory?.processes);
     status = { ...resourceSnapshot(), memory_mib: readings.processMib, available_memory_mib: readings.availableMib ?? undefined,
+      host_pressure: pressure.hostPressure() ?? undefined,
       memory_scope: readings.processMib === null ? 'unavailable' : 'process-tree', pressure: constrained ? 'constrained' : 'normal' };
     if (Date.now() - lastDiagnostic >= 10_000) {
       lastDiagnostic = Date.now();

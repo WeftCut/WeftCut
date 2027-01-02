@@ -17,6 +17,7 @@ vi.mock('./resources', async importOriginal => ({
 }));
 import { installResourceIpc, resolveExportFinalization } from './resourceIpc';
 import { MEMORY_SAMPLE_TTL_MS } from './resources';
+import { exportAloneReserveMiB } from '../shared/resource-policy';
 
 const sender = (id: number) => Object.assign(new EventEmitter(), { id, isDestroyed: () => false, send: vi.fn() });
 const acquire = (owner: EventEmitter, id = 'lease') => mocks.handles.get('resources:acquire')!({ sender: owner }, { id, memoryMiB: 64, threads: 0 });
@@ -117,6 +118,16 @@ it('keeps admission open when host memory is reclaimable despite few free pages'
     });
   } finally { free.mockRestore(); }
 });
+it('closes admission while the system reports critical memory pressure, and publishes the level', async () => {
+  mocks.memory.mockResolvedValue({ processMib: 510, availableMib: 6000, hostPressure: 'critical' });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.activity).toHaveBeenLastCalledWith(false, true, true);
+  expect(mocks.handles.get('resources:status')!({ sender: sender(8) })).toMatchObject({ host_pressure: 'critical', pressure: 'constrained' });
+  mocks.memory.mockResolvedValue({ processMib: 510, availableMib: 6000, hostPressure: 'warning' });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.activity).toHaveBeenLastCalledWith(false, false, false);
+  expect(mocks.handles.get('resources:status')!({ sender: sender(8) })).toMatchObject({ host_pressure: 'warning', pressure: 'normal' });
+});
 it('closes admission for real host pressure and only reopens after recovery', async () => {
   mocks.memory.mockResolvedValue({ processMib: 510, availableMib: 200 });
   await vi.advanceTimersByTimeAsync(1000);
@@ -201,7 +212,7 @@ const planRequest = { id: 'plan-a', options: [900, 800], nativeEncoder: true };
 it('export plans are owner-scoped and children borrow the same native reservation', async () => {
   const owner = sender(31);
   mocks.plan.mockReturnValue({ kind: 'admitted', id: 93, index: 1 });
-  expect(await mocks.handles.get('resources:plan-export')!({ sender: owner }, planRequest)).toBe(1);
+  expect(await mocks.handles.get('resources:plan-export')!({ sender: owner }, planRequest)).toEqual({ index: 1, alone: false, lean: false });
   expect(() => resolveExportFinalization(32, 'plan-a')).toThrow('expired');
   mocks.handles.get('resources:acquire')!({ sender: owner }, { id:'child', memoryMiB:200, threads:0, finalizationToken:'plan-a' });
   expect(mocks.reserve).toHaveBeenCalledWith(0,200,93);
@@ -237,5 +248,33 @@ it('retires preview texture caches before admission and export pools before retu
   await mocks.handles.get('resources:plan-export')!({sender:owner},planRequest);
   mocks.listeners.get('resources:release')!({sender:owner},'plan-a');
   expect(order).toEqual(['preview retired','admitted','export retired','released']);
+  owner.emit('destroyed');
+});
+
+const tooLarge = { kind: 'blocked', reason: 'budget-too-small', requestedMiB: 800, availableMiB: 600, workMiB: 600, revision: 1 };
+it('an export too large for the allowance is offered the host\'s free memory less the reserve, from a fresh reading', async () => {
+  const owner = sender(41);
+  const samples = mocks.memory.mock.calls.length;
+  mocks.memory.mockResolvedValue({ processMib: 100, availableMib: 9000 });
+  mocks.plan.mockImplementation((_options: number[], _native: boolean, alone?: number) => alone === undefined ? tooLarge : { kind: 'admitted', id: 95, index: 0 });
+  expect(await mocks.handles.get('resources:plan-export')!({ sender: owner }, { ...planRequest, lean: [700] })).toEqual({ index: 0, alone: true, lean: false });
+  expect(mocks.memory.mock.calls.length).toBe(samples + 1);
+  expect(mocks.plan).toHaveBeenLastCalledWith([900, 800], true, 9000 - exportAloneReserveMiB(os.totalmem() / 1048576));
+  owner.emit('destroyed');
+});
+it('an unreadable host memory leaves only the rungs within the allowance', async () => {
+  const owner = sender(42);
+  mocks.memory.mockRejectedValue(new Error('no reading'));
+  mocks.plan.mockImplementation((options: number[]) => options[0] === 700 ? { kind: 'admitted', id: 96, index: 0 } : tooLarge);
+  expect(await mocks.handles.get('resources:plan-export')!({ sender: owner }, { ...planRequest, lean: [700] })).toEqual({ index: 0, alone: false, lean: true });
+  expect(mocks.plan.mock.calls.every(call => call.length === 2)).toBe(true);
+  owner.emit('destroyed');
+});
+it('rejects low-memory plans that are not plan sizes', async () => {
+  const owner = sender(43);
+  for (const lean of [[], [32], [1.5], 'x', new Array(9).fill(64)]) {
+    await expect(mocks.handles.get('resources:plan-export')!({ sender: owner }, { ...planRequest, lean })).rejects.toThrow('Invalid export resource plans');
+  }
+  expect(mocks.plan).not.toHaveBeenCalled();
   owner.emit('destroyed');
 });

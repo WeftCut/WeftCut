@@ -3467,6 +3467,26 @@ export interface VideoSinkStartArgs {
   preset?: string;
   /// Intermediate-codec profile: prores proxy|lt|422|hq, dnxhr lb|sq|hq.
   profile?: string;
+  /// The plan was admitted for the low-memory encode (`ExportRung.lean`).
+  lowMemory?: boolean;
+}
+
+/// What `exportVideoEncoder` answers: the encoder a sink would run and its
+/// working memory in MiB, also with the low-memory arguments when the encoder
+/// has them.
+export interface VideoEncoderAnswer { encoder: string; hardware: boolean; memoryMiB: number; lowMemoryMiB: number | null }
+
+/// Which encoder a sink started with these arguments would run. Asked before
+/// the export's memory is admitted, so the plan is sized for that encoder.
+export async function exportVideoEncoder(args: Omit<VideoSinkStartArgs, "finalizationToken" | "lowMemory">): Promise<VideoEncoderAnswer> {
+  const answer = await invoke<VideoEncoderAnswer>("export_video_encoder", { args });
+  // The export's plan is sized by these figures: one that is missing must
+  // not read as an encoder that holds nothing.
+  const mib = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0;
+  if (!answer || !mib(answer.memoryMiB) || answer.lowMemoryMiB != null && !mib(answer.lowMemoryMiB)) {
+    throw new Error(`export_video_encoder answered no encoder memory: ${JSON.stringify(answer)}`);
+  }
+  return answer;
 }
 
 /// Start a native-encode video sink. Answers the encoder it runs (null

@@ -49,7 +49,7 @@ import { applyDeleteTrack, applyMoveTrack, applyRenameTrack } from './mutations/
 import { applyAddEffect, applyUpdateEffect, applyMoveEffect, applyRemoveEffect, type EffectPatch } from './mutations/effects'
 import { applyAddTransition, applyRemoveTransition, applyUpdateTransition, type TransitionBounce } from './mutations/transitions'
 import { videoClipParams, audioParams, imageOverlayParams, mediaExtent, applySeparateAudio, mediaItemTemplate,
-  applySetMediaDerivatives, applySetMediaWorkspacePaths, applySetMediaHash, applyRebaseMedia, referencingLayers,
+  applySetMediaDerivatives, applySetMediaWorkspacePaths, applySetMediaHash, applyFillMediaLevels, applyRebaseMedia, referencingLayers,
   type MediaDerivativesPatch, type WorkspacePaths } from './mutations/media'
 import type { MediaItem } from './model'
 import { isProjectPath } from '../../shared/projectPath'
@@ -877,6 +877,16 @@ export function createActor(opts: ActorOptions): ActorHandle {
     history.replaceMediaPoolEverywhere(nextPool)
     broadcastUnrecorded('Updated media hash', current())
   }
+  // ── fill_media_levels — UNRECORDED. The open's probe of videos imported
+  //    before levels were recorded (mediaLevels.ts). A content fact like the
+  //    hash; each snapshot's own pool is filled, so an item a forced removal
+  //    dropped comes back on undo with its level. No event when the current
+  //    pool already holds every level. Internal: in no router or MCP list. ──
+  function fillMediaLevels(levels: Record<Uuid, number | null>): void {
+    const before = current().media_pool
+    history.mapMediaPoolEverywhere((pool) => applyFillMediaLevels(pool, levels))
+    if (current().media_pool !== before) broadcastUnrecorded('Recorded media levels', current())
+  }
   // ── rebase_media — UNRECORDED. Save As moved the project to another
   //    folder: every snapshot's pool is placed there, so an undo after the
   //    save names the copied files, never the old folder's. Each snapshot
@@ -1680,6 +1690,7 @@ export function createActor(opts: ActorOptions): ActorHandle {
         case 'set_media_derivatives': setMediaDerivatives(a.media as Uuid, a.patch as MediaDerivativesPatch); return { ok: true, value: null }
         case 'set_media_workspace_paths': setMediaWorkspacePaths(a.media as Uuid, a.paths as WorkspacePaths); return { ok: true, value: null }
         case 'set_media_hash': setMediaHash(a.media as Uuid, a.file_hash_blake3 as string); return { ok: true, value: null }
+        case 'fill_media_levels': fillMediaLevels(a.levels as Record<Uuid, number | null>); return { ok: true, value: null }
         case 'rebase_media': rebaseMedia(a.project_dir as string, a.derivatives as Record<Uuid, MediaDerivativesPatch>, a.platform as PathPlatform | undefined); return { ok: true, value: null }
         case 'remove_media': removeMedia(a.media as Uuid, (a.force as boolean) ?? false); return { ok: true, value: null }
         case 'set_role_gain': setRoleGain(a.role as string, parseNum(a.gain_db, 'gain_db')); return { ok: true, value: null }

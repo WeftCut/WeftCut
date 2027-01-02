@@ -80,6 +80,16 @@ vi.mock("@/bridge/fs", () => ({
 
 vi.mock("@/bridge/shell", () => ({ reveal: async () => { } }));
 
+/// The WebCodecs smoke encode, which jsdom cannot run: a test sets what it
+/// answers, and leaves the real one otherwise.
+const webcodecsProbe = vi.hoisted(() => ({ answer: null as boolean | null }));
+vi.mock("../render/exportCodecProbe", async (importActual) => {
+  const actual = await importActual<typeof import("../render/exportCodecProbe")>();
+  const smokeEncode: typeof actual.smokeEncode = (...args) =>
+    webcodecsProbe.answer === null ? actual.smokeEncode(...args) : Promise.resolve(webcodecsProbe.answer);
+  return { ...actual, smokeEncode };
+});
+
 /// Resolves a catalog's real copy for a dotted key and interpolates it, so the
 /// assertions below read the shipped sentence rather than a stand-in.
 const translatorFor = (catalog: unknown) => (key: string, vars?: Record<string, unknown>): string => {
@@ -209,6 +219,9 @@ function summary(tracks: TrackSummary[]) {
   });
 }
 
+/** What the native side answers when asked which encoder an export would run. */
+const ENCODER_ANSWER = { encoder: "libx264", hardware: false, memoryMiB: 300, lowMemoryMiB: 120 };
+
 type ExportHarness = {
   suspendPreview(by: PreviewSuspendedBy): () => void;
   render(opts: RunExportInit): Promise<RunExportResult>;
@@ -218,6 +231,7 @@ function mount(pipeline = createRef<ExportHarness>(), cap: RendererCapability = 
   const controller = new AbortController();
   const states: Array<ExportState | null> = [];
   const encoders: FaultEncoder[] = [];
+  const memorySteps: string[][] = [];
   return renderHook(() => {
     const [exportState, setState] = useState<ExportState | null>(null);
     const runner = useMemo(() => createExportRunner({
@@ -225,10 +239,10 @@ function mount(pipeline = createRef<ExportHarness>(), cap: RendererCapability = 
       suspendPreview: by => pipeline.current?.suspendPreview(by) ?? (() => {}),
       proxyStateRef: { current: new Map() }, decodeProbeMemo: { current: new Map() },
       t: t as TFunction, onState: next => { states.push(next); setState(next); }, cancel: () => controller.abort(), publish: async () => output,
-      capability: async () => cap, onEncoder: encoder => { encoders.push(encoder); },
+      capability: async () => cap, onEncoder: encoder => { encoders.push(encoder); }, onMemorySteps: steps => { memorySteps.push(steps); },
 }), []);
     return {
-exportState, runner, controller, states, encoders, runExportWithSettings: async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }) => {
+exportState, runner, controller, states, encoders, memorySteps, runExportWithSettings: async (settings: ExportSettings, path: string, range?: { startUs: number; endUs: number }) => {
         output = path;
         await runner.run({ job_id: 'test', state: 'preparing', filename: 'out.mp4', renderer_token: 'test', agent: false, settings, range: range ?? { startUs: 0, endUs: 2_000_000 }, output_path: path, staging_path: path, encoded_video_path: '/tmp/video.mp4', encoded_audio_path: '/tmp/audio.m4a' }, controller, background);
       }
@@ -241,7 +255,7 @@ describe("exportRunner", () => {
     Object.defineProperty(window, 'api', {
       configurable: true, value: {
         resources: {
-          planExport: vi.fn(async () => 0), onExportWaiting: () => () => { }, release: vi.fn(),
+          planExport: vi.fn(async () => ({ index: 0, alone: false, lean: false })), onExportWaiting: () => () => { }, release: vi.fn(),
         }
       }
     });
@@ -250,12 +264,15 @@ describe("exportRunner", () => {
     bridge.handlers.clear();
     bridge.answers.set("ensure_export_audio_conform", () => []);
     bridge.answers.set("audio_fx_snapshot", () => ({}));
+    bridge.answers.set("export_video_encoder", () => ENCODER_ANSWER);
   });
 
   it.each([
-    ['success', true], ['success', false], ['sink failure', true],
-    ['worker failure', true], ['finish failure', true], ['mux failure', true],
-  ] as const)("yields for encoder admission and keeps the foreground hold through encoding: %s (beta: %s)", async (outcome, background) => {
+    ['success', true, false], ['success', false, false], ['sink failure', true, false],
+    ['worker failure', true, false], ['finish failure', true, false], ['mux failure', true, false],
+    // Admitted alone, the export holds the memory the preview would take.
+    ['success', true, true],
+  ] as const)("yields for encoder admission and keeps the foreground hold through encoding: %s (beta: %s, alone: %s)", async (outcome, background, alone) => {
     const project = summary([track("track-v", "Video", [COLOR_LAYER])]);
     const { useProjectStore } = await import("../state/projectStore");
     act(() => { useProjectStore.getState().apply(project); });
@@ -292,6 +309,7 @@ describe("exportRunner", () => {
       reach('mux');
       if (outcome === 'mux failure') throw new Error('mux failed');
     });
+    if (alone) vi.mocked(window.api.resources.planExport).mockImplementation(async () => ({ index: 0, alone: true, lean: false }));
     const { result } = mount(pipeline, GPU, background);
     await act(async () => {
       await result.current.runExportWithSettings({
@@ -301,7 +319,7 @@ describe("exportRunner", () => {
     });
     // Admission runs with the preview yielded; encoding keeps the hold in the
     // foreground only, and only a failed render cancels the started sink.
-    const held = !background;
+    const held = !background || alone;
     const encoded: Array<[string, boolean]> = [['sink_start', true], ['render', held], ['sink_finish', held], ['mux', held]];
     expect(stages).toEqual({
       'success': encoded,
@@ -597,7 +615,7 @@ describe("exportRunner", () => {
         planExport: vi.fn(async (request: { id: string; options: number[] }) => {
           plans.push(request);
           bridge.log.push(`plan ${request.options.join(",")}`);
-          return 0;
+          return { index: 0, alone: false, lean: false };
         }),
       });
       /// The next plan request blocks, queued behind a quick proxy, until `admit`.
@@ -608,7 +626,7 @@ describe("exportRunner", () => {
           for (const cb of waiters) cb({ id: request.id, kind: "blocked", reason: "busy", requestedMiB: request.options[0]!, availableMiB: 0, workMiB: 512, revision: 1,
             holders: [{ kind: "quick_proxy", media_id: "media-2", mib: 128, threads: 1 }] });
           await held;
-          return 0;
+          return { index: 0, alone: false, lean: false };
         });
       };
       return { plans, blockNext, admit: () => admit() };
@@ -996,10 +1014,80 @@ describe("exportRunner", () => {
     it("no native encoder for the codec: EncoderUnavailable with what was tried, code encoder_unavailable", async () => {
       await load([track("track-v", "Video", [COLOR_LAYER])]);
       const unavailable = NATIVE.find(n => n.fault.error === "EncoderUnavailable")!;
-      bridge.answers.set("export_video_sink_start", () => { throw new Error(unavailable.message); });
+      // The encoder is asked for before the plan, so that is where it is found missing.
+      bridge.answers.set("export_video_encoder", () => { throw new Error(unavailable.message); });
       const { fault, record } = await failure(VIDEO_ONLY);
       expect(fault).toEqual({ ...unavailable.fault, detail: `native encoder start: ${unavailable.fault.detail}` });
       expect(record).toMatchObject({ code: "encoder_unavailable", message: expect.stringContaining("tried hevc_nvenc") });
+      expect(window.api.resources.planExport).not.toHaveBeenCalled();
+      expect(bridge.log).not.toContain("invoke export_video_sink_start");
+    });
+
+    it("the encoder is asked for before the plan, which is sized by its answer and offers the low-memory plans", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      const { result } = mount(pipelineOf(), GPU);
+      await act(async () => { await result.current.runExportWithSettings(VIDEO_ONLY, "/out/movie.mp4"); });
+      const request = vi.mocked(window.api.resources.planExport).mock.calls.at(-1)![0];
+      expect(request.nativeEncoder).toBe(true);
+      expect(request.lean).toHaveLength(request.options.length);
+      expect(request.options.map((mib, i) => mib - request.lean![i]!)).toEqual(request.options.map(() => ENCODER_ANSWER.memoryMiB - ENCODER_ANSWER.lowMemoryMiB));
+      const order = bridge.log.filter(c => c === "invoke export_video_encoder" || c === "invoke export_video_sink_start");
+      expect(order).toEqual(["invoke export_video_encoder", "invoke export_video_sink_start"]);
+      // Admitted as asked: the sink starts as asked and the job records no step.
+      expect(result.current.memorySteps).toEqual([]);
+    });
+
+    // The plan is sized by the answer's figures. An answer without them is a
+    // failure, never an encoder that holds nothing.
+    it("an encoder answer without its memory fails the export before any plan is asked", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_encoder", () => ({ encoder: "libx264", hardware: false, memoryMib: 500, lowMemoryMib: 200 }));
+      const { fault } = await failure(VIDEO_ONLY);
+      expect(fault.detail).toContain("export_video_encoder answered no encoder memory");
+      expect(window.api.resources.planExport).not.toHaveBeenCalled();
+      expect(bridge.log).not.toContain("invoke export_video_sink_start");
+    });
+
+    it("an encoder with no low-memory form offers no second set of plans", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      bridge.answers.set("export_video_encoder", () => ({ encoder: "h264_nvenc", hardware: true, memoryMiB: 300, lowMemoryMiB: null }));
+      const { result } = mount(pipelineOf(), GPU);
+      await act(async () => { await result.current.runExportWithSettings(VIDEO_ONLY, "/out/movie.mp4"); });
+      expect(vi.mocked(window.api.resources.planExport).mock.calls.at(-1)![0]).not.toHaveProperty("lean");
+    });
+
+    it.each([
+      [{ index: 0, alone: false, lean: true }, ["low_memory_encoder"], true],
+      [{ index: 0, alone: true, lean: true }, ["alone", "low_memory_encoder"], true],
+      [{ index: 0, alone: true, lean: false }, ["alone"], false],
+    ] as const)("an export admitted on a lower rung %j records the steps and starts the sink on that rung", async (rung, steps, lowMemory) => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      vi.mocked(window.api.resources.planExport).mockImplementation(async () => ({ ...rung }));
+      const started: Array<Record<string, unknown>> = [];
+      bridge.answers.set("export_video_sink_start", (args) => { started.push((args as { args: Record<string, unknown> }).args); return { engine: "native", name: "libx264", hardware: false }; });
+      const { result } = mount(pipelineOf(), GPU);
+      await act(async () => { await result.current.runExportWithSettings(VIDEO_ONLY, "/out/movie.mp4"); });
+      expect(result.current.exportState?.kind).toBe("complete");
+      expect(result.current.memorySteps).toEqual([steps]);
+      expect(started).toHaveLength(1);
+      expect(started[0]!.lowMemory === true).toBe(lowMemory);
+    });
+
+    // The low-memory step is said only of an encode that ran that way: after
+    // the native start fails and the user takes WebCodecs, the job names none.
+    it("a WebCodecs fallback from the low-memory rung does not record the low-memory encoder", async () => {
+      await load([track("track-v", "Video", [COLOR_LAYER])]);
+      vi.mocked(window.api.resources.planExport).mockImplementation(async () => ({ index: 0, alone: false, lean: true }));
+      bridge.answers.set("export_video_sink_start", () => { throw new Error("spawn ffmpeg: no such file"); });
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      webcodecsProbe.answer = true;
+      try {
+        const { result } = mount(pipelineOf(), GPU);
+        await act(async () => { await result.current.runExportWithSettings({ ...VIDEO_ONLY, encoderEngine: "auto" }, "/out/movie.mp4"); });
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(result.current.encoders).toEqual([expect.objectContaining({ engine: "webcodecs" })]);
+        expect(result.current.memorySteps).toEqual([]);
+      } finally { webcodecsProbe.answer = null; confirm.mockRestore(); }
     });
 
     it("a Motif frame that fails mid-render: MotifFrameFailed naming the Motif, its clip and the time", async () => {

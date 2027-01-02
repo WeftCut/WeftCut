@@ -22,6 +22,9 @@ export function planExportMotifFrame(
       spec.durationUs, comp.fps_num, comp.fps_den, spec.motif)!;
     return {
       layerId: spec.layerId, frame: spec.firstFrame,
+      // A held tail maps every output frame to one stored frame: the stream
+      // reads it once and the Worker keeps it while the key stays the same.
+      pixelKey: JSON.stringify([desc.cacheKey, desc.contentFrame]),
       bytes: desc.renderW * desc.renderH * 4,
       subject: { motif_id: spec.view.motif_id, layer_id: spec.ownLayerId, t_us: t },
       async read(signal) {

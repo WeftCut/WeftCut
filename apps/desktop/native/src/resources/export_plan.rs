@@ -8,7 +8,19 @@ pub(super) struct ExportPlanState {
 }
 
 impl Governor {
-    fn reserve_export(&self, options: &[u64], native_encoder: bool) -> serde_json::Value {
+    /// `alone` is the memory the host can spare now, given for an export
+    /// larger than the working allowance, the share work takes beside the
+    /// editor. Such an export is sized against the host instead, takes its
+    /// smallest plan and no other export beside it, and is not refused for
+    /// the app being over its own target. Its lease overfills the ledger, so no fresh claim is
+    /// admitted until it ends. It waits for running background work when the
+    /// memory that work holds would make the difference.
+    fn reserve_export(
+        &self,
+        options: &[u64],
+        native_encoder: bool,
+        alone: Option<u64>,
+    ) -> serde_json::Value {
         let mut s = self.state.lock().unwrap();
         let used: u64 = s.leases.values().map(|c| c.mib).sum();
         let threads: u32 = s.leases.values().map(|c| c.threads).sum();
@@ -17,15 +29,33 @@ impl Governor {
         } else {
             0
         };
-        let available = s.limits.work_mib.saturating_sub(used);
+        let limit = alone.unwrap_or(s.limits.work_mib);
+        let available = alone.unwrap_or_else(|| s.limits.work_mib.saturating_sub(used));
         let minimum = *options.iter().min().unwrap();
-        let reason = if minimum > s.limits.work_mib {
+        let other_export = if alone.is_some() {
+            !s.plans.is_empty()
+        } else {
+            native_encoder && s.plans.values().any(|p| p.threads > 0)
+        };
+        // Running background work ends; an export alone that would fit once
+        // its memory is back waits for it instead of being told it is too
+        // large.
+        let returning: u64 = match alone {
+            Some(_) => s
+                .leases
+                .values()
+                .filter(|c| c.background)
+                .map(|c| c.mib)
+                .sum(),
+            None => 0,
+        };
+        let reason = if minimum > limit.saturating_add(returning) {
             Some("budget-too-small")
         } else if s.critical {
             Some("host-pressure")
-        } else if s.pressured {
+        } else if s.pressured && alone.is_none() {
             Some("pressure")
-        } else if (native_encoder && s.plans.values().any(|p| p.threads > 0))
+        } else if other_export
             || threads + request_threads > s.limits.cpu_threads
             || s.finalization_waiting > 0
         {
@@ -33,10 +63,19 @@ impl Governor {
         } else {
             None
         };
-        let choice = options.iter().position(|mib| *mib <= available);
+        let choice = match alone {
+            // Past the allowance the export holds as little as it can, so a
+            // lower Memory target never makes an export hold more.
+            Some(_) => options
+                .iter()
+                .position(|mib| *mib == minimum)
+                .filter(|_| minimum <= available),
+            None => options.iter().position(|mib| *mib <= available),
+        };
         if reason.is_some() || choice.is_none() {
             return serde_json::json!({"kind":"blocked", "reason":reason.unwrap_or("busy"),
                 "requestedMiB":minimum, "availableMiB":available, "workMiB":s.limits.work_mib,
+                "alone":alone.is_some(),
                 "holders":Self::holder_uses(&s), "revision":s.revision});
         }
         let index = choice.unwrap();
@@ -216,7 +255,7 @@ pub fn export_audio(plan: u32) -> Result<Permit, String> {
 pub(crate) fn test_export_plan(mib: u64) -> u32 {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let plan = governor().reserve_export(&[mib], false);
+        let plan = governor().reserve_export(&[mib], false, None);
         if let Some(id) = plan["id"].as_u64() {
             return id as u32;
         }
@@ -234,7 +273,11 @@ pub(crate) fn release_test_export_plan(id: u32) {
 
 #[cfg_attr(test, allow(dead_code))] // Called through NAPI, not the Rust test binary.
 #[napi]
-pub fn resources_plan_export(options_json: String, native_encoder: bool) -> napi::Result<String> {
+pub fn resources_plan_export(
+    options_json: String,
+    native_encoder: bool,
+    alone_mib: Option<u32>,
+) -> napi::Result<String> {
     let options: Vec<u64> = serde_json::from_str(&options_json)
         .map_err(|_| napi::Error::from_reason("Invalid export resource plans"))?;
     if options.is_empty()
@@ -246,7 +289,7 @@ pub fn resources_plan_export(options_json: String, native_encoder: bool) -> napi
         return Err(napi::Error::from_reason("Invalid export resource plans"));
     }
     Ok(governor()
-        .reserve_export(&options, native_encoder)
+        .reserve_export(&options, native_encoder, alone_mib.map(u64::from))
         .to_string())
 }
 
@@ -291,7 +334,9 @@ pub async fn resources_wait_for_change(revision: u32) {
 mod tests {
     use super::*;
     fn plan(g: &Governor, options: &[u64]) -> u32 {
-        g.reserve_export(options, true)["id"].as_u64().unwrap() as u32
+        g.reserve_export(options, true, None)["id"]
+            .as_u64()
+            .unwrap() as u32
     }
     #[test]
     fn chooses_a_plan_and_children_do_not_double_charge() {
@@ -458,7 +503,7 @@ mod tests {
         let proxy = held_by(Holder::media("proxy", "m-1"), g.acquire(true, 900))
             .await
             .unwrap();
-        let blocked = g.reserve_export(&[800], false);
+        let blocked = g.reserve_export(&[800], false, None);
         assert_eq!(blocked["kind"], "blocked");
         assert_eq!(
             blocked["holders"],
@@ -505,7 +550,7 @@ mod tests {
         })
         .unwrap();
         let proxy = g.acquire(true, 900).await.unwrap();
-        assert_eq!(g.reserve_export(&[800], false)["kind"], "blocked");
+        assert_eq!(g.reserve_export(&[800], false, None)["kind"], "blocked");
         g.export_waiting(true);
         let background = Claim {
             threads: 1,
@@ -541,13 +586,114 @@ mod tests {
     fn permanent_shortage_and_busy_are_distinct_and_waiters_hold_nothing() {
         let g = Governor::new();
         assert_eq!(
-            g.reserve_export(&[2000], true)["reason"],
+            g.reserve_export(&[2000], true, None)["reason"],
             "budget-too-small"
         );
         let id = plan(&g, &[800]);
-        assert_eq!(g.reserve_export(&[800], true)["reason"], "busy");
+        assert_eq!(g.reserve_export(&[800], true, None)["reason"], "busy");
         assert_eq!(g.snapshot().reserved_mib, 800);
         g.release(id);
-        assert_eq!(g.reserve_export(&[800], true)["kind"], "admitted");
+        assert_eq!(g.reserve_export(&[800], true, None)["kind"], "admitted");
+    }
+    #[test]
+    fn an_export_alone_is_sized_against_the_host_and_shuts_out_fresh_claims() {
+        let g = Governor::new();
+        let work = g.state.lock().unwrap().limits.work_mib;
+        let spare = work * 3;
+        let fits = work * 2;
+        let refused = g.reserve_export(&[fits], true, None);
+        assert_eq!(refused["reason"], "budget-too-small");
+        assert_eq!(refused["alone"], false);
+        let admitted = g.reserve_export(&[spare, fits], true, Some(spare));
+        assert_eq!(admitted["kind"], "admitted");
+        assert_eq!(
+            admitted["index"], 1,
+            "past the allowance it takes the smallest plan, though the host could spare the full one"
+        );
+        let id = admitted["id"].as_u64().unwrap() as u32;
+        let fresh = Claim {
+            mib: 1,
+            threads: 0,
+            background: false,
+        };
+        assert!(g.reserve(fresh).is_none(), "nothing is admitted beside it");
+        assert_eq!(
+            g.reserve_export(&[64], false, None)["reason"],
+            "busy",
+            "another export waits for the ledger"
+        );
+        let child = g
+            .reserve_for(Claim { mib: fits, ..fresh }, Some(id))
+            .expect("its own work borrows the whole plan");
+        g.release(child);
+        g.release(id);
+        assert!(g.reserve(fresh).is_some());
+    }
+    #[test]
+    fn an_export_alone_larger_than_the_host_can_spare_is_refused_as_too_large() {
+        let g = Governor::new();
+        let refused = g.reserve_export(&[900, 700], true, Some(699));
+        assert_eq!(refused["reason"], "budget-too-small");
+        assert_eq!(refused["alone"], true);
+        assert_eq!(refused["requestedMiB"], 700);
+        assert_eq!(refused["availableMiB"], 699);
+        assert_eq!(g.snapshot().active, 0);
+    }
+    #[test]
+    fn an_export_alone_passes_app_pressure_but_not_critical_host_memory() {
+        let g = Governor::new();
+        g.state.lock().unwrap().pressured = true;
+        assert_eq!(g.reserve_export(&[700], true, None)["reason"], "pressure");
+        let admitted = g.reserve_export(&[700], true, Some(700));
+        assert_eq!(admitted["kind"], "admitted");
+        g.release(admitted["id"].as_u64().unwrap() as u32);
+        g.state.lock().unwrap().critical = true;
+        assert_eq!(
+            g.reserve_export(&[700], true, Some(700))["reason"],
+            "host-pressure"
+        );
+    }
+    #[test]
+    fn an_export_alone_waits_for_any_other_export_to_end() {
+        let g = Governor::new();
+        let admitted = |answer: serde_json::Value| answer["id"].as_u64().unwrap() as u32;
+        // Plans without encoder threads share the ledger with each other.
+        let first = admitted(g.reserve_export(&[64], false, None));
+        let second = admitted(g.reserve_export(&[64], false, None));
+        assert_eq!(g.reserve_export(&[700], false, Some(700))["reason"], "busy");
+        g.release(first);
+        assert_eq!(g.reserve_export(&[700], false, Some(700))["reason"], "busy");
+        g.release(second);
+        assert_eq!(
+            g.reserve_export(&[700], false, Some(700))["kind"],
+            "admitted"
+        );
+    }
+    // A running derivative holds memory the host gets back. An export alone
+    // that its end would admit waits, naming it; one that would still be too
+    // large is told so at once.
+    #[tokio::test]
+    async fn an_export_alone_waits_for_background_work_whose_end_would_make_room() {
+        let g = Governor::new();
+        let proxy = held_by(Holder::media("proxy", "m-1"), g.acquire(true, 900))
+            .await
+            .unwrap();
+        let waiting = g.reserve_export(&[1500], false, Some(700));
+        assert_eq!(waiting["reason"], "busy", "{waiting}");
+        assert_eq!(waiting["holders"][0]["kind"], "proxy", "{waiting}");
+        assert_eq!(
+            g.reserve_export(&[1700], false, Some(700))["reason"],
+            "budget-too-small"
+        );
+        drop(proxy);
+        assert_eq!(
+            g.reserve_export(&[1500], false, Some(700))["reason"],
+            "budget-too-small",
+            "with nothing left to wait for, the host's reading decides"
+        );
+        assert_eq!(
+            g.reserve_export(&[1500], false, Some(1600))["kind"],
+            "admitted"
+        );
     }
 }

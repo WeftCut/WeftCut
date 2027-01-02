@@ -547,6 +547,10 @@ first two):
      A claim larger than the whole working allowance is `ResourceBudget {
      needed_mib, allowed_mib, setting, memory_target_mib }`, which no wait
      admits.
+     An export steps down before that (`get_export_status`, `memory_steps`);
+     one that fits this computer no way is `ResourceBudget { needed_mib,
+     allowed_mib, host: true }`: `allowed_mib` is what the computer can spare
+     now, and no setting is named.
    - `get_export_status { wait_s ≤ 60 }` blocks until the job's state changes.
      An export never fails busy: it waits in `queued`, with `queued: { reason,
      holders }` in the same holder shape, until admitted or cancelled; while it
@@ -1561,6 +1565,13 @@ Export jobs are application-session jobs shared with the UI (ADR 0111).
   Once the video encoder is chosen, the job's `encoder` names it
   (`{ engine: "native" | "webcodecs", name, hardware }`; WebCodecs names
   neither), so a software encode under `hw_accel: auto` is never silent.
+  `memory_steps` lists what the export did to fit this computer's memory,
+  absent when it ran as asked: `alone` (it took memory past the Memory
+  target, and the preview stayed paused) and `low_memory_encoder` (the
+  software encoder ran without look-ahead: same codec, size and rate control,
+  a file that compresses less well). A `ResourceBudget` with `host: true`
+  did not fit even then; its options are a smaller `width`/`height` or
+  asking the user to close other applications, not the Memory target.
   Once anyone cancels a job, `cancelled_by` names the first to ask: `user`,
   `agent` with its `client`, or `app` (quit, the export window gone). It
   stays whatever the job ends as: a cancel that loses to publication ends

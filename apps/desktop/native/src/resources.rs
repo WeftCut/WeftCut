@@ -1229,6 +1229,7 @@ pub async fn resources_memory() -> napi::Result<ResourceMemorySample> {
         Ok(ResourceMemorySample {
             process_mib: processes.iter().map(|process| process.mib).sum(),
             available_mib: memory::available_memory(&system),
+            host_pressure: memory::host_pressure().map(str::to_owned),
             processes,
         })
     })
@@ -1240,6 +1241,8 @@ pub async fn resources_memory() -> napi::Result<ResourceMemorySample> {
 pub struct ResourceMemorySample {
     pub process_mib: f64,
     pub available_mib: Option<f64>,
+    /// `normal`, `warning` or `critical` (`memory::host_pressure`).
+    pub host_pressure: Option<String>,
     /// The processes `process_mib` sums: this one and its descendants.
     pub processes: Vec<ProcessMemory>,
 }

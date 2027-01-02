@@ -4,8 +4,8 @@ import { openComposition, useCompositionAnchorStore } from "./compositionAnchorS
 import { transportPlay, transportSeek } from "./playbackStore";
 import {
   focusedPlayheadUs,
-  focusedRootUs,
   previewLocalUs,
+  seekFocusedLocalUs,
 } from "./playheadProjection";
 import { seekPlayheadTimeUs } from "./playheadStore";
 import { currentOpenComposition, useProjectStore } from "./projectStore";
@@ -25,13 +25,13 @@ import { setLayerSelection } from "./selectionStore";
 /// was selected alone rather than clearing it.
 type RevealTrackFn = (trackId: string, layerId: string | null) => void;
 type RevealCollapseFn = () => void;
-type ScrollToTimeFn = (tUs: number) => void;
+type ScrollToPlayheadFn = () => void;
 type RevealMediaFn = (mediaId: string) => void;
 type OpenMediaPoolPanelFn = () => void;
 
 let revealTrackFn: RevealTrackFn | null = null;
 let revealCollapseFn: RevealCollapseFn | null = null;
-let scrollToTimeFn: ScrollToTimeFn | null = null;
+let scrollToPlayheadFn: ScrollToPlayheadFn | null = null;
 let revealMediaFn: RevealMediaFn | null = null;
 let openMediaPoolPanelFn: OpenMediaPoolPanelFn | null = null;
 let pendingRevealMediaId: string | null = null;
@@ -59,10 +59,12 @@ export function collapseReveal(): void {
   revealCollapseFn?.();
 }
 
-export function registerScrollToTime(fn: ScrollToTimeFn): () => void {
-  scrollToTimeFn = fn;
+/// The timeline's half of `jumpFocusedLocalUs`: scroll so the playhead, as
+/// that timeline reads it, sits in view.
+export function registerScrollToPlayhead(fn: ScrollToPlayheadFn): () => void {
+  scrollToPlayheadFn = fn;
   return () => {
-    if (scrollToTimeFn === fn) scrollToTimeFn = null;
+    if (scrollToPlayheadFn === fn) scrollToPlayheadFn = null;
   };
 }
 
@@ -144,7 +146,7 @@ export function clampSeekUs(tUs: number): number {
 /// no engine emit, yet the playhead UI must still move (mirrors App.tsx
 /// seekTo). Play state is untouched — seek-while-playing keeps playing
 /// (NLE norm). `clampedUs` must already be clamped — callers go through
-/// `seekToClamped` or `jumpToTimeUs`, both of which clamp exactly once.
+/// `seekToClamped` or `playRootSpan`, both of which clamp exactly once.
 ///
 /// ROOT time into the store, the PREVIEW'S clock into the transport: the engine
 /// draws one composition and reads one number, and only the store's number is
@@ -155,8 +157,8 @@ function seekExact(clampedUs: number): void {
 }
 
 /// Clamped seek through the module-level transport. `tUs` is ROOT time — a
-/// caller holding a composition's own clock projects first
-/// (`state/playheadProjection.ts`).
+/// caller holding a composition's own clock seeks through `seekLocalUs`
+/// (`state/playheadProjection.ts`) instead, which also answers for an orphan.
 export function seekToClamped(tUs: number): void {
   seekExact(clampSeekUs(tUs));
 }
@@ -170,11 +172,12 @@ export function playRootSpan(fromUs: number, stopUs: number): void {
   transportPlay(previewLocalUs(stopUs));
 }
 
-/// ROOT time, and it scrolls the timeline it lands in to match.
-export function jumpToTimeUs(tUs: number): void {
-  const clamped = clampSeekUs(tUs);
-  seekExact(clamped);
-  scrollToTimeFn?.(clamped);
+/// `seekFocusedLocalUs`, then scroll the timeline to where the playhead landed
+/// — the jump of every "go to" surface. `localUs` is on the focused timeline's
+/// own clock, so the caller opens the composition it read the time from first.
+export function jumpFocusedLocalUs(localUs: number): void {
+  seekFocusedLocalUs(localUs);
+  scrollToPlayheadFn?.();
 }
 
 /// Canonical edit points of the FOCUSED composition, on that composition's own
@@ -184,8 +187,7 @@ export function jumpToTimeUs(tUs: number): void {
 ///
 /// Local, because a cut is a fact about the timeline being edited: stepping
 /// through a Group's cuts means ITS boundaries, not the root's. The projection
-/// happens at the two callers, which is also where the answer has to become a
-/// root-time seek again.
+/// happens in the focused seek both callers end in (`seekFocusedLocalUs`).
 function editPointsUs(): number[] {
   const comp = currentOpenComposition();
   const points = new Set<number>([0]);
@@ -211,14 +213,14 @@ export function seekToPrevEdit(): void {
     if (p >= current) break;
     best = p;
   }
-  if (best !== null) seekToClamped(focusedRootUs(best));
+  if (best !== null) seekFocusedLocalUs(best);
 }
 
 export function seekToNextEdit(): void {
   const current = focusedPlayheadUs();
   for (const p of editPointsUs()) {
     if (p > current) {
-      seekToClamped(focusedRootUs(p));
+      seekFocusedLocalUs(p);
       return;
     }
   }
@@ -261,7 +263,8 @@ function markerWalk(): MarkerWalk | null {
 }
 
 /// Park the playhead on the nearest mark starting after / before the frame it
-/// is displaying. Local in, ROOT out, the way the edit-point pair above travels.
+/// is displaying, on the focused timeline's own clock like the edit-point pair
+/// above.
 ///
 /// Where a mark BEGINS and never where it merely reaches: a region spanning the
 /// playhead is not a mark to be walked to — `markerStartingInFrame`'s rule for
@@ -281,7 +284,7 @@ export function seekToNextMarker(): void {
   if (walk === null) return;
   for (const m of walk.markers) {
     if (displayedFrameStartUs(m.t_us, walk.fpsNum, walk.fpsDen) > walk.frameUs) {
-      seekToClamped(focusedRootUs(m.t_us));
+      seekFocusedLocalUs(m.t_us);
       return;
     }
   }
@@ -295,7 +298,7 @@ export function seekToPrevMarker(): void {
     if (displayedFrameStartUs(m.t_us, walk.fpsNum, walk.fpsDen) >= walk.frameUs) break;
     best = m;
   }
-  if (best !== null) seekToClamped(focusedRootUs(best.t_us));
+  if (best !== null) seekFocusedLocalUs(best.t_us);
 }
 
 /// Replace the global selection from an imperative navigation surface. Every
@@ -351,10 +354,9 @@ export function jumpToLayer(layerId: string): boolean {
     // layer; revealing an already-visible track is harmless.
     revealTrackFn(trackId, layerId);
   }
-  // The layer's start is on ITS composition's clock, and the composition it
-  // sits in is open by now — so the moment to park the film on is that start
-  // projected up through the anchor the open just gave it.
-  jumpToTimeUs(focusedRootUs(layer.t_start_us));
+  // The layer's start is on ITS composition's clock, and that composition is
+  // the focused one by now.
+  jumpFocusedLocalUs(layer.t_start_us);
   return true;
 }
 

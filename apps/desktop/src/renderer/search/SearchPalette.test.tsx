@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("../state/navigation", () => ({
   jumpToLayer: vi.fn(() => true),
-  jumpToTimeUs: vi.fn(),
+  jumpFocusedLocalUs: vi.fn(),
   revealInMediaPool: vi.fn(() => true),
   revealLayerWithoutSeek: vi.fn(() => true),
 }));
@@ -19,7 +19,7 @@ import { logEmit } from "../ipc";
 import i18n from "../i18n"; // also a side-effect: init global i18next (en-US fallback)
 import {
   jumpToLayer,
-  jumpToTimeUs,
+  jumpFocusedLocalUs,
   revealInMediaPool,
   revealLayerWithoutSeek,
 } from "../state/navigation";
@@ -366,7 +366,7 @@ describe("SearchPalette", () => {
     await userEvent.click(screen.getByText(/Show 1 more/i));
     expect(screen.getAllByRole("option")).toHaveLength(7);
     await userEvent.keyboard("{Enter}");
-    expect(jumpToTimeUs).toHaveBeenCalledWith(5_000_000);
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(5_000_000);
     expect(runSpy).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
   });
@@ -414,7 +414,7 @@ describe("SearchPalette — descriptions", () => {
     expect(revealLayerWithoutSeek).toHaveBeenCalledWith("l1");
     // l1 starts at 2 s and the segment 500 ms into its source window, so the
     // instant offered is inside the clip and not its head.
-    expect(jumpToTimeUs).toHaveBeenCalledWith(2_500_000);
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(2_500_000);
     expect(onClose).toHaveBeenCalled();
   });
 

@@ -120,3 +120,39 @@ for (const source of ['builtin', 'installed'] as const) {
     }
   })
 }
+
+// A held tail shows one stored frame: the stream reads it once and the Worker
+// keeps that bitmap for every output frame after it (docs/motifs.md § Export).
+test('motif export: a held tail is read once and stays on screen', async () => {
+  test.setTimeout(300_000)
+  const OUTPUT = path.join(tmpDir('weftcut-e2e-motif-held-out-'), 'held.mp4')
+  const { app, page } = await launchApp()
+  try {
+    const fps = 30
+    await newProject(page, {
+      parentFolder: tmpDir('weftcut-e2e-motif-held-proj-'),
+      name: 'e2e-held-' + Date.now(),
+      canvas: { width: 1280, height: 320, fpsNum: fps, fpsDen: 1 },
+    })
+    const r = await driveExport(page, { motifId: 'lower-third', outputAbsPath: OUTPUT, durationUs: 2_000_000 },
+      { hook: 'exportMotifClip', timeout: 280_000 })
+    if (!r.done.ok) throw new Error('exportMotifClip failed: ' + r.done.error)
+
+    const manifest = JSON.parse(readFileSync(path.join(__dirname, '../../src/shared/motifs/builtin/lower-third/manifest.json'), 'utf8'))
+    const contentFrames = Math.round(manifest.content_duration_s * fps)
+    const perf = await page.evaluate(() => (window as any).__weftcutExportPerf)
+    expect(perf.motif.framesRead, 'each stored frame is read once').toBe(contentFrames)
+    expect(perf.motif.framesReused, 'every held output frame reuses the kept bitmap').toBe(perf.totalFrames - contentFrames)
+    expect(perf.motif.peakBytes).toBeLessThanOrEqual(perf.resourcePlan.motifBufferBytes)
+
+    // Frame 0 is the intro's transparent start: the last frame must still show
+    // the Motif. That the held frames match is the counters' claim above; the
+    // encoded output is no measure of it (an encoder settles a still picture
+    // over several frames).
+    const report = analyzeSelf({ output: OUTPUT, samples: [0, perf.totalFrames - 1], ssimMax: 0.99 })
+    console.log('[export] held motif self-ssim report:', JSON.stringify(report))
+    expect(report.pairs[0].differ, 'the held tail shows the Motif').toBe(true)
+  } finally {
+    await app.close()
+  }
+})

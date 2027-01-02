@@ -13,7 +13,7 @@ import userEvent from "@testing-library/user-event";
 // test runs the REAL `openComposition`, which calls back into navigation.
 vi.mock("../state/navigation", async (importActual) => ({
   ...(await importActual<typeof import("../state/navigation")>()),
-  jumpToTimeUs: vi.fn(),
+  jumpFocusedLocalUs: vi.fn(),
 }));
 
 const shots = vi.hoisted(() => ({
@@ -41,7 +41,7 @@ vi.mock("../ipc", async (importActual) => ({
 
 import "../i18n"; // side effect: init global i18next (en-US fallback)
 import i18n from "../i18n";
-import { jumpToTimeUs } from "../state/navigation";
+import { jumpFocusedLocalUs } from "../state/navigation";
 import {
   focusedCompositionId,
   openComposition,
@@ -291,7 +291,7 @@ beforeEach(async () => {
   unregisterTimelinePanels = registerTimelinePanels({ open: () => {}, close: () => {} });
   useProjectStore.getState().apply(fixture());
   resetShotsStore();
-  vi.mocked(jumpToTimeUs).mockClear();
+  vi.mocked(jumpFocusedLocalUs).mockClear();
 });
 
 afterEach(() => {
@@ -774,7 +774,7 @@ describe("ShotsPanel — the description column", () => {
 
     fireEvent.click(within(lines[1]!).getByRole("button", { name: /Go to/ }));
     // Source 3 s in a clip that starts at 1 s — the rows' own projection.
-    expect(jumpToTimeUs).toHaveBeenCalledWith(4_000_000);
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(4_000_000);
   });
 
   it("keeps the details open when the rows land under them", async () => {
@@ -1390,7 +1390,7 @@ describe("ShotsPanel — a row click seeks in the layer's own composition", () =
 
     fireEvent.click(screen.getAllByRole("button", { name: /Go to/ })[1]!);
     // Source 2 s in a clip that starts at 1 s.
-    expect(jumpToTimeUs).toHaveBeenCalledWith(3_000_000);
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(3_000_000);
     expect(focusedCompositionId()).toBe(ROOT_ID);
   });
 
@@ -1403,10 +1403,10 @@ describe("ShotsPanel — a row click seeks in the layer's own composition", () =
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
 
     fireEvent.click(screen.getAllByRole("button", { name: /Go to/ })[1]!);
-    // Group-local 2 s, projected up through the Group clip at 2 s in the root.
-    // The root's own clock would have said 2 s, so this asserts the projection
-    // and not merely that a seek happened.
-    expect(jumpToTimeUs).toHaveBeenCalledWith(4_000_000);
+    // Group-local 2 s, with the Group focused. The Group clip sits at 2 s in
+    // the root, so the root's clock would have said 4 s: this asserts which
+    // clock the time is on, and not merely that a seek happened.
+    expect(jumpFocusedLocalUs).toHaveBeenCalledWith(2_000_000);
     expect(focusedCompositionId()).toBe("g1");
   });
 });

@@ -79,7 +79,7 @@ export interface RulerModelInput {
   /// Row-local px offset of the visible lane area's left edge. The sticky
   /// track-header column covers the first `headerColumnPx()` of the scroll
   /// viewport, which makes the scroll root's `scrollLeft` exactly this offset —
-  /// the same identity `registerScrollToTime` centres a time with.
+  /// the same identity `registerScrollToPlayhead` centres the playhead with.
   scrollLeftPx: number;
   viewportWidthPx: number;
   overscanPx?: number;

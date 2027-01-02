@@ -1,13 +1,19 @@
 import { createRequire } from 'node:module';
-import type { ResourceAllocation, ResourceStatus } from '../shared/resource-policy';
+import type { HostPressure, ResourceAllocation, ResourceStatus } from '../shared/resource-policy';
 import { resourceAllocation, RESOURCE_CAPACITY_EXCEEDED } from '../shared/resource-policy';
 
 /** The app's process tree: each process's private footprint (MiB) and their
  *  sum. File-backed pages are not in it (`resources/memory.rs`). */
-export interface ResourceMemorySample { processMib: number; availableMib?: number | null; processes: { pid: number; mib: number }[] }
+export interface ResourceMemorySample {
+  processMib: number; availableMib?: number | null
+  /** The operating system's own verdict on host memory, where it gives one
+   *  (macOS; `resources/memory.rs` `host_pressure`). */
+  hostPressure?: string | null
+  processes: { pid: number; mib: number }[]
+}
 interface NativeResources {
   resourcesConfigure(json: string): void;
-  resourcesPlanExport(options: string, nativeEncoder: boolean): string;
+  resourcesPlanExport(options: string, nativeEncoder: boolean, aloneMiB?: number): string;
   resourcesWaitForChange(revision: number): Promise<void>;
   resourcesExportWaiting(entered: boolean): void;
   resourcesReserve(threads: number, memoryMiB: number, finalizationId?: number): number;
@@ -31,8 +37,10 @@ export function configureResources(allocation: ResourceAllocation): void {
 export function decoderResourceMiB(path: string): number {
   return (createRequire(import.meta.url)('@weftcut/native-decode') as { decodeMemoryMib(path: string): number }).decodeMemoryMib(path);
 }
-export function tryExportPlan(options: number[], nativeEncoder: boolean): import('../shared/export-resources').ExportAdmission {
-  return JSON.parse(getNative().resourcesPlanExport(JSON.stringify(options), nativeEncoder));
+/** `aloneMiB`: admit past the working allowance, against this much host
+ * memory (`resources/export_plan.rs` `reserve_export`). */
+export function tryExportPlan(options: number[], nativeEncoder: boolean, aloneMiB?: number): import('../shared/export-resources').ExportAdmission {
+  return JSON.parse(getNative().resourcesPlanExport(JSON.stringify(options), nativeEncoder, aloneMiB));
 }
 export function waitForResourceChange(revision: number): Promise<void> { return getNative().resourcesWaitForChange(revision); }
 export function releaseResourceId(id: number): void { getNative().resourcesRelease(id); }
@@ -117,25 +125,33 @@ export function createMemoryPressure(now: () => number = () => performance.now()
   type Reading = { value: number; at: number };
   let process: Reading | null = null;
   let host: Reading | null = null;
+  let verdict: { value: HostPressure; at: number } | null = null;
   let appPressure = false;
-  let critical = false;
+  let scarce = false;
+  const critical = () => scarce || verdict?.value === 'critical';
   const valid = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  const named = (level: string | null | undefined): level is HostPressure => level === 'normal' || level === 'warning' || level === 'critical';
   return {
-    critical: () => critical,
+    critical,
+    /** The operating system's verdict while it is fresh. Only `critical`
+     *  acts: `warning` is reported, and refuses nothing. */
+    hostPressure: (): HostPressure | null => verdict?.value ?? null,
     readings: () => ({ processMib: process?.value ?? null, availableMib: host?.value ?? null }),
-    update(usedMiB: number | null, targetMiB: number, availableMiB: number | null | undefined) {
+    update(usedMiB: number | null, targetMiB: number, availableMiB: number | null | undefined, hostPressure?: string | null) {
       const at = now();
       if (valid(usedMiB)) process = { value: usedMiB, at };
       if (valid(availableMiB)) host = { value: availableMiB, at };
+      if (named(hostPressure)) verdict = { value: hostPressure, at };
       if (process && at - process.at >= MEMORY_SAMPLE_TTL_MS) process = null;
       if (host && at - host.at >= MEMORY_SAMPLE_TTL_MS) host = null;
+      if (verdict && at - verdict.at >= MEMORY_SAMPLE_TTL_MS) verdict = null;
       if (!process) appPressure = false;
       else if (process.value > targetMiB) appPressure = true;
       else if (process.value < targetMiB * .8) appPressure = false;
-      if (!host) critical = false;
-      else if (host.value < 256) critical = true;
-      else if (host.value > 512) critical = false;
-      return appPressure || critical;
+      if (!host) scarce = false;
+      else if (host.value < 256) scarce = true;
+      else if (host.value > 512) scarce = false;
+      return appPressure || critical();
     },
   };
 }

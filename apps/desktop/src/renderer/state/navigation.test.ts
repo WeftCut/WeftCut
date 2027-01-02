@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   clampSeekUs,
+  jumpFocusedLocalUs,
   jumpToLayer,
   registerOpenMediaPoolPanel,
   registerRevealMedia,
   registerRevealTrack,
-  registerScrollToTime,
+  registerScrollToPlayhead,
   revealInMediaPool,
   revealLayerWithoutSeek,
   revealTrackWithoutSelection,
@@ -28,7 +29,7 @@ import {
   primaryLayerIdOf,
   setLayerSelection,
 } from "./selectionStore";
-import { openComposition } from "./compositionAnchorStore";
+import { openComposition, orphanPlayheadUs } from "./compositionAnchorStore";
 import type { MarkerSummary, ProjectSummary } from "../ipc";
 import {
   compositionFixture,
@@ -360,18 +361,82 @@ describe("seekToPrevMarker / seekToNextMarker", () => {
   });
 });
 
+describe("an isolated Group holding the keyboard", () => {
+  // A Group nothing on the film references: its Panel parks on an axis of its
+  // own (ADR 0053), so a walk through its cuts or marks moves that axis and
+  // must leave the film's playhead where it was.
+  const FILM_US = 6_000_000;
+
+  beforeEach(() => {
+    const base = fixtureSummary();
+    const summary = summaryFixture({
+      project_id: "p-isolated",
+      media: base.media,
+      root: rootOf(base),
+      groups: [
+        compositionFixture({
+          id: "comp-isolated",
+          duration_us: 4_000_000,
+          markers: [marker({ t_us: 500_000 }), marker({ t_us: 2_500_000 })],
+          tracks: [
+            {
+              ...rootOf(base).tracks[0]!,
+              id: "t-isolated",
+              layers: [{ ...rootOf(base).tracks[0]!.layers[1]!, id: "l-isolated", t_start_us: 1_000_000, t_end_us: 3_000_000 }],
+            },
+          ],
+        }),
+      ],
+    });
+    useProjectStore.getState().apply(summary);
+    expect(openComposition("comp-isolated", null)).toBe(true);
+    setPlayheadTimeUs(FILM_US);
+  });
+
+  it("walks the Group's own cuts on its own axis", () => {
+    seekToNextEdit();
+    expect(orphanPlayheadUs("comp-isolated")).toBe(1_000_000);
+    seekToNextEdit();
+    expect(orphanPlayheadUs("comp-isolated")).toBe(3_000_000);
+    seekToPrevEdit();
+    expect(orphanPlayheadUs("comp-isolated")).toBe(1_000_000);
+    expect(playheadTimeUs()).toBe(FILM_US);
+  });
+
+  it("walks the Group's own marks on its own axis", () => {
+    seekToNextMarker();
+    expect(orphanPlayheadUs("comp-isolated")).toBe(500_000);
+    seekToNextMarker();
+    expect(orphanPlayheadUs("comp-isolated")).toBe(2_500_000);
+    seekToPrevMarker();
+    expect(orphanPlayheadUs("comp-isolated")).toBe(500_000);
+    expect(playheadTimeUs()).toBe(FILM_US);
+  });
+
+  it("jumps on the Group's axis and scrolls to where it parked", () => {
+    const parkedAt: number[] = [];
+    const unScroll = registerScrollToPlayhead(() => parkedAt.push(orphanPlayheadUs("comp-isolated")));
+    jumpFocusedLocalUs(2_000_000);
+    expect(parkedAt).toEqual([2_000_000]);
+    expect(playheadTimeUs()).toBe(FILM_US);
+    unScroll();
+  });
+});
+
 describe("jumpToLayer", () => {
   it("selects, seeks to t_start, scrolls, and reveals the owner track", () => {
     const reveal = vi.fn();
-    const scroll = vi.fn();
+    // The scroll reads the playhead itself, so it has to come after the seek.
+    const scrolledAt: number[] = [];
+    const scroll = vi.fn(() => scrolledAt.push(playheadTimeUs()));
     const unReveal = registerRevealTrack(reveal);
-    const unScroll = registerScrollToTime(scroll);
+    const unScroll = registerScrollToPlayhead(scroll);
     expect(jumpToLayer("l1")).toBe(true);
     expect(reveal).toHaveBeenCalledWith("t1", "l1");
     expect(primaryLayerIdOf(currentSelection())).toBe("l1");
     expect(Array.from(layerIdsOf(currentSelection()))).toEqual(["l1"]);
     expect(playheadTimeUs()).toBe(2_000_000);
-    expect(scroll).toHaveBeenCalledWith(2_000_000);
+    expect(scrolledAt).toEqual([2_000_000]);
     unReveal();
     unScroll();
   });
@@ -396,7 +461,7 @@ describe("revealLayerWithoutSeek / revealTrackWithoutSelection", () => {
     const reveal = vi.fn();
     const scroll = vi.fn();
     const unReveal = registerRevealTrack(reveal);
-    const unScroll = registerScrollToTime(scroll);
+    const unScroll = registerScrollToPlayhead(scroll);
     setPlayheadTimeUs(7_000_000);
 
     expect(revealLayerWithoutSeek("l1")).toBe(true);

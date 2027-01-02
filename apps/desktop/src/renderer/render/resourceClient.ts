@@ -29,7 +29,10 @@ export async function acquireExportResources(memoryMiB: number, threads = 0, fin
       return release;
     } catch (error) {
       const remaining = deadline - Date.now();
-      if (!isResourceCapacityError(error) || remaining <= 0 || Math.ceil(memoryMiB) > resourceAllocation().work_mib) throw error;
+      // A fresh claim over the whole allowance never fits. A borrowed one is
+      // sized by its plan, which an export alone holds past the allowance.
+      if (!isResourceCapacityError(error) || remaining <= 0
+        || !finalizationToken && Math.ceil(memoryMiB) > resourceAllocation().work_mib) throw error;
       await new Promise<void>((resolve, reject) => {
         const onAbort = () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); reject(signal!.reason); };
         const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, Math.min(100, remaining));
@@ -54,19 +57,25 @@ export function updateRendererResources(value: { renderers: number; pressure: st
 export const exportBufferBytes = () => resourceAllocation().export_mib * 1048576;
 
 /** Register the wait observer before IPC so an immediate rejection is visible.
- * Admission waits until it is admitted or `signal` aborts; it has no deadline. */
+ * Admission waits until it is admitted or `signal` aborts; it has no deadline.
+ * `lean` are the same export's plans with the low-memory encoder. The answer
+ * names the rung it was admitted on: `alone` past the working allowance,
+ * `lean` with a plan from `lean` (`main/exportAdmission.ts`). */
 export async function admitExportResources(plans: import('../../shared/export-resources').ExportResourcePlan[], nativeEncoder: boolean,
-  signal: AbortSignal, waiting: (block: import('../../shared/export-resources').ExportResourceBlock) => void) {
+  signal: AbortSignal, waiting: (block: import('../../shared/export-resources').ExportResourceBlock) => void,
+  lean?: import('../../shared/export-resources').ExportResourcePlan[]) {
   signal.throwIfAborted();
   const token = crypto.randomUUID();
   const off = window.api.resources.onExportWaiting(({ id, ...block }) => { if (id === token) waiting(block); });
   const cancel = () => window.api.resources.release(token);
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    const index = await window.api.resources.planExport({ id: token, options: plans.map(p => p.memoryMiB), nativeEncoder });
+    const rung = await window.api.resources.planExport({ id: token, options: plans.map(p => p.memoryMiB),
+      ...(lean?.length ? { lean: lean.map(p => p.memoryMiB) } : {}), nativeEncoder });
     if (signal.aborted) { cancel(); signal.throwIfAborted(); }
     let live = true;
-    return { token, plan: plans[index]!, release: () => { if (live) { live = false; cancel(); } } };
+    return { token, plan: (rung.lean ? lean! : plans)[rung.index]!, alone: rung.alone, lean: rung.lean,
+      release: () => { if (live) { live = false; cancel(); } } };
   } finally { off(); signal.removeEventListener('abort', cancel); }
 }
 

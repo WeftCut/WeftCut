@@ -1,11 +1,12 @@
 // Refuse a 0.7.x agent config or select the isolated benchmark before loading
 // editor state, jobs or single-instance logic.
-import { app, protocol } from 'electron'
+import { app, dialog, protocol } from 'electron'
 import { MOTIF_SCHEME_ENTRY } from './motif/protocol'
 import { startDiagnostics } from './diagnostics'
 import { legacyConfigRefusal } from './mcp/legacyConfig'
 import { openHandoff, openTargetFromArgv } from './fileAssociation/openTarget'
 import { receiveOpenRequests } from './fileAssociation/openRequests'
+import { NativeAddonLoadError, nativeLoadFailureNotice } from './nativeAddonLoad'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'weftcut-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
@@ -30,5 +31,15 @@ else if (!app.requestSingleInstanceLock(openHandoff(openTargetFromArgv(process.a
 else {
   receiveOpenRequests(app, { argv: process.argv, cwd: process.cwd(), platform: process.platform })
   startDiagnostics()
-  await import('./index')
+  try {
+    await import('./index')
+  } catch (error) {
+    // Electron's own crash box shows only the wrapper's stack; the addon's
+    // reasons are what the user needs (nativeAddonLoad.ts).
+    if (!(error instanceof NativeAddonLoadError)) throw error
+    console.error('[main]', error.message)
+    const notice = nativeLoadFailureNotice(error, process.platform)
+    dialog.showErrorBox(notice.title, notice.body)
+    app.exit(1)
+  }
 }

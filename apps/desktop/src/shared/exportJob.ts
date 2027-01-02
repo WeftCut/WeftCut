@@ -8,6 +8,13 @@ export type ExportJobState = 'queued' | 'preparing' | 'rendering' | 'finalizing'
 /** Who asked for a cancel: the user (the app's UI), an agent over MCP, or the
  *  app itself (quitting, the export window gone). */
 export type ExportCanceller = { kind: 'user' } | { kind: 'agent'; client: string } | { kind: 'app' };
+/** A step an export took to fit this computer's memory (ADR 0206). `alone`:
+ *  it ran past the working allowance, sized against the host's free memory,
+ *  with the preview and new background work held. `low_memory_encoder`: the
+ *  software encoder ran without look-ahead or B-frames, so the file is larger
+ *  at its quality, or lower in quality at its bitrate. */
+export type ExportMemoryStep = 'alone' | 'low_memory_encoder';
+export const EXPORT_MEMORY_STEPS: readonly ExportMemoryStep[] = ['alone', 'low_memory_encoder'];
 export interface ExportJob {
   job_id: string;
   state: ExportJobState;
@@ -28,6 +35,9 @@ export interface ExportJob {
    *  whether it is hardware, or WebCodecs (which never says). Absent for an
    *  audio-only export. */
   encoder?: FaultEncoder;
+  /** The steps the export took to fit, in the order they were taken; absent
+   *  when it was admitted as asked. */
+  memory_steps?: ExportMemoryStep[];
   /** A typed failure also carries its variant (`error`) and data, flat. */
   error?: { code: string; message: string; [key: string]: unknown };
   /** The first cancel asked of this job; set from then on, whatever the job ends as. */

@@ -74,6 +74,12 @@ export function memoryTargetForWork(workMiB: number): number {
   while (Math.floor(target * WORK_FRACTION) < workMiB) target += 256;
   return Math.min(RESOURCE_MEMORY_RANGE.max, Math.max(RESOURCE_MEMORY_RANGE.min, target));
 }
+/** Host memory an export admitted alone leaves free: the critical line's
+ *  clearing level (512 MiB, `main/resources.ts`) twice over on a small
+ *  machine, an eighth of RAM up to 4 GiB on a larger one. */
+export function exportAloneReserveMiB(totalMiB: number): number {
+  return Math.max(1024, Math.min(4096, Math.floor(totalMiB / 8)));
+}
 export function resolveResourcePolicy(policy: ResourcePolicy, memoryMiB = 8192, cores = 4, diskMiB?: number): ResourceAllocation {
   const memory = policy.memory_mib ?? Math.max(1024, Math.min(32768, Math.floor(memoryMiB * .35 / 256) * 256));
   const fraction = { low: .25, balanced: .5, high: .85 }[policy.processing];
@@ -97,12 +103,17 @@ export function rendererResourceShare(): number { return rendererShare; }
  *  (`resources::HolderUse`): the work's kind (a derivative job's name,
  *  `export`, `editor`, `model`, …) and the media it works on. */
 export interface ResourceHolder { kind: string; media_id?: string; mib: number; threads: number }
+/** What the operating system says of the host's memory, where it says
+ *  anything: the macOS kernel's pressure level. */
+export type HostPressure = 'normal' | 'warning' | 'critical';
 export interface ResourceStatus {
   /** What holds the reserved budget, largest first. */
   holders?: ResourceHolder[];
   memory_mib: number | null;
   /** Host RAM available for use, including reclaimable pages. */
   available_memory_mib?: number;
+  /** Absent where the system gives no verdict, and while none is fresh. */
+  host_pressure?: HostPressure;
   memory_scope: 'electron' | 'process-tree' | 'unavailable';
   pressure: 'normal' | 'constrained';
   active: number;

@@ -29,6 +29,14 @@ describe("loadNativeDecodeWith", () => {
     expect(r.lanes).toEqual([]);
   });
 
+  it("reports the napi loader's chained load errors, not its npm hint", () => {
+    const wrapper = new Error("Cannot find native binding. npm has a bug related to optional dependencies");
+    wrapper.cause = new Error("index.win32-x64-msvc.node: An Application Control policy has blocked this file.");
+    const r = loadNativeDecodeWith(() => { throw wrapper; }, null);
+    expect(r.reason).toContain("Application Control policy has blocked");
+    expect(r.reason).not.toContain("npm has a bug");
+  });
+
   it("prepends the DLL dir to PATH before requiring (Windows contract)", () => {
     const seen: string[] = [];
     const prevPath = process.env.PATH;

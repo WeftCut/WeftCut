@@ -13,7 +13,7 @@ vi.mock('@/bridge/events', () => ({
   }),
 }))
 vi.mock('../state/navigation', async (importActual) => ({
-  ...await importActual<typeof import('../state/navigation')>(), jumpToTimeUs: mocks.jump, revealLayerWithoutSeek: mocks.reveal,
+  ...await importActual<typeof import('../state/navigation')>(), jumpFocusedLocalUs: mocks.jump, revealLayerWithoutSeek: mocks.reveal,
 }))
 vi.mock('../state/playheadProjection', async (importActual) => ({
   ...await importActual<typeof import('../state/playheadProjection')>(), seekLocalUs: mocks.seekLocal,

@@ -13,9 +13,9 @@
 import type { ChangedRange } from '../../shared/review'
 import { displayedFrameStartUs } from '../frames'
 import { shownTimelineId } from '../state/compositionAnchorStore'
-import { playheadClockUs, rootUsOf } from '../state/playheadProjection'
+import { playheadClockUs, rootUsOf, seekLocalUs } from '../state/playheadProjection'
 import { useProjectStore } from '../state/projectStore'
-import { playRootSpan, seekToClamped } from '../state/navigation'
+import { playRootSpan } from '../state/navigation'
 import { compositionChangeRanges, markRangeSeen, selectHighlight, useReview } from './reviewStore'
 import { rangeKey, releaseFocus, selectRange, useReviewFocus } from './reviewFocus'
 import i18n from '../i18n'
@@ -104,7 +104,7 @@ export function walkChangedRange(dir: 1 | -1): CommandOutcome | undefined {
   }
   // Seek first: the focus's reveal then scrolls to the range the playhead is on.
   // The panel keeps its tab: the status line is the walk's answer.
-  seekToClamped(rootUsOf(id, next.t_start_us) ?? next.t_start_us)
+  seekLocalUs(id, next.t_start_us)
   selectRange(next, null, false)
   const index = ranges.findIndex(r => rangeKey(r) === rangeKey(next)) + 1
   const line = rangeLine(next, i18n.t.bind(i18n) as unknown as Translate)

@@ -222,7 +222,12 @@ export interface RoleMixSettings { gain_db: number; muted: boolean; solo: boolea
 export interface MediaVideoMetadata {
   width?: number; height?: number; fps_num?: number; fps_den?: number
   codec?: string; pix_fmt?: string; start_pts_us?: TimeUs | null
-  nb_frames?: number | null; [k: string]: unknown
+  nb_frames?: number | null
+  /** The stream's declared level as ffprobe prints it (H.264 51 = 5.1); null
+   *  when the stream declares none. No key at all: the item was imported
+   *  before levels were probed, and the next open fills it (mediaLevels.ts). */
+  level?: number | null
+  [k: string]: unknown
 }
 export interface MediaAudioMetadata {
   sample_rate?: number; channels?: number; codec?: string

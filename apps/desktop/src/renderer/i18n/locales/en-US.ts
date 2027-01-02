@@ -2119,6 +2119,10 @@ const enUS = {
     holder_model: "a local model",
     holder_export: "another export",
     resource_budget: "This export needs more working memory than the current target allows, even with reduced buffering. Increase the Memory target in Settings > Performance and retry. Export quality has not been changed.",
+    resource_host: "This computer doesn't have enough free memory for this export, even running alone. Close other applications, or export at a smaller size, then retry.",
+    memory_alone: "Preview stays paused: this export needs the memory it would use.",
+    memory_low_encoder: "Encoding with less memory: the file compresses less well than usual.",
+    memory_low_encoder_done: "Encoded with less memory: the file compresses less well than usual.",
     resource_pressure: "Available memory is low. Close other applications or wait for memory to recover, then retry.",
 
     title: "Export",
@@ -2195,6 +2199,7 @@ const enUS = {
       disk_full: "There isn't enough disk space to finish the export. Free some space or export to another disk.",
       resource_busy: "Other processing was using the memory this export needs.",
       resource_budget: "This export needs more working memory than the Memory target allows.",
+      resource_host: "This export needs more memory than this computer has free.",
       export_failed: "The export failed for a reason the app couldn't identify.",
     },
   },

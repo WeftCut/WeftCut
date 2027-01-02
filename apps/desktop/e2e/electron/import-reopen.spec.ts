@@ -1,7 +1,12 @@
 import { expect, test } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { launchApp, invokeCmd, tmpDir } from './helpers/driver'
+
+const desktop = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const ffmpeg = process.env.FFMPEG ?? path.join(desktop, 'resources/ffmpeg', process.platform === 'win32' ? 'win/ffmpeg.exe' : process.platform === 'darwin' ? 'mac/ffmpeg' : 'linux/ffmpeg')
 
 test('reopening adopts audio caches without rebuilding and close ends import admission', async () => {
   const folder = tmpDir('weftcut-import-reopen-')
@@ -47,5 +52,38 @@ test('reopening adopts audio caches without rebuilding and close ends import adm
     expect(caches.map(p => fs.statSync(p).mtimeMs)).toEqual(before)
     await invokeCmd(page, 'project_close')
     await expect(invokeCmd(page, 'import_media', { path: source })).rejects.toThrow(/cancelled|closed|project/i)
+  } finally { await app.close() }
+})
+
+test('a project saved before levels were probed records each video level after it is opened', async () => {
+  const folder = tmpDir('weftcut-level-fill-')
+  const source = path.join(folder, 'clip.mp4')
+  const made = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', source], { encoding: 'utf8' })
+  expect(made.status, made.stderr).toBe(0)
+  const { app, page } = await launchApp()
+  try {
+    const workspace = await invokeCmd<string>(page, 'project_new_workspace', {
+      parentFolder: folder, name: 'levels', width: 320, height: 180, fpsNum: 30, fpsDen: 1,
+    })
+    await page.evaluate(() => {
+      const state = window as any
+      state.__imported = false
+      window.api.on('import:complete', () => { state.__imported = true })
+    })
+    const mediaId = await invokeCmd<string>(page, 'import_media', { path: source })
+    await expect.poll(() => page.evaluate(() => (window as any).__imported as boolean), { timeout: 30_000 }).toBe(true)
+    await invokeCmd(page, 'project_save')
+    await invokeCmd(page, 'project_close')
+    const file = path.join(workspace, 'project.wcpr')
+    const stored = () => JSON.parse(fs.readFileSync(file, 'utf8')).media_pool[mediaId].metadata.video as Record<string, unknown>
+    const level = stored().level
+    expect(level, 'the import probes the level').toEqual(expect.any(Number))
+    // The file as a build before levels wrote it: the stream without the key.
+    const old = JSON.parse(fs.readFileSync(file, 'utf8'))
+    delete old.media_pool[mediaId].metadata.video.level
+    fs.writeFileSync(file, JSON.stringify(old))
+    expect(stored()).not.toHaveProperty('level')
+    await invokeCmd(page, 'project_open', { path: workspace })
+    await expect.poll(() => stored().level, { timeout: 30_000 }).toBe(level)
   } finally { await app.close() }
 })

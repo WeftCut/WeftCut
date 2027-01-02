@@ -13,8 +13,8 @@ import type { TackView } from '../../shared/agent-activity'
 import type { Change } from '../../shared/review'
 import { openComposition, pathToComposition, shownTimelineId, useCompositionAnchorStore } from '../state/compositionAnchorStore'
 import { anchorFrame, localToRootIn, type AnchorFrame } from '../render/timeProjection'
-import { jumpToTimeUs, revealLayerWithoutSeek, revealTrackWithoutSelection } from '../state/navigation'
-import { focusedRootUs, seekLocalUs } from '../state/playheadProjection'
+import { jumpFocusedLocalUs, revealLayerWithoutSeek, revealTrackWithoutSelection } from '../state/navigation'
+import { seekLocalUs } from '../state/playheadProjection'
 import { useProjectStore, type ProjectStoreState } from '../state/projectStore'
 import { entityIdOf } from './changeModel'
 
@@ -92,9 +92,9 @@ export function locate(item: LocateItem): boolean {
     case 'track': return revealTrackWithoutSelection(target.track_id)
     case 'composition': return openComposition(target.composition_id, null)
   }
-  // The composition holding the place is focused now; its own clock projects
-  // into the film's through the anchor that open gave it.
-  if (target.t_us !== null) jumpToTimeUs(focusedRootUs(target.t_us))
+  // The composition holding the place is focused now, and the time is on its
+  // own clock.
+  if (target.t_us !== null) jumpFocusedLocalUs(target.t_us)
   return true
 }
 

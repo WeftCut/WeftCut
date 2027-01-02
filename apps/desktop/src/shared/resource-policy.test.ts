@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RESOURCE_POLICY, automaticDiskCacheMiB, patchResourcePolicy, readResourcePolicy, resolveResourcePolicy } from './resource-policy';
+import { DEFAULT_RESOURCE_POLICY, automaticDiskCacheMiB, exportAloneReserveMiB, patchResourcePolicy, readResourcePolicy, resolveResourcePolicy } from './resource-policy';
 
 describe('application resource intent', () => {
   it('scales processing and memory independently on small and large machines', () => {
@@ -42,5 +42,17 @@ describe('application resource intent', () => {
     for (const internal of [{ cache_mib: 512 }, { work_mib: 512 }]) {
       expect(() => patchResourcePolicy(DEFAULT_RESOURCE_POLICY, internal)).toThrow();
     }
+  });
+  it('an export alone leaves a reserve that grows with the machine between its two bounds', () => {
+    const sizes = [2048, 4096, 8192, 16384, 32768, 65536, 262144];
+    const reserves = sizes.map(exportAloneReserveMiB);
+    expect(reserves).toEqual([...reserves].sort((a, b) => a - b));
+    expect(Math.min(...reserves)).toBe(exportAloneReserveMiB(0));
+    expect(Math.max(...reserves)).toBe(exportAloneReserveMiB(Number.MAX_SAFE_INTEGER));
+    expect(exportAloneReserveMiB(16384)).toBe(16384 / 8);
+    // Above the host-critical line's clearing level (512 MiB), so admission
+    // alone does not itself make host memory critical.
+    expect(exportAloneReserveMiB(0)).toBeGreaterThan(512);
+    for (const total of sizes.slice(1)) expect(exportAloneReserveMiB(total)).toBeLessThan(total / 2);
   });
 });

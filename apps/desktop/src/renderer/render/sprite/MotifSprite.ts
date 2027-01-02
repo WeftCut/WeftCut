@@ -254,8 +254,10 @@ export class MotifSprite implements StageableSprite {
   /// no cache: the bitmaps are already baked.
   private bindInjected(injectedFrames: InjectedMotifFrames, tInLayerUs: number, durationUs: number): void {
     if ("bitmap" in injectedFrames) {
-      // Each streamed bitmap has its own lifetime, even when output fps
-      // repeats the same composition frame. Never reuse a closed binding.
+      // The stream passes the same bitmap on while the stored frame stays the
+      // same (`KeptMotifFrames`), so the bound texture stays. Any other bitmap
+      // has its own lifetime, even showing the same frame: rebind, since the
+      // previous one may already be closed.
       if (this.bound?.bitmap !== injectedFrames.bitmap) this.bindRaster(unpinned(injectedFrames.bitmap));
       this.injectedFrame = injectedFrames.frame;
       return;
