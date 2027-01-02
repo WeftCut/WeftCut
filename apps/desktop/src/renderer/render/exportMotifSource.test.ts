@@ -14,9 +14,9 @@ holdBuiltinMotifs();
 vi.mock("./motifs/motifFrameSource", () => ({ acquireMotifFrame: vi.fn() }));
 
 const stat = (value: number) => ({ mode: "Static", value });
-function motif(id = 'm', start = 0, end = 5_000_000): LayerSummary {
+function motif(id = 'm', start = 0, end = 5_000_000, motifId = "countdown", props: Record<string, unknown> = { seconds: 5 }): LayerSummary {
   return { id, enabled: true, t_start_us: start, t_end_us: end, effects: [], params: {
-    kind: "Motif", motif_id: "countdown", props: { seconds: 5 }, src_in_us: 0,
+    kind: "Motif", motif_id: motifId, props, src_in_us: 0,
     x: stat(0), y: stat(0), scale_x: stat(1), scale_y: stat(1), rotation_deg: stat(0), opacity: stat(1),
   } } as unknown as LayerSummary;
 }
@@ -52,6 +52,23 @@ describe('streamed Motif selection', () => {
     // A failed read names the layer by the id tools take, and the root time.
     expect(tasks.map(t => t.subject)).toEqual([
       { motif_id: 'countdown', layer_id: 'm', t_us: at(4) }, { motif_id: 'countdown', layer_id: 'm', t_us: at(4) }]);
+  });
+
+  it('gives output frames showing the same stored frame one pixel key, and a new key when the content moves', () => {
+    const key = (p: ReturnType<typeof summary>, fps: number) => {
+      const plan = exportMotifPlanner(p, exportGrid(0, 5_000_000, { num: fps, den: 1 }, { num: 60, den: 1 }));
+      return (i: number) => plan(i)[0]!.pixelKey;
+    };
+    // Output fps above the composition's repeats each composition frame.
+    const doubled = key(summary(), 120);
+    expect(doubled(0)).toBe(doubled(1));
+    expect(doubled(1)).not.toBe(doubled(2));
+    // lower-third's 0.8 s of content, then a held tail on its last frame.
+    const held = key(summaryFixture({ root: { duration_us: 5_000_000, fps_num: 60, fps_den: 1,
+      tracks: [track([motif('m', 0, 5_000_000, 'lower-third', {})])] } }), 60);
+    expect(held(0)).not.toBe(held(1));
+    expect(held(60)).toBe(held(61));
+    expect(held(60)).toBe(held(240));
   });
 
   it('gets each frame through one full-size export request that the stream then owns', async () => {

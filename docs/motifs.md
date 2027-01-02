@@ -642,7 +642,12 @@ finalization token), and transfers the owned bitmaps to the Worker. A request
 waits for the baked-key inventory, reads a covered frame, and otherwise asks
 main to capture and keep it; main may answer that the frame is already stored,
 and the request reads it. Credits return only when the Worker has composited and
-closed a packet's bitmaps, not on transfer. The window is at most three output
+closed a packet's bitmaps, not on transfer. While a layer's stored frame stays
+the same from one output frame to the next (a held tail, or output fps above the
+composition's), the producer reads and transfers it once: the packet marks it
+`keep`, the Worker holds that bitmap past the frame, and the next packet marks
+the layer `reuse` instead of carrying pixels. The next packet is still charged
+for it, so reuse never raises the budget. The window is at most three output
 frames (`resourcePlan.motifFrames`) and a byte budget from the export resource
 plan; each task reserves twice its pixels (readback or persistence), and a
 single frame over the budget fails with the resource-capacity error. Export does

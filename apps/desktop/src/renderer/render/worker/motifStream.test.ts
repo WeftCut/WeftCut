@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MotifFrameProducer, MotifFrameInbox, closeMotifPacket, type MotifFramePacket, type MotifFrameSubject } from "./motifStream";
+import { KeptMotifFrames, MotifFrameProducer, MotifFrameInbox, closeMotifPacket, type MotifFramePacket, type MotifFrameSubject, type MotifReadTask } from "./motifStream";
 import { thrownFault } from "../../../shared/exportFaultError";
 import { decodeExportFault } from "../../../shared/exportFault";
 import { MotifError } from "../../../shared/motifs/errors";
@@ -153,4 +153,87 @@ it("renders in requested order, and rejects waits / closes queued and late packe
   await rejected;
   expect(one.frames.a!.bitmap.close).toHaveBeenCalledOnce();
   expect(late.frames.a!.bitmap.close).toHaveBeenCalledOnce();
+});
+
+describe("a stored frame held across output frames", () => {
+  /** Producer, inbox and Worker holder wired as the export wires them, one
+   * frame consumed at a time. `keys[i]` lists frame i's layers and stored
+   * frames; null leaves the layer out. Returns what each frame composited. */
+  async function run(keys: Record<string, string | null>[], opts: { maxBytes?: number; maxFrames?: number } = {}) {
+    const inbox = new MotifFrameInbox(), kept = new KeptMotifFrames();
+    const reads: { index: number; layerId: string; bitmap: ImageBitmap }[] = [];
+    const producer = new MotifFrameProducer({
+      totalFrames: keys.length, maxBytes: opts.maxBytes ?? 1024, maxFrames: opts.maxFrames ?? 3,
+      plan: index => Object.entries(keys[index]!).flatMap(([layerId, pixelKey]): MotifReadTask[] => pixelKey === null ? [] : [{
+        layerId, pixelKey, frame: index, bytes: 16, subject: SUBJECT,
+        read: async () => { const b = bitmap(); reads.push({ index, layerId, bitmap: b }); return b; },
+      }]),
+      send: packet => inbox.push(packet),
+      fail: error => inbox.dispose(error as Error),
+    });
+    producer.start();
+    const shown: Record<string, { frame: number; bitmap: ImageBitmap }>[] = [];
+    for (let index = 0; index < keys.length; index++) {
+      const packet = await inbox.take(index);
+      kept.bind(packet);
+      for (const { bitmap: b } of Object.values(packet.frames)) expect(b.close, "a composited bitmap is open").not.toHaveBeenCalled();
+      shown.push({ ...packet.frames });
+      kept.settle(packet);
+      producer.release(index);
+    }
+    return { shown, reads, producer, kept };
+  }
+
+  it("reads a run of equal stored frames once and shows that bitmap with each frame's own layer index", async () => {
+    const { shown, reads, producer, kept } = await run(
+      [{ m: "a" }, { m: "a" }, { m: "a" }, { m: "b" }, { m: null }, { m: "b" }]);
+    // A changed key, or a frame without the layer, ends the run.
+    expect(reads.map(r => r.index)).toEqual([0, 3, 5]);
+    expect(producer.stats).toMatchObject({ framesRead: 3, framesReused: 2 });
+    expect(shown.map(f => f.m?.bitmap)).toEqual([reads[0]!.bitmap, reads[0]!.bitmap, reads[0]!.bitmap, reads[1]!.bitmap, undefined, reads[2]!.bitmap]);
+    expect(shown.map(f => f.m?.frame)).toEqual([0, 1, 2, 3, undefined, 5]);
+    // Each closes once its run ends; the last is held by nothing after the last frame.
+    expect(reads[0]!.bitmap.close).toHaveBeenCalledOnce();
+    expect(reads[1]!.bitmap.close).toHaveBeenCalledOnce();
+    kept.dispose();
+    expect(reads[2]!.bitmap.close).toHaveBeenCalledOnce();
+  });
+
+  it("never shares a bitmap between layers that show the same stored frame", async () => {
+    const { shown, reads } = await run([{ "a/m": "x", "b/m": "x" }, { "a/m": "x", "b/m": "x" }]);
+    expect(reads).toHaveLength(2);
+    expect(shown[1]!["a/m"]!.bitmap).toBe(shown[0]!["a/m"]!.bitmap);
+    expect(shown[1]!["a/m"]!.bitmap).not.toBe(shown[1]!["b/m"]!.bitmap);
+  });
+
+  it("charges the next frame for a kept bitmap, so reuse admits nothing the budget would not", async () => {
+    // One 16-byte layer reserves 32 bytes: the budget holds a single frame.
+    const inbox = new MotifFrameInbox(), sent: number[] = [];
+    const producer = new MotifFrameProducer({ totalFrames: 3, maxBytes: 32, maxFrames: 3,
+      plan: index => [{ layerId: "m", pixelKey: "a", frame: index, bytes: 16, subject: SUBJECT, read: async () => bitmap() }],
+      send: packet => { sent.push(packet.index); inbox.push(packet); }, fail: vi.fn() });
+    producer.start();
+    await inbox.take(0);
+    await Promise.resolve();
+    expect(sent).toEqual([0]);
+    producer.release(0);
+    await inbox.take(1);
+    expect(sent).toEqual([0, 1]);
+    expect(producer.stats.peakBytes).toBe(32);
+    producer.dispose();
+  });
+
+  it("closes a kept bitmap once when the export ends between frames, and the other layers at once", () => {
+    const kept = new KeptMotifFrames(), held = bitmap(), other = bitmap();
+    kept.settle({ index: 0, keep: ["m"], frames: { m: { frame: 0, bitmap: held }, n: { frame: 0, bitmap: other } } });
+    expect(other.close).toHaveBeenCalledOnce();
+    expect(held.close).not.toHaveBeenCalled();
+    kept.dispose();
+    kept.dispose();
+    expect(held.close).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a packet that reuses a bitmap nothing kept", () => {
+    expect(() => new KeptMotifFrames().bind({ index: 4, reuse: { m: 4 }, frames: {} })).toThrow(/out of step/);
+  });
 });
