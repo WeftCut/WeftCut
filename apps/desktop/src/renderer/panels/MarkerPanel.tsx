@@ -39,8 +39,7 @@ import {
   focusedCompositionId,
   openComposition,
 } from "../state/compositionAnchorStore";
-import { jumpToLayer, jumpToTimeUs } from "../state/navigation";
-import { focusedRootUs } from "../state/playheadProjection";
+import { jumpFocusedLocalUs, jumpToLayer } from "../state/navigation";
 import {
   useGroupOrdinals,
   useProjectStore,
@@ -116,11 +115,10 @@ function buildSections(
   return sections;
 }
 
-/// Park the film on a marker, wherever in the project it lives: its own
-/// composition first — a seek means nothing on another one — then its time
-/// projected up through the anchor that open just gave it. The two steps the
-/// search palette already takes for a marker hit; there is one navigation route
-/// to a marker, not two.
+/// Park the playhead on a marker, wherever in the project it lives: its own
+/// composition first — a seek means nothing on another one — then its time on
+/// that composition's clock. The two steps the search palette already takes for
+/// a marker hit; there is one navigation route to a marker, not two.
 function activateMarker(row: PanelMarker): void {
   if (
     row.compositionId !== focusedCompositionId() &&
@@ -128,7 +126,7 @@ function activateMarker(row: PanelMarker): void {
   ) {
     return;
   }
-  jumpToTimeUs(focusedRootUs(row.marker.t_us));
+  jumpFocusedLocalUs(row.marker.t_us);
 }
 
 /// One text cell: commits on blur and on Enter, reverts on Escape, and follows
