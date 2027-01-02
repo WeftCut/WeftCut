@@ -130,6 +130,13 @@ capture hosts are measured from the same sample.
   (critical), closes new admission and halves picture retention. Recovery:
   process-tree memory below 80 % of target;
   host above 512 MiB.
+- On macOS the host is also critical while the kernel's memory-pressure level
+  (`kern.memorystatus_vm_pressure_level`) is critical. The kernel judges
+  whether the working set still fits uncompressed, which the page counts
+  above do not measure: a Mac can keep a large file-backed baseline
+  "available" while it compresses and swaps. The `warning` level refuses nothing; the
+  10-second diagnostic snapshot carries the level (`host_pressure`). Windows
+  and Linux give no such verdict and keep the available-memory rule alone.
 
 CI uses the same defaults and pressure policy as the app; do not hide platform
 sampling errors behind larger test budgets or longer timeouts.

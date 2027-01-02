@@ -168,6 +168,51 @@ pub(super) fn available_memory(system: &sysinfo::System) -> Option<f64> {
     available.map(|bytes| bytes as f64 / 1048576.0)
 }
 
+/// The operating system's own verdict on the host's memory, where it gives
+/// one: the macOS kernel's pressure level, which counts compression and
+/// swapping that no count of free pages shows. `None` on other systems and
+/// when the level cannot be read.
+pub(super) fn host_pressure() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_pressure_level().and_then(pressure_name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// The name of a `kern.memorystatus_vm_pressure_level` value; the values are
+/// the dispatch memory-pressure flags. Another value has no name.
+#[cfg(any(target_os = "macos", test))]
+fn pressure_name(level: i32) -> Option<&'static str> {
+    match level {
+        1 => Some("normal"),
+        2 => Some("warning"),
+        4 => Some("critical"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_pressure_level() -> Option<i32> {
+    let mut level: libc::c_int = 0;
+    let mut size = std::mem::size_of::<libc::c_int>();
+    // SAFETY: the name is NUL-terminated; `level` and `size` describe one int,
+    // and nothing is written to the kernel.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (result == 0 && size == std::mem::size_of::<libc::c_int>()).then_some(level)
+}
+
 fn valid_available_bytes(total: u64, available: u64) -> Option<u64> {
     // sysinfo initializes totals to zero when Windows/Linux queries fail.
     // A valid zero availability must still trigger real host pressure.
@@ -245,6 +290,28 @@ fn macos_available_bytes(total: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pressure_level_is_named_only_when_it_is_one_the_kernel_defines() {
+        assert_eq!(pressure_name(1), Some("normal"));
+        assert_eq!(pressure_name(2), Some("warning"));
+        assert_eq!(pressure_name(4), Some("critical"));
+        assert_eq!(pressure_name(0), None);
+        assert_eq!(pressure_name(3), None);
+    }
+
+    /// The kernel answers the level to an unprivileged process.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_host_pressure_level_is_read_on_macos() {
+        assert!(host_pressure().is_some());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn no_host_pressure_verdict_where_the_system_gives_none() {
+        assert_eq!(host_pressure(), None);
+    }
 
     /// `(pid, parent, started)` rows: the tree of root 100 over them.
     fn tree(rows: &[(u32, Option<u32>, Option<u64>)]) -> Vec<u32> {
